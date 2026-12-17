@@ -181,3 +181,27 @@ unchanged mandatory. Full installation guide in README.
 |SE-08|Own chat flow answers on own domain + localhost, wrong domain 403 DOMAIN_NOT_ALLOWED; insider/outsider licence key still mandatory, wizard admin-only refused|settings-email-own|Done|
 |SE-09|README full installation step-by-step (deploy/db/env/Dokploy/domains, owner hash login, insider/outsider create, script/npm/SDK/CLI/generic REST/knowledge-only, routes preset/custom, memory, settings/email test, FB/WA, portal preset, own-site, troubleshooting codes) + env sync 191 + API-CONTRACT|inspect+env script|Done|
 Licence keys added in settings/email/own round: none.
+
+## Orbit launcher + preset lines — backend (17 Dec 2026, no licence keys)
+Owner: classy orbit launcher like WebCraft mobile orbit button; per-client
+preset lines/quick queries editable in settings (Appearance), defaults by
+businessType, public widget config + chat start use them.
+| # | Feature | Test | Status |
+|---|---|---|---|
+|OP-01|Widget launcher orbit style in widget source + rebuilt public/embed/widget.js: plum/pink disc, orbit ring + scatter discs, hover/tap scale, unread/typing pulse, mobile safe-area on-screen, reduced-motion, focus-visible; version bump synced|preset-lines-orbit (build contains orbit classes)|Done|
+|OP-02|Preset lines storage per client: chatbot_preset_lines JSON setting (no migration), validated (max 12, label/query length, unique slug id, icon allowlist, action send-query/open-link/lead, URL safety http(s)/relative only), BN/EN label+query, enabled, order|preset-lines-orbit|Done|
+|OP-03|Defaults by businessType ecommerce/informative/school/apartment/generic (aliases normalised; platform=informative), virtual seed when unset, explicit empty list respected, reset-to-defaults|preset-lines-orbit|Done|
+|OP-04|Public widget config returns enabled presets (lang-resolved + BN/EN fields) + quickReplies derived from presets; widget chat-start renders preset chips (icon, send-query sends, open-link opens, lead starts lead capture)|preset-lines-orbit + widget build grep|Done|
+|OP-05|Owner + portal preset APIs: get/replace/add/edit/delete/reorder/reset; settings-master rules (site client read-only unless verified site admin, write-through), audit, classified BN/EN errors|preset-lines-orbit|Done|
+|OP-06|Settings registry: presets in Appearance section (type json, value=array), sections/entries carry labelBn + searchText metadata; section save/reset works for presets|preset-lines-orbit|Done|
+|OP-07|Chat lead action: structured action type "lead" asks name+phone/email, pending lead ask consumed by existing capture, never blocks chat; leadCapture off = honest reply|preset-lines-orbit|Done|
+|OP-08|README + API-CONTRACT + .env.example sync (CHATBOT_PRESET_LINES), tsc + new/existing suites + smoke, push chatbotBackend main + read-back SHA|run|Done|
+Licence keys added in orbit/preset round: none.
+
+Orbit/preset counts: 8 rows — 8 Done, 0 Partial, 0 Pending. Tests:
+preset-lines-orbit 92 + smoke + cors 36 + owner-model 51 + owner-audit 25 +
+licence-keys + owner-update 62 + settings-email-own 65 + elite-catalog 89 +
+v55 29 + v6-platform 77 + v6-settings 26 + v6-memory 74 + v7 85 +
+v54-license + startup-diagnostics + url-naming 11 + dev-login 26; tsc clean;
+widget 6.1.0 rebuilt (orbit classes in bundle); env sync 192 keys.
+Licence keys added: none.

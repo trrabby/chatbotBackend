@@ -59,6 +59,38 @@ export interface ChatProduct {
 }
 interface ChatSource { title: string; url: string; snippet?: string }
 interface MenuItem { id: string; label: string; message: string }
+/** Orbit/preset round: per-client preset line from public-config. */
+interface PresetLine { id: string; label: string; labelEn: string; labelBn: string;
+  query: string; queryEn: string; queryBn: string; icon: string;
+  action: "send-query" | "open-link" | "lead"; url: string | null; enabled: boolean; order: number }
+const PRESET_ICON_PATHS: Record<string, string> = {
+  chat: "M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z",
+  box: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8",
+  truck: "M1 8h13v8H1zM14 11h4l3 3v2h-7zM5.5 19a1.8 1.8 0 100-3.6 1.8 1.8 0 000 3.6zM17.5 19a1.8 1.8 0 100-3.6 1.8 1.8 0 000 3.6z",
+  tag: "M20.59 13.41L11 3H4v7l9.59 9.59a2 2 0 002.82 0l4.18-4.18a2 2 0 000-2.83zM7 7h.01",
+  phone: "M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07 19.5 19.5 0 01-6-6A19.79 19.79 0 012.08 4.18 2 2 0 014.06 2h3a2 2 0 012 1.72c.13.96.36 1.9.7 2.81a2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0122 16.92z",
+  calendar: "M5 5h14a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1zM4 10h16M8 3v4M16 3v4",
+  home: "M3 10.5L12 3l9 7.5M5 9.5V21h14V9.5M9 21v-6h6v6",
+  book: "M4 19.5A2.5 2.5 0 016.5 17H20V2H6.5A2.5 2.5 0 004 4.5v15zM4 19.5A2.5 2.5 0 006.5 22H20v-5",
+  wallet: "M21 7H5a2 2 0 010-4h14v4M3 5v14a2 2 0 002 2h16a1 1 0 001-1V8a1 1 0 00-1-1M16 14h.01",
+  bell: "M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0",
+  link: "M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71",
+  user: "M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2M12 11a4 4 0 100-8 4 4 0 000 8z",
+  star: "M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z",
+  clock: "M12 22a10 10 0 100-20 10 10 0 000 20zM12 6v6l4 2",
+  pin: "M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0118 0zM12 13a3 3 0 100-6 3 3 0 000 6z",
+  shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
+  gift: "M20 12v10H4V12M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 010-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 000-5C13 2 12 7 12 7z",
+  search: "M11 19a8 8 0 100-16 8 8 0 000 16zM21 21l-4.35-4.35",
+  help: "M12 22a10 10 0 100-20 10 10 0 000 20zM9.09 9a3 3 0 015.83 1c0 2-3 3-3 3M12 17h.01",
+  check: "M20 6L9 17l-5-5",
+};
+const PresetIcon = ({ name }: { name: string }) => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+    <path d={PRESET_ICON_PATHS[name] || PRESET_ICON_PATHS.chat} />
+  </svg>
+);
+const IconChat = () => (<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PRESET_ICON_PATHS.chat} /><path d="M8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01" strokeWidth="3" /></svg>);
 /** V5.2: a quoted earlier message (WhatsApp-style reply-to). */
 interface Quote { role: "user" | "assistant"; content: string }
 interface Msg { role: "user" | "assistant"; text: string; products?: ChatProduct[]; recommendations?: ChatProduct[]; sources?: ChatSource[]; checkoutUrl?: string; actions?: MenuItem[];
@@ -69,7 +101,7 @@ interface Msg { role: "user" | "assistant"; text: string; products?: ChatProduct
 
 /** Keep equal to CURRENT_WIDGET_VERSION in src/app/modules/Developer/widget.version.ts (a test asserts it). The widget reports
  *  this to the chatbot so the developer console can show which build every shop is really running. */
-export const WIDGET_VERSION = "6.0.0";
+export const WIDGET_VERSION = "6.1.0";
 const API = process.env.NEXT_PUBLIC_CHATBOT_API_URL || "http://localhost:5200/api";
 const CLIENT_KEY = process.env.NEXT_PUBLIC_CHATBOT_KEY || "";
 const ACTIONS_PREVIEW = 3; // actions shown before the "More" button
@@ -81,7 +113,7 @@ const ACTIONS_PREVIEW = 3; // actions shown before the "More" button
  * as a product search. Free-typed (or spoken) text sends NO action; the
  * server phrase-matches it instead, so both paths land in the same flow.
  */
-type ChipAction = "track_shipment" | "track_order" | "offers" | "shipping" | "gift" | "support" | "browse" | "menu" | "about";
+type ChipAction = "track_shipment" | "track_order" | "offers" | "shipping" | "gift" | "support" | "browse" | "menu" | "about" | "lead";
 const CHIP_ACTION_BY_LABEL: Record<string, ChipAction> = {
   "Show me products": "browse", "পণ্য দেখান": "browse",
   "Shipping cost?": "shipping", "শিপিং খরচ কত?": "shipping",
@@ -114,6 +146,53 @@ const WIDGET_CSS = `
 .cb-replybtn { opacity: 0; transition: opacity .15s ease; }
 .cb-msgwrap:hover .cb-replybtn, .cb-replybtn:focus-visible { opacity: 1; }
 @media (hover: none) { .cb-replybtn { opacity: .5; } }
+/* Orbit/preset round — classy orbit launcher (WebCraft mobile orbit style):
+   plum/pink core disc, tilted orbit ring, small scatter discs riding it.
+   Fixed inside the viewport with safe-area insets so it never clips on
+   notched phones; hover/tap scale; typing/unread pulse; reduced-motion. */
+.cb-orbit { position: fixed; z-index: 9999; width: 62px; height: 62px; padding: 0;
+  right: max(18px, env(safe-area-inset-right, 0px));
+  bottom: max(18px, env(safe-area-inset-bottom, 0px));
+  border: none; background: transparent; cursor: pointer; color: #fff;
+  animation: cbFabIn .3s cubic-bezier(.21,1.02,.55,1.01);
+  transition: transform .18s ease; -webkit-tap-highlight-color: transparent; }
+.cb-orbit:hover { transform: scale(1.08); }
+.cb-orbit:active { transform: scale(.94); }
+.cb-orbit:focus-visible { outline: 3px solid #dc0050; outline-offset: 4px; border-radius: 50%; }
+.cb-orbit-core { position: absolute; inset: 5px; border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%, #a4133c 0%, #5c092f 52%, #180b14 100%);
+  border: 1px solid rgba(255,255,255,.28);
+  box-shadow: 0 12px 30px rgba(92,9,47,.45), 0 3px 10px rgba(24,11,20,.35), inset 0 1px 0 rgba(255,255,255,.35);
+  display: flex; align-items: center; justify-content: center; }
+.cb-orbit-ring { position: absolute; inset: 0; border-radius: 50%;
+  border: 1.5px solid rgba(220,0,80,.55); border-top-color: rgba(220,0,80,.08);
+  transform: rotate(-18deg) scaleY(.92); pointer-events: none;
+  animation: cbOrbitSpin 14s linear infinite; }
+.cb-orbit-disc { position: absolute; border-radius: 50%; pointer-events: none;
+  box-shadow: 0 2px 6px rgba(24,11,20,.35), inset 0 1px 0 rgba(255,255,255,.5); }
+.cb-orbit-disc--a { width: 10px; height: 10px; top: -2px; right: 8px; background: #dc0050; }
+.cb-orbit-disc--b { width: 7px; height: 7px; bottom: 4px; left: -2px; background: #f472b6; }
+.cb-orbit-disc--c { width: 5px; height: 5px; top: 14px; left: -4px; background: #fff; border: 1px solid rgba(92,9,47,.35); }
+.cb-orbit-badge { position: absolute; top: -3px; right: -3px; min-width: 20px; height: 20px;
+  padding: 0 5px; border-radius: 999px; background: #dc0050; color: #fff;
+  border: 2px solid #fff; font-size: 11px; font-weight: 700; line-height: 16px;
+  text-align: center; box-shadow: 0 3px 8px rgba(24,11,20,.35); }
+.cb-orbit--typing .cb-orbit-core { animation: cbOrbitPulse 1.1s ease-in-out infinite; }
+.cb-orbit--unread .cb-orbit-ring { animation: cbOrbitSpin 3.5s linear infinite; border-color: rgba(220,0,80,.85); border-top-color: rgba(220,0,80,.15); }
+@keyframes cbOrbitSpin { from { transform: rotate(-18deg) scaleY(.92); } to { transform: rotate(342deg) scaleY(.92); } }
+@keyframes cbOrbitPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
+.cb-preset-row { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 10px; background: #fff; }
+.cb-preset { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #f3c2d4;
+  background: linear-gradient(180deg,#fff,#fdf2f7); color: #5c092f; border-radius: 999px;
+  padding: 6px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  transition: transform .15s ease, box-shadow .15s ease; }
+.cb-preset:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(220,0,80,.18); }
+.cb-preset:active { transform: scale(.96); }
+.cb-preset:focus-visible { outline: 2px solid #dc0050; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .cb-orbit, .cb-orbit-ring, .cb-orbit-core, .cb-preset { animation: none !important; transition: none !important; }
+  .cb-orbit:hover, .cb-orbit:active, .cb-preset:hover, .cb-preset:active { transform: none; }
+}
 `;
 
 const s: Record<string, React.CSSProperties> = {
@@ -196,6 +275,8 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   const [stockAlertsEnabled, setStockAlertsEnabled] = useState(false);
   const [shoppingEnabled, setShoppingEnabled] = useState(false);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
+  const [presetLines, setPresetLines] = useState<PresetLine[]>([]);
+  const [unread, setUnread] = useState(0);
   // V4.4: per-reply actions, single-row layout. V5.2: the hamburger "Menu" button
   // and its open/closed state are GONE — the standing menu items and the
   // latest reply's actions share the one inline row below the messages.
@@ -238,6 +319,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     fetch(`${apiUrl}/license/public-config?clientKey=${encodeURIComponent(clientKey)}${effLang ? `&lang=${effLang}` : ""}&wv=${WIDGET_VERSION}`)
       .then((r) => r.json())
       .then((j) => { if (!cancelled) { setEnabled(!!j?.data?.enabled); setLicenceState(j?.data?.licenceState || null); setImageEnabled(!!j?.data?.imageSearchEnabled); setStockAlertsEnabled(!!j?.data?.stockAlertsEnabled); setShoppingEnabled(!!j?.data?.shoppingEnabled); setMenuItems(Array.isArray(j?.data?.menu) ? j.data.menu : []); setQuick(j?.data?.quickReplies || []);
+        setPresetLines(Array.isArray(j?.data?.presetLines) ? j.data.presetLines.filter((l: any) => l && l.enabled !== false) : []);
         setServerCfg({ title: j?.data?.title, greeting: j?.data?.greeting, primaryColor: j?.data?.primaryColor, defaultLanguage: j?.data?.defaultLanguage }); } })
       .catch(() => { if (!cancelled) setEnabled(false); }); // fail closed, like the shop's license gates
     return () => { cancelled = true; };
@@ -256,8 +338,17 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   useEffect(() => { try { if (text) localStorage.setItem(draftKey, text); else localStorage.removeItem(draftKey); } catch { /* storage unavailable */ } }, [text, draftKey]);
   const clearDraft = () => { try { localStorage.removeItem(draftKey); } catch { /* ignore */ } };
 
+  // Orbit launcher unread: a reply that finishes while the panel is
+  // closed badges the disc; opening clears it. Typing pulses via busy.
+  const prevBusy = useRef(false);
+  useEffect(() => {
+    if (prevBusy.current && !busy && !open) setUnread((n) => Math.min(9, n + 1));
+    prevBusy.current = busy;
+  }, [busy, open]);
+
   // V4.4 animated open/close.
   const togglePanel = () => {
+    setUnread(0);
     if (open) {
       setOpen(false); setClosing(true);
       if (closeTimer.current) clearTimeout(closeTimer.current);
@@ -268,7 +359,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     }
   };
 
-  async function send(message: string, chipAction?: ChipAction) {
+  async function send(message: string, chipAction?: ChipAction, presetId?: string) {
     const m = message.trim(); if (!m || busy) return;
     // V5.2: a pending quote rides with THIS send (and is then cleared);
     // the sent bubble renders it, the server feeds it to the AI.
@@ -278,7 +369,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     setMsgs((prev) => [...prev, { role: "user", text: m, quote }, { role: "assistant", text: "" }]);
     const patchLast = (fn: (msg: Msg) => Msg) => setMsgs((prev) => { const c = [...prev]; c[c.length - 1] = fn(c[c.length - 1]); return c; });
     // V4.5: chips/menu carry their route action; typed text carries none.
-    const actionField = chipAction ? { action: { type: chipAction } } : {};
+    const actionField = chipAction ? { action: { type: chipAction, ...(presetId ? { presetId } : {}) } } : {};
     const quoteField = quote ? { replyTo: quote } : {};
     let gotMeta = false;   // V4.8: once the server has answered the turn, never re-send it through the fallback (that double-processed the message)
     try {
@@ -447,6 +538,14 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     if (t.clientX - st.x > 48 && Math.abs(t.clientY - st.y) < 40) startReply(msg);
   };
 
+  // Orbit/preset round: tap a preset chip at chat start.
+  const tapPreset = (l: PresetLine) => {
+    if (l.action === "open-link" && l.url) { window.open(l.url, "_blank", "noopener,noreferrer"); return; }
+    if (l.action === "lead") { send(l.query || l.label, "lead", l.id); return; }
+    send(l.query || l.label, CHIP_ACTION_BY_LABEL[l.query] || CHIP_ACTION_BY_LABEL[l.label], l.id);
+  };
+  const atChatStart = msgs.length <= 1;
+
   const renderCard = (p: ChatProduct, imgSize: number) => (
     <div key={p.id || p.name} style={s.card}>
       {p.image ? <img src={p.image} alt={p.name} width={imgSize} height={imgSize} style={{ borderRadius: 10, objectFit: "cover", cursor: "pointer" }} title={effLang === "bn" ? "বিবরণ দেখুন" : "See details"} onClick={() => sendAction({ type: "product_details", productId: p.id }, effLang === "bn" ? `${p.name} সম্পর্কে বলুন` : `Tell me about ${p.name}`)} /> : null}
@@ -471,7 +570,19 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   return (
     <>
       <style>{WIDGET_CSS}</style>
-      <button aria-label="Open chat" hidden={isPhone && renderPanel && !closing} style={{ ...s.fab, background: `linear-gradient(135deg, ${effColor}, ${effColor}cc)` }} onClick={togglePanel}>{open ? "×" : "💬"}</button>
+      <button type="button" aria-label={open ? "Close chat" : "Open chat"} aria-expanded={open}
+        hidden={isPhone && renderPanel && !closing}
+        className={`cb-orbit${busy && !open ? " cb-orbit--typing" : ""}${unread > 0 && !open ? " cb-orbit--unread" : ""}`}
+        onClick={togglePanel}>
+        <span className="cb-orbit-ring" aria-hidden="true" />
+        <span className="cb-orbit-disc cb-orbit-disc--a" aria-hidden="true" />
+        <span className="cb-orbit-disc cb-orbit-disc--b" aria-hidden="true" />
+        <span className="cb-orbit-disc cb-orbit-disc--c" aria-hidden="true" />
+        <span className="cb-orbit-core">{open
+          ? <span aria-hidden="true" style={{ fontSize: 24, lineHeight: 1 }}>×</span>
+          : <IconChat />}</span>
+        {unread > 0 && !open ? <span className="cb-orbit-badge" aria-label={`${unread} unread`}>{unread}</span> : null}
+      </button>
       {renderPanel && (
         <div data-chatbot-widget={WIDGET_VERSION} style={{ ...s.panel, ...(isPhone ? {
           // V5.5: as large as possible but NOT edge-to-edge — a 10px margin (more where the phone has a notch / home bar),
@@ -529,7 +640,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
               </div>
             ))}
           </div>
-          {rowActions.length > 0 ? (
+          {!(atChatStart && presetLines.length > 0) && rowActions.length > 0 ? (
             <div style={s.actionRow} className="cb-scrollrow">
               {visibleActions.map((item) => <button key={item.id || item.label} style={s.action} onClick={() => send(item.message || item.label, MENU_ACTION_BY_ID[item.id] || CHIP_ACTION_BY_LABEL[item.message || item.label])}>{item.label}</button>)}
               {hasMoreActions ? (
@@ -537,7 +648,15 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
               ) : null}
             </div>
           ) : null}
-          {quick.length > 0 ? (
+          {atChatStart && presetLines.length > 0 ? (
+            <div className="cb-preset-row" aria-label={effLang === "bn" ? "দ্রুত প্রশ্ন" : "Quick questions"}>
+              {presetLines.map((l) => (
+                <button key={l.id} type="button" className="cb-preset" disabled={busy} onClick={() => tapPreset(l)}>
+                  <PresetIcon name={l.icon} />{effLang === "bn" ? (l.labelBn || l.label) : (l.labelEn || l.label)}
+                </button>
+              ))}
+            </div>
+          ) : quick.length > 0 ? (
             <div style={s.quickRow} className="cb-scrollrow">{quick.map((q) => <button key={q} style={s.quick} onClick={() => send(q, CHIP_ACTION_BY_LABEL[q])}>{q}</button>)}</div>
           ) : null}
           {replyTo ? (

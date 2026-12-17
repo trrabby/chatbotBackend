@@ -52,6 +52,15 @@ router.post("/settings-registry/test-ai", requirePortalRole("staff"), PortalCont
 router.post("/settings-registry/test-channel", requirePortalRole("staff"), PortalController.testChannel);
 router.post("/settings-registry/test-webhook", requirePortalRole("staff"), PortalController.testWebhook);
 router.get("/memory/storage", PortalController.memoryStorage);
+router.get("/preset-lines", PortalController.presetLines);
+router.put("/preset-lines", requirePortalRole("staff"), PortalController.replacePresetLines);
+router.patch("/preset-lines", requirePortalRole("staff"), PortalController.replacePresetLines);
+router.post("/preset-lines", requirePortalRole("staff"), PortalController.addPresetLine);
+router.post("/preset-lines/reorder", requirePortalRole("staff"), PortalController.reorderPresetLines);
+router.post("/preset-lines/reset", requirePortalRole("staff"), PortalController.resetPresetLines);
+router.patch("/preset-lines/:presetId", requirePortalRole("staff"), PortalController.updatePresetLine);
+router.put("/preset-lines/:presetId", requirePortalRole("staff"), PortalController.updatePresetLine);
+router.delete("/preset-lines/:presetId", requirePortalRole("staff"), PortalController.deletePresetLine);
 router.get("/install-snippet", PortalController.installSnippet);
 router.post("/test-bot", PortalController.testBot); // read-only simulation: viewer allowed
 router.get("/users", requirePortalRole("owner"), PortalController.users);

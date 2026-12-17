@@ -23,6 +23,10 @@ import {
 } from "../Settings/settings.registry";
 import { testAiSettings, testChannelSettings, testEmailSettings, testWebhookSettings } from "../Settings/settings.tests";
 import { memoryStorage } from "../KnowledgeBase/memory.service";
+import {
+  addPresetLine, deletePresetLine, getPresetLines, reorderPresetLines,
+  replacePresetLines, resetPresetLines, updatePresetLine,
+} from "../Presets/preset-lines.service";
 
 const db = prisma as any;
 const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response) => {
@@ -197,6 +201,42 @@ export const PortalController = {
   }),
   memoryStorage: wrap(async (req, res) => {
     res.json({ success: true, data: await memoryStorage(principalOf(req).clientKey) });
+  }),
+  /* preset lines (quick queries) — own client only, settings-master via registry */
+  presetLines: wrap(async (req, res) => {
+    const p = principalOf(req);
+    res.json({ success: true, data: await getPresetLines(p.clientKey,
+      { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || "") || undefined, ip: ipOf(req) }) });
+  }),
+  replacePresetLines: wrap(async (req, res) => {
+    const p = principalOf(req); const b = (req.body || {}) as any;
+    res.json({ success: true, data: await replacePresetLines(p.clientKey, b.presetLines ?? b,
+      { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || b.shopJwt || "") || undefined, ip: ipOf(req) }) });
+  }),
+  addPresetLine: wrap(async (req, res) => {
+    const p = principalOf(req); const b = (req.body || {}) as any;
+    res.status(201).json({ success: true, data: await addPresetLine(p.clientKey, b.presetLine ?? b,
+      { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || b.shopJwt || "") || undefined, ip: ipOf(req) }) });
+  }),
+  updatePresetLine: wrap(async (req, res) => {
+    const p = principalOf(req); const b = (req.body || {}) as any;
+    res.json({ success: true, data: await updatePresetLine(p.clientKey, String(req.params.presetId), b.presetLine ?? b,
+      { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || b.shopJwt || "") || undefined, ip: ipOf(req) }) });
+  }),
+  deletePresetLine: wrap(async (req, res) => {
+    const p = principalOf(req);
+    res.json({ success: true, data: await deletePresetLine(p.clientKey, String(req.params.presetId),
+      { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || "") || undefined, ip: ipOf(req) }) });
+  }),
+  reorderPresetLines: wrap(async (req, res) => {
+    const p = principalOf(req); const b = (req.body || {}) as any;
+    res.json({ success: true, data: await reorderPresetLines(p.clientKey, b.ids ?? b.order,
+      { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || b.shopJwt || "") || undefined, ip: ipOf(req) }) });
+  }),
+  resetPresetLines: wrap(async (req, res) => {
+    const p = principalOf(req); const b = (req.body || {}) as any;
+    res.json({ success: true, data: await resetPresetLines(p.clientKey, b.businessType,
+      { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || b.shopJwt || "") || undefined, ip: ipOf(req) }) });
   }),
   installSnippet: wrap(async (req, res) => res.json({ success: true, data: svc.installSnippet(principalOf(req).clientKey, baseUrlOf(req)) })),
 

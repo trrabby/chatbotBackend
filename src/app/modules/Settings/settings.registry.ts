@@ -32,11 +32,15 @@ import { invalidateClientOverrides, sanitiseClientOverrides } from "./client.ove
 import { FEATURE_CATALOG, SETTINGS_CATALOG } from "../Developer/dev.catalog";
 import { MESSAGE_CAP_KEY } from "../License/license.effective";
 import { invalidateLicenseCache } from "../License/license.service";
+import {
+  PRESET_LINES_KEY, defaultPresetLines,
+  parseStoredPresetLines, validatePresetLines,
+} from "../Presets/preset-lines";
 
 const db = prisma as any;
 export type RegistryScope = "platform" | "client";
 export interface RegistryEntryDef {
-  key: string; label: string; group: string;
+  key: string; label: string; labelBn?: string; group: string;
   type: "boolean" | "text" | "textarea" | "color" | "select" | "secret" | "number" | "json" | "email";
   scopes: RegistryScope[]; secret: boolean; help: string;
   /** Value shown/applied when nothing is saved (e.g. email toggles default ON). */
@@ -44,12 +48,33 @@ export interface RegistryEntryDef {
   options?: { value: string; label: string }[];
 }
 const metaOf = new Map(SETTINGS_CATALOG.map((m) => [m.key, m]));
+/** Bangla labels for settings search/UI (frontend tabs + search box). */
+export const SETTING_LABELS_BN: Record<string, string> = {
+  chatbot_show: "চ্যাটবট দেখান", chatbot_title: "উইন্ডোর শিরোনাম", chatbot_greeting: "শুভেচ্ছা বার্তা",
+  chatbot_primary_color: "ব্র্যান্ড রঙ", chatbot_default_language: "ডিফল্ট ভাষা",
+  chatbot_preset_lines: "প্রিসেট লাইন (দ্রুত প্রশ্ন)", chatbot_menu_enabled: "ট্যাপ-টু-শপ মেনু",
+  chatbot_lead_capture_enabled: "লিড সংগ্রহ", chatbot_gift_order_enabled: "গিফট অর্ডার",
+  chatbot_fb_enabled: "Messenger উত্তর", chatbot_whatsapp_enabled: "WhatsApp উত্তর",
+  chatbot_ai_instructions: "অতিরিক্ত AI নির্দেশনা", chatbot_gift_wrap_standard_fee: "স্ট্যান্ডার্ড গিফট মোড়ক ফি",
+  chatbot_gift_wrap_premium_fee: "প্রিমিয়াম গিফট মোড়ক ফি", chatbot_support_email: "সাপোর্ট ইমেইল",
+  chatbot_support_phone: "সাপোর্ট ফোন", chatbot_support_whatsapp: "সাপোর্ট WhatsApp",
+  chatbot_support_messenger_url: "Messenger লিংক", chatbot_backend_url: "চ্যাটবট ব্যাকএন্ড URL",
+  chatbot_ai_provider: "AI প্রোভাইডার", chatbot_ai_model: "চ্যাট মডেল", chatbot_ai_api_key: "AI API কী",
+  chatbot_ai_base_url: "AI বেস URL", chatbot_ai_vision_model: "ভিশন মডেল",
+  chatbot_embedding_model: "এমবেডিং মডেল", chatbot_web_search_provider: "ওয়েব সার্চ প্রোভাইডার",
+  chatbot_web_search_api_key: "ওয়েব সার্চ API কী", connector_routes: "কানেক্টর রুট",
+  client_monthly_cap: "মাসিক মেসেজ সীমা", client_rate_limit_per_min: "রেট লিমিট (প্রতি মিনিট)",
+  smtp_host: "SMTP হোস্ট", smtp_port: "SMTP পোর্ট", smtp_password: "SMTP পাসওয়ার্ড",
+};
 const CHATBOT_ENTRIES: RegistryEntryDef[] = SETTING_KEYS.map((d) => {
   const m = metaOf.get(d.key);
   const secretish = d.secret && /api_key$/.test(d.key);
   return {
-    key: d.key, label: m?.label || d.key, group: m?.group || "Advanced",
-    type: secretish ? "secret" : (m?.type as RegistryEntryDef["type"]) || (d.kind === "boolean" ? "boolean" : d.kind === "text" ? "textarea" : "text"),
+    key: d.key, label: m?.label || d.key, labelBn: SETTING_LABELS_BN[d.key] || m?.label || d.key,
+    group: m?.group || "Advanced",
+    // Preset lines edit as a structured list (value = array), never raw JSON.
+    type: d.key === PRESET_LINES_KEY ? "json"
+      : secretish ? "secret" : (m?.type as RegistryEntryDef["type"]) || (d.kind === "boolean" ? "boolean" : d.kind === "text" ? "textarea" : "text"),
     scopes: ["platform", "client"], secret: d.secret,
     help: m?.help || "", options: m?.options,
   };
@@ -92,18 +117,18 @@ const CHATBOT_KEY_SET = new Set(SETTING_KEYS.map((d) => d.key));
 const DRAFT_KEY = "__registry_draft";
 /** Form sections (no raw JSON): each section = registry groups, save/load/
  *  reset/test per section. Entry.section is derived from its group. */
-export interface SettingsSectionDef { id: string; label: string; description: string; groups: string[]; scopes: RegistryScope[]; test?: string }
+export interface SettingsSectionDef { id: string; label: string; labelBn: string; description: string; descriptionBn: string; groups: string[]; scopes: RegistryScope[]; test?: string }
 export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
-  { id: "ai", label: "AI engine", description: "Provider, model and API key (secret, set-not-shown).", groups: ["AI engine"], scopes: ["platform", "client"], test: "ai" },
-  { id: "appearance", label: "Appearance & behaviour", description: "Title, greeting, colour, language, menu and lead-capture switches.", groups: ["Appearance", "Behaviour"], scopes: ["platform", "client"] },
-  { id: "support", label: "Support contacts", description: "Human-contact email, phone, WhatsApp and Messenger shown to customers.", groups: ["Support contacts"], scopes: ["platform", "client"] },
-  { id: "gift", label: "Gift pricing", description: "Gift ordering switch and wrap fees quoted in chat.", groups: ["Gift pricing"], scopes: ["platform", "client"] },
-  { id: "channels", label: "Channels", description: "Facebook Messenger / WhatsApp reply toggles.", groups: ["Channels"], scopes: ["platform", "client"], test: "channel" },
-  { id: "connection", label: "Connection", description: "Chatbot backend URL the widget talks to.", groups: ["Connection"], scopes: ["platform", "client"] },
-  { id: "limits", label: "Limits & defaults", description: "Monthly cap, rate limit and new-client defaults.", groups: ["Client limits", "Defaults"], scopes: ["platform", "client"] },
-  { id: "connector", label: "Connector routes", description: "Per-client backend/website route definitions and field mapping.", groups: ["Connector"], scopes: ["client"], test: "webhook" },
-  { id: "email", label: "Email / SMTP & notifications", description: "Platform SMTP server plus invite/lead/alert notification emails and toggles.", groups: ["Email / SMTP", "Notifications"], scopes: ["platform", "client"], test: "email" },
-  { id: "advanced", label: "Advanced", description: "Anything not covered by the sections above.", groups: ["Advanced"], scopes: ["platform", "client"] },
+  { id: "ai", label: "AI engine", labelBn: "AI ইঞ্জিন", descriptionBn: "প্রোভাইডার, মডেল ও API কী (গোপন, শুধু সেট আছে কি না দেখা যায়)।", description: "Provider, model and API key (secret, set-not-shown).", groups: ["AI engine"], scopes: ["platform", "client"], test: "ai" },
+  { id: "appearance", label: "Appearance & behaviour", labelBn: "চেহারা ও আচরণ", descriptionBn: "শিরোনাম, শুভেচ্ছা, রঙ, ভাষা, প্রিসেট লাইন, মেনু ও লিড সংগ্রহের সুইচ।", description: "Title, greeting, colour, language, preset lines, menu and lead-capture switches.", groups: ["Appearance", "Behaviour"], scopes: ["platform", "client"] },
+  { id: "support", label: "Support contacts", labelBn: "সাপোর্ট যোগাযোগ", descriptionBn: "ক্রেতাদের দেখানো ইমেইল, ফোন, WhatsApp ও Messenger।", description: "Human-contact email, phone, WhatsApp and Messenger shown to customers.", groups: ["Support contacts"], scopes: ["platform", "client"] },
+  { id: "gift", label: "Gift pricing", labelBn: "গিফটের মূল্য", descriptionBn: "গিফট অর্ডারের সুইচ ও চ্যাটে বলা মোড়ক ফি।", description: "Gift ordering switch and wrap fees quoted in chat.", groups: ["Gift pricing"], scopes: ["platform", "client"] },
+  { id: "channels", label: "Channels", labelBn: "চ্যানেল", descriptionBn: "Facebook Messenger / WhatsApp উত্তরের সুইচ।", description: "Facebook Messenger / WhatsApp reply toggles.", groups: ["Channels"], scopes: ["platform", "client"], test: "channel" },
+  { id: "connection", label: "Connection", labelBn: "সংযোগ", descriptionBn: "উইজেট যে ব্যাকএন্ড URL-এর সাথে কথা বলে।", description: "Chatbot backend URL the widget talks to.", groups: ["Connection"], scopes: ["platform", "client"] },
+  { id: "limits", label: "Limits & defaults", labelBn: "সীমা ও ডিফল্ট", descriptionBn: "মাসিক সীমা, রেট লিমিট ও নতুন ক্লায়েন্টের ডিফল্ট।", description: "Monthly cap, rate limit and new-client defaults.", groups: ["Client limits", "Defaults"], scopes: ["platform", "client"] },
+  { id: "connector", label: "Connector routes", labelBn: "কানেক্টর রুট", descriptionBn: "প্রতি ক্লায়েন্টের ব্যাকএন্ড/ওয়েবসাইট রুট ও ফিল্ড ম্যাপিং।", description: "Per-client backend/website route definitions and field mapping.", groups: ["Connector"], scopes: ["client"], test: "webhook" },
+  { id: "email", label: "Email / SMTP & notifications", labelBn: "ইমেইল / SMTP ও নোটিফিকেশন", descriptionBn: "প্ল্যাটফর্ম SMTP সার্ভার ও আমন্ত্রণ/লিড/অ্যালার্ট ইমেইল।", description: "Platform SMTP server plus invite/lead/alert notification emails and toggles.", groups: ["Email / SMTP", "Notifications"], scopes: ["platform", "client"], test: "email" },
+  { id: "advanced", label: "Advanced", labelBn: "অ্যাডভান্সড", descriptionBn: "উপরের বিভাগগুলোতে যা নেই।", description: "Anything not covered by the sections above.", groups: ["Advanced"], scopes: ["platform", "client"] },
 ];
 export const sectionOfEntry = (def: RegistryEntryDef): string =>
   SETTINGS_SECTIONS.find((sec) => sec.groups.includes(def.group))?.id || "advanced";
@@ -120,6 +145,7 @@ export function validateRegistryValues(values: Record<string, unknown>): void {
     const def = byKey.get(k); if (!def) continue;
     if (v === null || v === undefined || v === "") continue; // blank = clear/keep-secret
     const bad = (why: string) => { throw new ClassifiedError(400, `${def.label} (${k}): ${why}`, "SETTINGS_VALUE_INVALID"); };
+    if (k === PRESET_LINES_KEY) { validatePresetLines(v); continue; }
     if (def.type === "email" || /(^|_)email$/.test(k)) { if (!EMAIL_RE.test(String(v).trim())) bad("enter a valid email address."); }
     else if (k === "smtp_port") { const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 65535) bad("port must be a whole number 1–65535 (587 or 465)."); }
     else if (def.type === "number") { const n = Number(v); if (!Number.isFinite(n) || n < 0) bad("enter a number from 0 up (blank = unlimited/default)."); }
@@ -186,6 +212,15 @@ export async function getSettingsRegistry(scope: RegistryScope, clientKey?: stri
       isSet = v !== undefined && v !== null && String(v).trim() !== "";
       value = def.secret ? undefined : v;
       source = rows[def.key] !== undefined ? scope : platformRows[def.key] !== undefined && scope === "client" ? "platform" : resolved.sources[def.key] || "default";
+      if (def.key === PRESET_LINES_KEY) {
+        // Structured list for the editor: saved presets, else the seeded
+        // businessType defaults (isSet=false, source="default").
+        const parsed = parseStoredPresetLines(v);
+        const bt = scope === "client" ? (clientRow?.businessType || cfg.businessType) : undefined;
+        value = parsed ?? defaultPresetLines(bt);
+        isSet = !!parsed;
+        if (!parsed) source = "default";
+      }
     } else {
       const stored = rows[def.key];
       isSet = stored !== undefined && plainValue(stored) !== "";
@@ -200,8 +235,10 @@ export async function getSettingsRegistry(scope: RegistryScope, clientKey?: stri
     }
     const siteLocked = scope === "client" && CHATBOT_KEY_SET.has(def.key) && connection && !connection.editable;
     const portalSecret = actor?.actorType === "portal" && def.secret;
+    const labelBn = def.labelBn || SETTING_LABELS_BN[def.key] || def.label;
     return {
-      key: def.key, label: def.label, group: def.group, section: sectionOfEntry(def), type: def.type, scope,
+      key: def.key, label: def.label, labelBn, group: def.group, section: sectionOfEntry(def), type: def.type, scope,
+      searchText: `${def.key} ${def.label} ${labelBn} ${def.group} ${sectionOfEntry(def)} ${def.help}`.toLowerCase(),
       ...(def.defaultValue !== undefined ? { defaultValue: def.defaultValue } : {}),
       secret: def.secret, isSet, ...(def.secret ? {} : { value }),
       source, help: def.help, options: def.options,
@@ -213,7 +250,9 @@ export async function getSettingsRegistry(scope: RegistryScope, clientKey?: stri
   return {
     scope, clientKey: scope === "client" ? scopeKey : null,
     sections: SETTINGS_SECTIONS.filter((sec) => sec.scopes.includes(scope)).map((sec) => ({
-      id: sec.id, label: sec.label, description: sec.description, test: sec.test || null,
+      id: sec.id, label: sec.label, labelBn: sec.labelBn, description: sec.description,
+      descriptionBn: sec.descriptionBn, test: sec.test || null,
+      searchText: `${sec.id} ${sec.label} ${sec.labelBn} ${sec.description} ${sec.descriptionBn}`.toLowerCase(),
       keys: entries.filter((e: any) => e.section === sec.id).map((e: any) => e.key),
     })).filter((sec) => sec.keys.length),
     connection: connection ? { master: connection.master, editable: connection.editable, saveTarget: connection.saveTarget, line: connection.line, howToEnable: connection.howToEnable } : null,
@@ -239,6 +278,9 @@ export async function updateSettingsRegistry(
       throw new ClassifiedError(403, `Secret settings cannot be changed from the portal: ${secretKeys.join(", ")}.`, "SETTINGS_SECRET_PORTAL_FORBIDDEN");
   }
   validateRegistryValues(values);
+  // Preset lines arrive as a structured array; storage is the JSON string.
+  if (PRESET_LINES_KEY in values && values[PRESET_LINES_KEY] !== null && values[PRESET_LINES_KEY] !== undefined && values[PRESET_LINES_KEY] !== "")
+    values = { ...values, [PRESET_LINES_KEY]: JSON.stringify(validatePresetLines(values[PRESET_LINES_KEY])) };
   const chatbotValues: Record<string, unknown> = {};
   const extraValues: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(values)) (CHATBOT_KEY_SET.has(k) ? chatbotValues : extraValues)[k] = v;
@@ -382,7 +424,7 @@ export async function getSettingsSection(scope: RegistryScope, clientKey: string
     throw new ClassifiedError(404, `Unknown ${scope}-scope settings section "${sectionId}". Sections: ${SETTINGS_SECTIONS.filter((x) => x.scopes.includes(scope)).map((x) => x.id).join(", ")}.`, "SETTINGS_SECTION_UNKNOWN");
   const reg = await getSettingsRegistry(scope, clientKey, actor);
   return { scope, clientKey: reg.clientKey, connection: reg.connection,
-    section: { id: sec.id, label: sec.label, description: sec.description, test: sec.test || null },
+    section: { id: sec.id, label: sec.label, labelBn: sec.labelBn, description: sec.description, descriptionBn: sec.descriptionBn, test: sec.test || null },
     entries: reg.entries.filter((e: any) => e.section === sec.id) };
 }
 

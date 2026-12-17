@@ -6,6 +6,7 @@ import { shopContext } from "../ShopConnector/shopcontext";
 import { PUBLIC_SETTING_KEYS, SECRET_SETTING_KEYS, SETTING_KEYS, SETTING_KEY_SET } from "./settings.keys";
 import { config } from "../../../config";
 import { decryptSecret, encryptSecret, isEncrypted } from "../Platform/platform.crypto";
+import { parseStoredPresetLines, publicPresetLines } from "../Presets/preset-lines";
 
 /** V6 T-01: the settings scope for a request. An explicit clientKey wins;
  *  otherwise this deployment's own client (CHATBOT_CLIENT_KEY); otherwise
@@ -59,6 +60,8 @@ export interface ResolvedSettings {
   // V4.7: owner's additional AI instructions (docs/AI-SOP.md §13) —
   // appended to the built-in SOP; blank = built-in SOP only.
   aiInstructions: string;
+  /** Orbit/preset round: preset-lines JSON string ("" = businessType defaults). */
+  presetLines: string;
   sources: Record<string, SettingSource>;
 }
 
@@ -99,6 +102,9 @@ export const resolveSettings = (sources: SettingSources, envFallbacks: Record<st
 
 /** Public view of a resolved config — public keys only, NEVER any secret value. */
 export const publicConfigFrom = (r: ResolvedSettings) => ({
+  // Enabled preset lines (both languages) or null = use businessType
+  // defaults via /api/license/public-config (which knows the client).
+  presetLines: (() => { const p = parseStoredPresetLines(r.presetLines); return p ? publicPresetLines(p, "en") : null; })(),
   show: r.show,
   backendUrl: r.backendUrl,
   title: r.title,
@@ -283,7 +289,9 @@ export const sanitiseIncomingValues = (raw: Record<string, unknown>): Record<str
     if (!(def.key in raw)) continue;
     const v = raw[def.key];
     if (def.secret && (v === "" || v === null || v === undefined)) continue;
-    out[def.key] = def.kind === "boolean" ? Boolean(v) : v === null || v === undefined ? "" : String(v);
+    out[def.key] = def.kind === "boolean" ? Boolean(v)
+      : v === null || v === undefined ? ""
+      : typeof v === "object" ? JSON.stringify(v) : String(v);
   }
   return out;
 };

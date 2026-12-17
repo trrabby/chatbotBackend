@@ -71,4 +71,7 @@ export const envSettingFallbacks: Record<string, unknown> = {
   chatbot_support_phone: process.env.CHATBOT_SUPPORT_PHONE || "",
   chatbot_support_whatsapp: process.env.CHATBOT_SUPPORT_WHATSAPP || "",
   chatbot_support_messenger_url: process.env.CHATBOT_SUPPORT_MESSENGER_URL || "",
+  // Orbit/preset round: platform-default preset lines JSON (per-client
+  // chatbot_preset_lines setting wins; businessType defaults otherwise).
+  chatbot_preset_lines: process.env.CHATBOT_PRESET_LINES || "",
 };

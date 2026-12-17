@@ -130,7 +130,20 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:
 .point p{margin-top:4px}
 
 /* Illustrative chat mock */
-.mock-wrap{margin-top:36px}
+.mock-wrap{margin-top:36px;position:relative}
+/* Orbit launcher preview (same disc as the live widget) */
+.cb-orbit{position:absolute;right:10px;bottom:44px;width:62px;height:62px;color:#fff;pointer-events:none}
+.cb-orbit-core{position:absolute;inset:5px;border-radius:50%;display:grid;place-items:center;
+  background:radial-gradient(circle at 32% 28%,#a4133c 0%,#5c092f 52%,#180b14 100%);
+  border:1px solid rgba(255,255,255,.28);box-shadow:0 12px 30px rgba(92,9,47,.45),inset 0 1px 0 rgba(255,255,255,.35)}
+.cb-orbit-ring{position:absolute;inset:0;border-radius:50%;border:1.5px solid rgba(220,0,80,.55);
+  border-top-color:rgba(220,0,80,.08);transform:rotate(-18deg) scaleY(.92);animation:cbOrbitSpin 14s linear infinite}
+.cb-orbit-disc{position:absolute;border-radius:50%}
+.cb-orbit-disc--a{width:10px;height:10px;top:-2px;right:8px;background:#dc0050}
+.cb-orbit-disc--b{width:7px;height:7px;bottom:4px;left:-2px;background:#f472b6}
+.cb-orbit-disc--c{width:5px;height:5px;top:14px;left:-4px;background:#fff}
+@keyframes cbOrbitSpin{from{transform:rotate(-18deg) scaleY(.92)}to{transform:rotate(342deg) scaleY(.92)}}
+@media (prefers-reduced-motion:reduce){.cb-orbit-ring{animation:none}}
 .mock{overflow:hidden;max-width:560px}
 .mock-hd{display:flex;align-items:center;gap:11px;padding:15px 18px;border-bottom:1px solid var(--line-soft);
   background:rgba(0,0,0,.22)}
@@ -368,6 +381,7 @@ input,select,textarea,button,table{font-family:inherit}
           <button type="button" class="mock-pause" id="preview-pause" aria-pressed="false">⏸</button>
         </div>
       </div>
+      <span class="cb-orbit" aria-hidden="true"><span class="cb-orbit-ring"></span><span class="cb-orbit-disc cb-orbit-disc--a"></span><span class="cb-orbit-disc cb-orbit-disc--b"></span><span class="cb-orbit-disc cb-orbit-disc--c"></span><span class="cb-orbit-core"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></svg></span></span>
       <p class="mock-note" data-bn="উপরেরটি একটি অ্যানিমেটেড উদাহরণ প্রিভিউ — আসল চ্যাটে উত্তর আসে আপনার দোকানের লাইভ দাম, স্টক ও নিজের জ্ঞানভান্ডার থেকে; এখানে কোনো আসল দোকানের তথ্য বা দাম নেই।" data-en="The above is an animated illustrative preview — in a real chat, answers come from your shop's live price, stock and your own knowledge base; there is no real shop's data or price here.">উপরেরটি একটি অ্যানিমেটেড উদাহরণ প্রিভিউ — আসল চ্যাটে উত্তর আসে আপনার দোকানের লাইভ দাম, স্টক ও নিজের জ্ঞানভান্ডার থেকে; এখানে কোনো আসল দোকানের তথ্য বা দাম নেই।</p>
     </div>
   </section>

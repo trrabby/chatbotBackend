@@ -83,6 +83,11 @@ export const SETTING_KEYS: SettingKeyDef[] = [
   { key: "chatbot_support_phone", secret: false, kind: "string", field: "supportPhone" },
   { key: "chatbot_support_whatsapp", secret: false, kind: "string", field: "supportWhatsapp" },
   { key: "chatbot_support_messenger_url", secret: false, kind: "string", field: "supportMessengerUrl" },
+  // Orbit/preset round: per-client preset lines (quick queries at chat
+  // start) as a JSON array string — see Presets/preset-lines.ts. Public
+  // (the widget renders them); settings-master rule applies like every
+  // other chatbot_* key.
+  { key: "chatbot_preset_lines", secret: false, kind: "text", field: "presetLines" },
 ];
 
 /** Truly public keys (may appear in the shop's public settings response).

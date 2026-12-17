@@ -23,6 +23,10 @@ import { testAiSettings, testChannelSettings, testEmailSettings, testWebhookSett
 import { emailRouting, resolveSmtpConfig, smtpPublicView } from "../Email/email.service";
 import { ensureOwnClient, ownClientStatus } from "../Platform/own-client";
 import { memoryStorage } from "../KnowledgeBase/memory.service";
+import {
+  addPresetLine, deletePresetLine, getPresetLines, reorderPresetLines,
+  replacePresetLines, resetPresetLines, updatePresetLine,
+} from "../Presets/preset-lines.service";
 
 const db = prisma as any;
 const wrap = (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
@@ -244,6 +248,36 @@ export const OwnerUpdateController = {
     const row = await clientRow(String(req.params.id)); const b = (req.body || {}) as any;
     res.json({ success: true, data: await testWebhookSettings({ clientKey: String(row.clientKey), url: b.url, secret: b.secret, event: b.event, actor: actorOf(req) }) });
   }),
+  /* preset lines (quick queries) per client — settings-master via registry */
+  getPresetLines: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id));
+    res.json({ success: true, data: await getPresetLines(String(row.clientKey), actorOf(req)) });
+  }),
+  replacePresetLines: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id)); const b = (req.body || {}) as any;
+    res.json({ success: true, data: await replacePresetLines(String(row.clientKey), b.presetLines ?? b, actorOf(req)) });
+  }),
+  addPresetLine: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id)); const b = (req.body || {}) as any;
+    res.status(201).json({ success: true, data: await addPresetLine(String(row.clientKey), b.presetLine ?? b, actorOf(req)) });
+  }),
+  updatePresetLine: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id)); const b = (req.body || {}) as any;
+    res.json({ success: true, data: await updatePresetLine(String(row.clientKey), String(req.params.presetId), b.presetLine ?? b, actorOf(req)) });
+  }),
+  deletePresetLine: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id));
+    res.json({ success: true, data: await deletePresetLine(String(row.clientKey), String(req.params.presetId), actorOf(req)) });
+  }),
+  reorderPresetLines: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id)); const b = (req.body || {}) as any;
+    res.json({ success: true, data: await reorderPresetLines(String(row.clientKey), b.ids ?? b.order, actorOf(req)) });
+  }),
+  resetPresetLines: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id)); const b = (req.body || {}) as any;
+    res.json({ success: true, data: await resetPresetLines(String(row.clientKey), b.businessType, actorOf(req)) });
+  }),
+
   /* platform's own chatbot client (admin-only, no licence key) */
   ownClient: wrap(async (_req, res) => {
     res.json({ success: true, data: await ownClientStatus() });

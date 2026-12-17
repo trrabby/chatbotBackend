@@ -17,9 +17,11 @@ const TTL_MS = 30_000;
 const cache = new Map<string, { at: number; v: Record<string, unknown> }>();
 export const invalidateClientOverrides = (clientKey?: string) => { if (clientKey) cache.delete(clientKey); else cache.clear(); };
 
-export const coerceSetting = (kind: SettingKeyDef["kind"], v: unknown): string | boolean => {
+export const coerceSetting = (kind: SettingKeyDef["kind"], v: unknown, key?: string): string | boolean => {
   if (kind === "boolean") return v === true || String(v).toLowerCase() === "true";
-  return String(v ?? "").slice(0, 4000);
+  // Preset-lines JSON (12 lines x BN/EN label+query) needs more room.
+  const cap = key === "chatbot_preset_lines" ? 20000 : 4000;
+  return String(typeof v === "object" && v !== null ? JSON.stringify(v) : v ?? "").slice(0, cap);
 };
 /** Keep only keys a client may override, with values coerced to their declared kind. */
 export const sanitiseClientOverrides = (raw: unknown): Record<string, unknown> => {
@@ -28,7 +30,7 @@ export const sanitiseClientOverrides = (raw: unknown): Record<string, unknown> =
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
     const def = byKey.get(k);
     if (!def || def.secret || k === "chatbot_backend_url" || v === null || v === undefined || v === "") continue;
-    out[k] = coerceSetting(def.kind, v);
+    out[k] = coerceSetting(def.kind, v, k);
   }
   return out;
 };

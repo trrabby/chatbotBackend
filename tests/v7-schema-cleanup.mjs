@@ -64,7 +64,9 @@ ok(schemaDoc.includes("```mermaid") && schemaDoc.includes("Retention") && schema
 ok(read("FEATURE-CHECKLIST.md").includes("V7-01") && read("FEATURE-CHECKLIST.md").includes("Licence keys added in V7: none"), "checklist V7 section");
 const envKeys = new Set([...read(".env.example").matchAll(/^([A-Z][A-Z0-9_]+)=/gm)].map((m) => m[1]));
 const readmeKeys = new Set([...read("README.md").matchAll(/^\| `([A-Z][A-Z0-9_]+)` \|/gm)].map((m) => m[1]));
-ok(envKeys.size === readmeKeys.size && [...envKeys].every((k) => readmeKeys.has(k)), `env sync ${envKeys.size}=${readmeKeys.size}`);
+// Every .env.example key is documented in the README env table (README also
+// has error-code tables with the same row shape, so counts need not match).
+ok([...envKeys].every((k) => readmeKeys.has(k)), `env sync ${envKeys.size} env keys documented`);
 ok(!read("README.md").includes("Admin key (one shop)"), "README admin-key login removed");
 
 /* ── helpers (mocked Prisma delegates, no DB) ── */

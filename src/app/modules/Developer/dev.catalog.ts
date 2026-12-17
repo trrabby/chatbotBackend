@@ -56,6 +56,7 @@ const META: Record<string, Partial<SettingMeta> & { label: string; group: string
   chatbot_primary_color: { label: "Brand colour", group: "Appearance", help: "Header, send button and customer bubbles.", type: "color" },
   chatbot_default_language: { label: "Default language", group: "Appearance", help: "Used until the customer writes in another language.", type: "select", options: [{ value: "", label: "Auto-detect" }, { value: "en", label: "English" }, { value: "bn", label: "Bangla" }] },
   chatbot_menu_enabled: { label: "Tap-to-shop menu", group: "Behaviour", help: "Show the quick-action row (categories, offers, tracking…).", type: "boolean" },
+  chatbot_preset_lines: { label: "Preset lines (quick queries)", group: "Appearance", help: "Tappable quick-query chips at chat start (BN/EN label + query, icon, send-query / open-link / lead). Defaults follow the client's business type; [] = none.", type: "textarea" },
   chatbot_lead_capture_enabled: { label: "Lead capture", group: "Behaviour", help: "Politely offer to note down products the shop does not carry.", type: "boolean" },
   chatbot_gift_order_enabled: { label: "Gift ordering", group: "Behaviour", help: "Allow gift orders in chat (also needs the Gift feature).", type: "boolean" },
   chatbot_fb_enabled: { label: "Messenger replies", group: "Behaviour", help: "Answer Facebook Messenger messages.", type: "boolean" },

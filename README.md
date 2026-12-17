@@ -1025,6 +1025,28 @@ internals (original error is logged server-side). Licence-sync errors keep
 `synced: false` and gain `success`/`code`. Health: `GET /health` and
 `GET /api/health` (503 + `SERVICE_UNAVAILABLE` when the database is down).
 
+## Orbit launcher + preset lines (17 Dec 2026, no licence keys)
+
+The widget launcher is a classy **orbit disc** (plum `#180b14`/`#5c092f` +
+pink `#dc0050`, orbit ring with scatter discs, hover/tap scale, typing and
+unread pulse with badge, mobile safe-area insets, `prefers-reduced-motion`
+respected) — source in `widget/ChatWidget.tsx`, served build
+`public/embed/widget.js` (widget 6.1.0, `npm run build:widget`).
+
+**Preset lines** are per-client quick-query chips at chat start. Each line:
+BN/EN label + query, icon, action (`send-query` sends the query, `open-link`
+opens a safe http(s)/site-relative URL, `lead` starts optional callback
+capture), enabled flag and order — max 12. They live in the
+`chatbot_preset_lines` setting (Appearance section of the settings registry,
+structured list, never raw JSON in the UI; settings-master rules apply).
+When nothing is saved, defaults are seeded by the client's `businessType`
+(ecommerce / informative / school / apartment / generic); saving an empty
+list turns presets off. Edit via Owner Console
+`/api/dev/clients/:id/preset-lines…` or Client Portal
+`/api/portal/preset-lines…` (get/replace/add/edit/delete/reorder/reset);
+the widget reads enabled presets from `GET /api/license/public-config`.
+Full shapes: API-CONTRACT.md. Licence keys added: **none**.
+
 ## ENV KEYS (complete)
 
 Every key in `.env.example` appears in the tables below and vice versa
@@ -1156,6 +1178,7 @@ failures:
 | `CHATBOT_GIFT_WRAP_PREMIUM_FEE` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `(blank)` | Fallback premium wrap fee quote. |
 | `SHOP_GIFT_ORDER_ENABLED` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `false` | Deprecated fallback only; the shop setting `chatbot_gift_order_enabled` wins. Gift wrap is always paid, never free. |
 | `CHATBOT_LEAD_CAPTURE_ENABLED` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `true` | .env fallback for value-first lead capture toggle. |
+| `CHATBOT_PRESET_LINES` | Optional | Chatbot server .env | Operator | — | Public | _(empty)_ | Platform-default preset-lines JSON array; per-client `chatbot_preset_lines` setting wins, else businessType defaults. |
 | `CONNECTOR_TIMEOUT_MS` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `8000` | Generic REST connector fetch timeout (default 8000). |
 | `CONNECTOR_ALLOW_PRIVATE` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `false` | Default false: connector baseUrl to private/local addresses blocked in production (SSRF guard). True only for a trusted internal service. |
 
@@ -1320,3 +1343,4 @@ for the separate frontend) · `FEATURE-CHECKLIST.md` (§17 checklist) ·
 ---
 
 Developed by: webcraft.com.bd
+

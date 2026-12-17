@@ -33,7 +33,8 @@ import { invalidateLicenseCache } from "../License/license.service";
 import { commanderOf, hashLicenceKey, licenceKeySourceOf } from "../License/license.sync";
 import { hashClientSecret, invalidateAllowedDomains, normaliseDomain } from "../Platform/public.guard";
 import { createInvite, createPortalUserWithPreset, isEmail, isUsername, normaliseEmail, normaliseUsername } from "../Portal/portal.auth";
-import { platformDefaults } from "../Settings/settings.registry";
+import { platformDefaults, updateSettingsRegistry } from "../Settings/settings.registry";
+import { PRESET_LINES_KEY, defaultPresetLines, validatePresetLines } from "../Presets/preset-lines";
 import { audit } from "../Platform/platform.audit";
 import { classifySettingsClient } from "../Settings/settings.connection";
 import {
@@ -441,6 +442,9 @@ export const DevService = {
     if (ownerUsername && !isUsername(ownerUsername))
       throw new DevError(400, "ownerUsername must be 3–40 chars: lowercase letters, digits, . _ -.", "PORTAL_USERNAME_INVALID");
     const ownerPreset = b.ownerDefaultPassword ?? b.ownerPassword ?? b.defaultPassword;
+    // Orbit/preset round: optional preset lines in the wizard payload —
+    // validated BEFORE the client row exists; omitted = businessType defaults.
+    const wizardPresets = b.presetLines !== undefined ? validatePresetLines(b.presetLines) : null;
     // Platform registry defaults fill wizard blanks (cap/rate/features).
     const defaults = await platformDefaults().catch(() => ({ monthlyCap: null, rateLimit: null, features: null }));
     if (v.cap === undefined && defaults.monthlyCap !== null) v.cap = defaults.monthlyCap;
@@ -481,6 +485,9 @@ export const DevService = {
       },
     });
     invalidateLicenseCache(row.clientKey); invalidateAllowedDomains(row.clientKey);
+    if (wizardPresets)
+      await updateSettingsRegistry("client", String(row.clientKey),
+        { [PRESET_LINES_KEY]: wizardPresets }, { actorType: "owner", actorId: "owner" }).catch(() => undefined);
     let invite: any = null;
     let portalUser: any = null;
     if ((ownerEmail || ownerUsername) && ownerPreset) {
@@ -501,7 +508,8 @@ export const DevService = {
     void audit({ clientKey: String(row.clientKey), actorType: "owner", action: "client.create", entity: "ClientConfig",
       entityId: String(row.id), metadata: { mode: modeOfCommander(commander), domain, businessType: v.businessType ?? null,
         monthlyCap: v.cap ?? null, rateLimitPerMin: v.rateLimitPerMin ?? null, ownerInvited: !!invite?.inviteToken } });
-    return { ...viewOf(row), clientSecret, invite, portalUser } as any;
+    return { ...viewOf(row), clientSecret, invite, portalUser,
+      presetLines: wizardPresets ?? defaultPresetLines(v.businessType) } as any;
   },
   /**
    * Owner PATCH: features / cap / rate / domain / name / businessType are

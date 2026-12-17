@@ -219,3 +219,47 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   Also seeded idempotently at startup. Chat: `POST /api/chat/message` with
   `x-chatbot-client-key: webcraft-chatbot` from `chatbot.webcraft.com.bd`
   or localhost; other origins 403 `DOMAIN_NOT_ALLOWED`.
+
+## Orbit launcher + preset lines (17 Dec 2026, no licence keys)
+- Widget 6.1.0: orbit launcher (`cb-orbit` plum/pink disc, ring + scatter
+  discs, hover/tap scale, typing/unread pulse + badge, safe-area,
+  reduced-motion) in `widget/ChatWidget.tsx`, rebuilt `public/embed/widget.js`.
+- Preset line (canonical): `{id,labelEn,labelBn,queryEn,queryBn,icon,
+  action:"send-query"|"open-link"|"lead",url:string|null,enabled,order}`.
+  Max 12/client; label ≤60, query ≤300 chars; id unique slug 2–40;
+  icons `chat box truck tag phone calendar home book wallet bell link user
+  star clock pin shield gift search help check`; open-link url must be
+  `https://…`, `http://…` or site-relative `/path` (no `javascript:`/`data:`/
+  `//host`). Input aliases accepted (`label`,`query`/`message`,`href`,
+  action `query|link|lead-capture`) and normalised. Storage:
+  `chatbot_preset_lines` setting (JSON, no migration) — settings-master
+  rules apply (site client 403 `SETTINGS_SITE_MASTER` unless verified site
+  ADMIN/SUPER_ADMIN write-through). Defaults seeded by businessType
+  `ecommerce|informative|school|apartment|generic` (aliases normalised,
+  `platform`→informative) when unset; saved `[]` = no presets.
+- Owner: `GET|PUT|PATCH|POST /api/dev/clients/:id/preset-lines`,
+  `POST …/preset-lines/reorder {ids[]}`, `POST …/preset-lines/reset {businessType?}`,
+  `PATCH|PUT|DELETE …/preset-lines/:presetId`. Portal mirrors (staff writes):
+  same under `/api/portal/preset-lines…`. Bodies: replace `{presetLines:[…]}`,
+  add/edit one preset object (or `{presetLine:{…}}`), edit is a patch
+  (e.g. `{enabled:false}`). View: `{clientKey,businessType,source:
+  "client"|"platform"|"default",isSet,presetLines[],defaults[],max:12,
+  icons[],actions[],editable,lockedReason?}`. Errors 400/404
+  `PRESET_LINES_INVALID|PRESET_LINES_TOO_MANY|PRESET_LINE_DUPLICATE_ID|
+  PRESET_LINE_URL_INVALID|PRESET_LINE_NOT_FOUND` with `message`+`messageBn`.
+  Wizard `POST /api/dev/clients` accepts `presetLines[]` (validated before
+  create) and returns `presetLines` (saved or businessType defaults).
+- Registry: `chatbot_preset_lines` is in the `appearance` section,
+  `type:"json"`, value = preset array (defaults when unset, `isSet:false`,
+  `source:"default"`); section save/reset work as usual. Sections and
+  entries now carry `labelBn` (+ `descriptionBn` on sections) and
+  `searchText` for tab/search UI.
+- Public: `GET /api/license/public-config?clientKey=&lang=bn|en` gains
+  `presetLines[]` (enabled only, lang-resolved `label`+`query` plus both
+  languages), `presetLinesSource`, `businessType`; `quickReplies`/
+  `quickRepliesBn`/`quickRepliesEn` derive from send-query/lead presets
+  (classic starters when no presets). Widget renders preset chips at chat
+  start: send-query sends `query`, open-link opens `url` in a new tab,
+  lead sends `query` with chat action `{type:"lead",presetId}` — server
+  asks name+phone/email (optional, never blocks) and the existing
+  value-first capture saves the lead with source `preset:<id>`.

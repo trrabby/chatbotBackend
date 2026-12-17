@@ -31,7 +31,8 @@
     "test:owner-audit": "node tests/owner-audit.mjs",
     "test:owner-update": "node tests/owner-update-17dec.mjs",
     "test:elite-catalog": "node tests/elite-catalog.mjs",
-    "test:settings-email": "node tests/settings-email-own.mjs"
+    "test:settings-email": "node tests/settings-email-own.mjs",
+    "test:preset-lines": "node tests/preset-lines-orbit.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",

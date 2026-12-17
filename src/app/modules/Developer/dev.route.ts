@@ -66,6 +66,15 @@ router.post("/clients/:id/settings-registry/test-email", OwnerUpdateController.t
 router.post("/clients/:id/settings-registry/test-ai", OwnerUpdateController.testClientAi);
 router.post("/clients/:id/settings-registry/test-channel", OwnerUpdateController.testClientChannel);
 router.post("/clients/:id/settings-registry/test-webhook", OwnerUpdateController.testClientWebhook);
+router.get("/clients/:id/preset-lines", OwnerUpdateController.getPresetLines);
+router.put("/clients/:id/preset-lines", OwnerUpdateController.replacePresetLines);
+router.patch("/clients/:id/preset-lines", OwnerUpdateController.replacePresetLines);
+router.post("/clients/:id/preset-lines", OwnerUpdateController.addPresetLine);
+router.post("/clients/:id/preset-lines/reorder", OwnerUpdateController.reorderPresetLines);
+router.post("/clients/:id/preset-lines/reset", OwnerUpdateController.resetPresetLines);
+router.patch("/clients/:id/preset-lines/:presetId", OwnerUpdateController.updatePresetLine);
+router.put("/clients/:id/preset-lines/:presetId", OwnerUpdateController.updatePresetLine);
+router.delete("/clients/:id/preset-lines/:presetId", OwnerUpdateController.deletePresetLine);
 router.get("/own-client", OwnerUpdateController.ownClient);
 router.post("/own-client/seed", OwnerUpdateController.seedOwnClient);
  // GET /api/dev/audit[?clientKey&limit] — unfiltered owner audit (memory-only view: /api/dev/memory/audit)

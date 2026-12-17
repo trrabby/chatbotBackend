@@ -4,6 +4,8 @@ import { menuFor } from "../Menu/menu";
 import { noteWidgetVersion } from "../Developer/dev.service";
 import { SettingsService } from "../Settings/settings.service";
 import { LicenseService } from "./license.service";
+import { prisma } from "../../../shared/prisma";
+import { publicPresetLines, resolvePresetLines } from "../Presets/preset-lines";
 // Public config the widget calls before rendering: renders nothing if disabled.
 export const LicenseController = {
   publicConfig: async (req: Request, res: Response) => {
@@ -45,6 +47,19 @@ export const LicenseController = {
     };
     const enabled = d.enabled && (pub ? pub.show : true);
     const menuEnabled = enabled && (resolved ? resolved.menuEnabled !== false : true);
+    // Orbit/preset round: per-client preset lines (enabled only). Saved
+    // presets win; unset falls back to businessType-seeded defaults; an
+    // explicitly saved [] means no presets. quickReplies (chat start,
+    // older widgets) derive from send-query/lead presets.
+    const clientRow: any = clientKey
+      ? await (prisma as any).clientConfig.findUnique({ where: { clientKey } }).catch(() => null) : null;
+    const presets = resolvePresetLines({
+      stored: resolved?.presetLines,
+      storedSource: resolved?.sources?.chatbot_preset_lines === "db" ? "client" : undefined,
+      businessType: clientRow?.businessType || clientRow?.config?.businessType,
+    });
+    const presetLines = enabled ? publicPresetLines(presets.presetLines, lang) : [];
+    const presetQuick = presetLines.filter((l) => l.action !== "open-link").map((l) => l.label);
     res.json({ success: true, data: { enabled, licenceState, showWidget: enabled || locked || maintenance, reason: !d.enabled ? d.reason : (pub && !pub.show ? "chatbot_show=false in settings" : undefined),
       show: pub?.show ?? true, title: pub?.title || undefined, greeting: pub?.greeting || undefined,
       primaryColor: pub?.primaryColor || undefined, defaultLanguage: pub?.defaultLanguage || undefined,
@@ -57,6 +72,9 @@ export const LicenseController = {
       giftEnabled: enabled && gift.enabled,
       messengerEnabled: enabled && messenger.enabled,
       menu: menuEnabled ? menuFor(lang) : [],
-      quickReplies: quickRepliesFor(lang), quickRepliesBn: quickRepliesFor("bn"), quickRepliesEn: quickRepliesFor("en") } });
+      presetLines, presetLinesSource: presets.source, businessType: presets.businessType,
+      quickReplies: presetQuick.length ? presetQuick : quickRepliesFor(lang),
+      quickRepliesBn: publicPresetLines(presets.presetLines, "bn").filter((l) => l.action !== "open-link").map((l) => l.label),
+      quickRepliesEn: publicPresetLines(presets.presetLines, "en").filter((l) => l.action !== "open-link").map((l) => l.label) } });
   },
 };

@@ -26,11 +26,13 @@ export const sendMessageSchema = z.object({
     // details and remembers it as the session's last-viewed product.
     // V5.2: "see_more" — the widget's "See more" button under a product
     // listing; the server answers with the NEXT page of the same list.
-    type: z.enum(["add_to_cart", "apply_coupon", "product_details", "see_more", "track_shipment", "track_order", "offers", "shipping", "gift", "support", "browse", "menu", "about"]),
+    type: z.enum(["add_to_cart", "apply_coupon", "product_details", "see_more", "track_shipment", "track_order", "offers", "shipping", "gift", "support", "browse", "menu", "about", "lead"]),
     productId: z.string().max(128).optional(),
     variantId: z.number().int().positive().optional(),
     quantity: z.number().int().min(1).max(99).optional(),
     code: z.string().max(64).optional(),
+    // Orbit/preset round: preset-line id when action.type === "lead".
+    presetId: z.string().max(64).optional(),
   }).optional(),
   // V5.2: WhatsApp-style quoted reply — the customer is replying TO one
   // specific earlier message (theirs or the bot's). The server injects

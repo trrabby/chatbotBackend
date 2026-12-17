@@ -190,7 +190,7 @@ assert.equal(r32b.title, "DB Title"); assert.equal(r32b.greeting, "Env hello");
 // public config NEVER contains a secret value or secret field
 const pub32 = publicConfigFrom(r32);
 assert.ok(!JSON.stringify(pub32).includes("sk-shop-secret"), "/api/config must never leak secrets");
-assert.deepEqual(Object.keys(pub32).sort(), ["backendUrl", "defaultLanguage", "greeting", "primaryColor", "show", "title"]);
+assert.deepEqual(Object.keys(pub32).sort(), ["backendUrl", "defaultLanguage", "greeting", "presetLines", "primaryColor", "show", "title"]);
 // admin view: secrets are set/not-set only
 const view32 = adminViewFrom(r32);
 const keyView = view32.find(v => v.key === "chatbot_ai_api_key");

@@ -37,7 +37,7 @@ export interface ChatReply { sessionId: string; reply: string; intent: string; l
    *  widget renders its "See more" button; typed "see more" works too. */
   hasMore?: boolean }
 export interface ChatInput { sessionId?: string; visitorId?: string; message: string; area?: "inside" | "outside"; subtotal?: number; shopJwt?: string; phone?: string; orderNumber?: string; language?: Lang;
-  /** V4 */ channel?: "web" | "messenger"; action?: { type: "add_to_cart" | "apply_coupon" | "product_details" | "see_more" | "track_shipment" | "track_order" | "offers" | "shipping" | "gift" | "support" | "browse" | "menu" | "about"; productId?: string; variantId?: number; quantity?: number; code?: string;
+  /** V4 */ channel?: "web" | "messenger"; action?: { type: "add_to_cart" | "apply_coupon" | "product_details" | "see_more" | "track_shipment" | "track_order" | "offers" | "shipping" | "gift" | "support" | "browse" | "menu" | "about" | "lead"; productId?: string; variantId?: number; quantity?: number; code?: string; presetId?: string;
   /** V4.3: guest cart items for coupon eligibility (guests have no shop cart). */
   cartItems?: { productId: number; variantId: number; quantity: number }[] };
   /** V5.2: WhatsApp-style quoted reply — the earlier message (the
@@ -547,6 +547,25 @@ export const ChatService = {
         reply = txt(lang, "That's everything from the last list — there's nothing more to show. Tell me a product name or a category and I'll search again.", "আগের তালিকার সবই দেখানো হয়েছে — আর কিছু নেই। পণ্যের নাম বা ক্যাটাগরি বলুন, আবার খুঁজে দেব।");
       }
       handledByFlow = true; replyIntent = "see_more";
+    }
+    // Orbit/preset round: a preset line with action "lead" — ask for
+    // contact details (optional, never blocks chat); the pending ask is
+    // consumed by the value-first capture below on the next message.
+    if (!handledByFlow && input.action?.type === "lead") {
+      if (leadCaptureEnabled) {
+        LeadsService.setPendingLeadAsk(sessionKey, {
+          productInterest: input.message.slice(0, 200), channel,
+          source: input.action.presetId ? `preset:${input.action.presetId}` : "preset",
+        });
+        reply = txt(lang,
+          "Of course — leave your name and phone number (or email) here and we'll contact you. It's completely optional; you can also just keep chatting.",
+          "অবশ্যই — আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) এখানে দিন, আমরা যোগাযোগ করব। এটি সম্পূর্ণ ঐচ্ছিক; চাইলে শুধু কথা চালিয়ে যেতে পারেন।");
+      } else {
+        reply = txt(lang,
+          "Callback requests are turned off right now — please use the contact details on the website, or keep chatting and I'll help here.",
+          "এখন কলব্যাকের অনুরোধ বন্ধ আছে — ওয়েবসাইটের যোগাযোগের তথ্য ব্যবহার করুন, অথবা এখানেই কথা চালিয়ে যান, আমি সাহায্য করছি।");
+      }
+      handledByFlow = true; replyIntent = "lead_capture";
     }
     // V4 value-first lead capture: a previous message offered something
     // concrete (stock alert / notify-when-carried / gift follow-up) and the
