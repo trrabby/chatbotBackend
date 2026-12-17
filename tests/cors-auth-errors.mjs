@@ -86,10 +86,16 @@ try {
     headers: { Origin: ORIGIN, "Content-Type": "application/json" },
     body: JSON.stringify({ username: "owner-test", password: "wrong" }) });
   let body = await r.json();
-  ok(r.status === 401 && body.success === false && body.code === "UNAUTHORIZED" && !!body.message,
-    `wrong login 401 {success:false,message,code} (got ${r.status} ${JSON.stringify(body)})`);
+  ok(r.status === 401 && body.success === false && body.code === "DEV_PASSWORD_MISMATCH" && !!body.message,
+    `wrong login 401 specific code {success:false,message,code} (got ${r.status} ${JSON.stringify(body)})`);
   ok(r.headers.get("access-control-allow-origin") === ORIGIN, "401 reflects Origin");
   ok(r.headers.get("access-control-allow-credentials") === "true", "401 allow-credentials true");
+  r = await fetch(`${base}/api/dev/login`, { method: "POST",
+    headers: { Origin: ORIGIN, "Content-Type": "application/json" },
+    body: JSON.stringify({ username: "not-the-owner", password: "owner-test-password" }) });
+  body = await r.json();
+  ok(r.status === 401 && body.code === "DEV_USERNAME_MISMATCH" && body.message.includes("owner-test"),
+    `username mismatch 401 named (got ${r.status} ${body.code})`);
 
   // correct owner credentials -> 200 token (DB bootstrap is best-effort)
   r = await fetch(`${base}/api/dev/login`, { method: "POST",

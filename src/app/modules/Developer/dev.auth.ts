@@ -3,8 +3,8 @@
  *
  * One preset developer account that can use every admin option for every client. Design rules:
  *  - NO default credentials. With DEV_USERNAME + (DEV_PASSWORD_HASH | DEV_PASSWORD) unset the login is disabled (503).
- *  - Prefer DEV_PASSWORD_HASH (scrypt, `npm run dev:hash-password`); a plain DEV_PASSWORD still works but is warned about.
- *  - Credentials are compared in constant time (username AND password, always both, so timing never says which was wrong).
+ *  - Prefer DEV_PASSWORD_HASH (scrypt, `npm run hash-password`); a plain DEV_PASSWORD still works but is warned about.
+ *  - Owner-safe diagnostics name the failure class (username / password / mangled hash) — this is the single operator account, and the brute-force guard still applies.
  *  - Brute force: 5 failures per client IP in 15 minutes → locked for 15 minutes (in memory; resets on restart).
  *  - The session is a stateless HMAC-signed token (default 8 h, DEV_TOKEN_TTL_HOURS), sent as `Authorization: Bearer …`
  *    (or `x-dev-token`). The browser keeps it in sessionStorage only. Only built-in node:crypto is used.
@@ -12,24 +12,65 @@
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import type { Request } from "express";
 
+/* Env values pasted into Dokploy/compose panels often arrive quoted or
+   padded; strip one pair of surrounding quotes and trim. */
+const cleanEnv = (v: string | undefined): string => {
+  let s = String(v || "").trim();
+  if (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) s = s.slice(1, -1).trim();
+  return s;
+};
+/* A scrypt hash written scrypt$<salt>$<hash> is MANGLED by Dokploy /
+   docker-compose variable interpolation: $salt and $hash are read as
+   variable references and replaced (usually with empty), so the server
+   sees e.g. "scrypt$" and every password fails. Defences, all supported:
+   - colon form scrypt:<salt>:<hash> (what `npm run hash-password` prints
+     first — no $ at all, paste-safe everywhere);
+   - $$-escaped form scrypt$$<salt>$$<hash> in compose/Dokploy, which
+     interpolation turns back into single $ (and if it arrives literally
+     with $$, we normalise it here too);
+   - legacy single-$ form in a plain .env file. */
+export const normalizeHash = (raw: string): string => cleanEnv(raw).replace(/\$\$/g, "$");
 const env = () => ({
-  user: process.env.DEV_USERNAME || "",
-  hash: process.env.DEV_PASSWORD_HASH || "",
-  plain: process.env.DEV_PASSWORD || "",
-  secret: process.env.DEV_TOKEN_SECRET || "",
+  user: cleanEnv(process.env.DEV_USERNAME),
+  hash: normalizeHash(process.env.DEV_PASSWORD_HASH || ""),
+  plain: cleanEnv(process.env.DEV_PASSWORD),
+  secret: cleanEnv(process.env.DEV_TOKEN_SECRET),
   ttlMs: Math.max(0.25, Number(process.env.DEV_TOKEN_TTL_HOURS || 8) || 8) * 3600_000,
 });
 export const developerEnabled = (): boolean => { const e = env(); return !!e.user && !!(e.hash || e.plain); };
 export const developerUsesPlainPassword = (): boolean => { const e = env(); return !!e.user && !e.hash && !!e.plain; };
 
+export type HashFormat = "valid" | "invalid";
+/** Strict shape check: scrypt[:$]<32 hex salt>[:$]<128 hex hash>. Anything
+ *  else (missing/short/non-hex parts) is the interpolation-mangled case. */
+export const hashFormat = (stored: string): HashFormat => {
+  const parts = normalizeHash(stored).split(/[:$]/);
+  if (parts.length !== 3 || parts[0] !== "scrypt") return "invalid";
+  return /^[0-9a-f]{32}$/i.test(parts[1]) && /^[0-9a-f]{128}$/i.test(parts[2]) ? "valid" : "invalid";
+};
+export interface DeveloperCredentialInfo {
+  username: string;                       // configured DEV_USERNAME (not a secret)
+  type: "hash" | "plain" | "hash+plain" | "none";
+  hashFormat: HashFormat | null;          // null when no hash is set
+  usable: boolean;                        // a login can actually succeed
+}
+export const developerCredentialInfo = (): DeveloperCredentialInfo => {
+  const e = env();
+  const type = e.hash && e.plain ? "hash+plain" : e.hash ? "hash" : e.plain ? "plain" : "none";
+  const fmt = e.hash ? hashFormat(e.hash) : null;
+  return { username: e.user, type, hashFormat: fmt, usable: !!e.user && (fmt === "valid" || !!e.plain) };
+};
+
 /* ── password hashing (scrypt) ─────────────────────────────────────── */
+/** New hashes use the colon form — no $, so Dokploy/compose interpolation
+ *  cannot mangle them. verifyPassword accepts colon, $ and $$ forms. */
 export const hashPassword = (password: string): string => {
   const salt = randomBytes(16);
-  return `scrypt$${salt.toString("hex")}$${scryptSync(password, salt, 64).toString("hex")}`;
+  return `scrypt:${salt.toString("hex")}:${scryptSync(password, salt, 64).toString("hex")}`;
 };
 export const verifyPassword = (password: string, stored: string): boolean => {
-  const [alg, saltHex, hashHex] = String(stored).split("$");
-  if (alg !== "scrypt" || !saltHex || !hashHex) return false;
+  if (hashFormat(stored) !== "valid") return false;
+  const [, saltHex, hashHex] = normalizeHash(stored).split(/[:$]/);
   try {
     const want = Buffer.from(hashHex, "hex");
     const got = scryptSync(password, Buffer.from(saltHex, "hex"), want.length);
@@ -40,12 +81,26 @@ const eq = (a: string, b: string): boolean => {           // constant-time strin
   const x = createHash("sha256").update(a).digest(); const y = createHash("sha256").update(b).digest();
   return timingSafeEqual(x, y);
 };
-export const checkCredentials = (username: string, password: string): boolean => {
-  const e = env(); if (!developerEnabled()) return false;
-  const userOk = eq(String(username), e.user);
-  const passOk = e.hash ? verifyPassword(String(password), e.hash) : eq(String(password), e.plain);
-  return userOk && passOk;
+export type CredentialDiagnosis =
+  | { ok: true; code: "OK" }
+  | { ok: false; code: "DEV_LOGIN_NOT_CONFIGURED" | "DEV_USERNAME_MISMATCH" | "DEV_PASSWORD_MISMATCH" | "DEV_HASH_FORMAT_INVALID"; configuredUsername: string };
+/** Owner-safe, specific diagnosis for the single operator login. Order:
+ *  mangled hash first (it makes every password "wrong"), then username,
+ *  then password. A plain DEV_PASSWORD still works as a temporary path
+ *  even while a mangled hash is present. */
+export const diagnoseCredentials = (username: string, password: string): CredentialDiagnosis => {
+  const e = env(); const info = developerCredentialInfo();
+  if (!developerEnabled()) return { ok: false, code: "DEV_LOGIN_NOT_CONFIGURED", configuredUsername: e.user };
+  const userOk = eq(String(username).trim(), e.user);
+  const hashUsable = !!e.hash && info.hashFormat === "valid";
+  const passOk = (hashUsable && verifyPassword(String(password), e.hash)) || (!!e.plain && eq(String(password), e.plain));
+  if (userOk && passOk) return { ok: true, code: "OK" };
+  if (e.hash && info.hashFormat === "invalid" && !e.plain)
+    return { ok: false, code: "DEV_HASH_FORMAT_INVALID", configuredUsername: e.user };
+  if (!userOk) return { ok: false, code: "DEV_USERNAME_MISMATCH", configuredUsername: e.user };
+  return { ok: false, code: "DEV_PASSWORD_MISMATCH", configuredUsername: e.user };
 };
+export const checkCredentials = (username: string, password: string): boolean => diagnoseCredentials(username, password).ok;
 
 /* ── brute-force guard ─────────────────────────────────────────────── */
 const attempts = new Map<string, { n: number; first: number; lockedUntil: number }>();

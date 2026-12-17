@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { SETTINGS_CATALOG, FEATURE_CATALOG, PLANS, LICENSE_STATUSES, webcraftImportJson } from "./dev.catalog";
-import { checkCredentials, developerEnabled, developerTokenOf, isDeveloperRequest, loginLockedFor, noteLoginFailure, noteLoginSuccess, signDeveloperToken, verifyDeveloperToken } from "./dev.auth";
+import { diagnoseCredentials, developerEnabled, developerTokenOf, isDeveloperRequest, loginLockedFor, noteLoginFailure, noteLoginSuccess, signDeveloperToken, verifyDeveloperToken } from "./dev.auth";
 import { DevError, DevService, embedSnippets } from "./dev.service";
 import { clearBreakGlassPause, setBreakGlassPause } from "../Platform/platform.service";
 import { bootstrapOwnerFromEnv } from "../Platform/platform.v7";
@@ -19,12 +19,23 @@ export const requireDeveloper = (req: Request, res: Response, next: () => void) 
 export const DevController = {
   login: wrap(async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
-    if (!developerEnabled()) { res.status(503).json({ success: false, message: "Developer login is not configured on this server. Set DEV_USERNAME and DEV_PASSWORD_HASH in .env (see README.md)." }); return; }
+    if (!developerEnabled()) { res.status(503).json({ success: false, code: "DEV_LOGIN_NOT_CONFIGURED", message: "Owner Console login is not configured on this server. Set DEV_USERNAME and DEV_PASSWORD_HASH (npm run hash-password) — or DEV_PASSWORD temporarily — in the backend env, then redeploy." }); return; }
     const ip = String(req.header("x-forwarded-for") || req.ip || "").split(",")[0].trim() || "unknown";
     const locked = loginLockedFor(ip);
-    if (locked) { res.status(429).json({ success: false, message: `Too many attempts. Try again in ${Math.ceil(locked / 60)} minute(s).` }); return; }
+    if (locked) { res.status(429).json({ success: false, code: "DEV_LOGIN_LOCKED", message: `Too many attempts. Try again in ${Math.ceil(locked / 60)} minute(s).` }); return; }
     const b = (req.body || {}) as any;
-    if (!checkCredentials(String(b.username || ""), String(b.password || ""))) { noteLoginFailure(ip); res.status(401).json({ success: false, message: "Wrong username or password." }); return; }
+    const diag = diagnoseCredentials(String(b.username || ""), String(b.password || ""));
+    if (!diag.ok) {
+      noteLoginFailure(ip);
+      // Owner-safe specifics for the single operator account: say WHICH
+      // part failed and, for a mangled hash, exactly how to fix the env.
+      const detail = diag.code === "DEV_HASH_FORMAT_INVALID"
+        ? { status: 503, message: "DEV_PASSWORD_HASH on the server is not a valid scrypt hash — Dokploy/compose $ interpolation most likely ate the $salt/$hash parts. Fix: regenerate with `npm run hash-password` and paste the colon form scrypt:<salt>:<hash> (no $), or escape every $ as $$ in Dokploy, or set DEV_PASSWORD (plain) temporarily. Then redeploy the backend." }
+        : diag.code === "DEV_USERNAME_MISMATCH"
+          ? { status: 401, message: `Username did not match. The server is configured with DEV_USERNAME="${diag.configuredUsername}" — sign in with exactly that username (check for a stale env value, then redeploy after any env change).` }
+          : { status: 401, message: `Password did not match for username "${diag.configuredUsername}". The hash on the server was generated for a different password, or the env change was not redeployed. Regenerate with \`npm run hash-password\`, update the backend env, redeploy, then sign in.` };
+      res.status(detail.status).json({ success: false, code: diag.code, message: detail.message }); return;
+    }
     noteLoginSuccess(ip);
     const { token, expiresAt } = signDeveloperToken();
     // V7: best-effort OwnerUser bootstrap + owner audit; env login above

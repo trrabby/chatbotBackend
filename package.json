@@ -22,7 +22,9 @@
     "validate": "prisma validate",
     "dev:hash-password": "node scripts/hash-password.mjs",
     "build:widget": "node scripts/build-widget.mjs",
-    "test:cors": "node tests/cors-auth-errors.mjs"
+    "test:cors": "node tests/cors-auth-errors.mjs",
+    "hash-password": "node scripts/hash-password.mjs",
+    "test:dev-login": "node tests/dev-login-diagnostics.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",

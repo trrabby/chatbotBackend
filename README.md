@@ -242,8 +242,24 @@ seed script — this project has no seed file.
 | `npm run status` | `prisma migrate status` | Show migration status. |
 | `npm run format` | `prisma format` | Format `prisma/schema.prisma`. |
 | `npm run validate` | `prisma validate` | Validate `prisma/schema.prisma`. |
-| `npm run dev:hash-password` | `node scripts/hash-password.mjs` | Generate a `DEV_PASSWORD_HASH` value. |
+| `npm run hash-password` | `node scripts/hash-password.mjs` | Generate a `DEV_PASSWORD_HASH` value (colon form, Dokploy-safe). `npm run dev:hash-password` kept as alias. |
 | `npm run build:widget` | `node scripts/build-widget.mjs` | Rebuild the widget bundle into `public/embed/`. |
+
+## Owner Console login (DEV_USERNAME / password)
+
+Simplest path: set `DEV_USERNAME` + plain `DEV_PASSWORD` in the backend
+env, redeploy, sign in — then switch to a hash: run
+`npm run hash-password`, paste the printed **colon form**
+`DEV_PASSWORD_HASH=scrypt:<salt>:<hash>`, remove `DEV_PASSWORD`, redeploy.
+
+**Dokploy/compose $ trap:** env values undergo `$variable`
+interpolation, so a classic `scrypt$<salt>$<hash>` arrives mangled
+(parts eaten) and every password fails with 401. Use the colon form
+(no `$`), or escape every `$` as `$$` in Dokploy. The startup log shows
+the configured username, credential type and hash format valid/invalid,
+and login errors name the exact failure (`DEV_USERNAME_MISMATCH`,
+`DEV_PASSWORD_MISMATCH`, `DEV_HASH_FORMAT_INVALID`). Env changes do
+nothing until the backend is **redeployed**.
 
 ## Deploy
 
@@ -631,7 +647,7 @@ failures:
 | `CHATBOT_ADMIN_KEY` | Conditional | Chatbot server .env | Operator | — | Secret | `change-me-long-random` | Server service key (server-to-server header auth; no human login UI since V7). Service-key admin fails closed (503) when blank — by design. Wrong key = admin API 401. |
 | `CHATBOT_ALLOW_INSECURE_ADMIN` | Optional | Chatbot server .env | Operator | — | Public | `false` | Local-dev-only escape hatch. `true` in production is ignored/refused; never enable live. |
 | `DEV_USERNAME` | Conditional | Chatbot server .env | Operator | — | Public | `developer` | Developer console login stays off until username + password hash + token secret are set. |
-| `DEV_PASSWORD_HASH` | Conditional | Chatbot server .env | Operator | Generate: `npm run dev:hash-password` | Secret | `scrypt$<hash-from-npm-run-dev-hash-password>` | Preferred developer credential (scrypt hash). Missing/wrong = developer login refused. |
+| `DEV_PASSWORD_HASH` | Conditional | Chatbot server .env | Operator | Generate: `npm run hash-password` | Secret | `scrypt:<salt>:<hash>` | Preferred developer credential (scrypt hash, colon form). In Dokploy/compose a $ form is mangled by variable interpolation — use colon form or escape $$. |
 | `DEV_PASSWORD` | Optional | Chatbot server .env | Operator | — | Secret | `(blank)` | Plaintext fallback for developer login; flagged in System status. Prefer DEV_PASSWORD_HASH. |
 | `DEV_TOKEN_SECRET` | Conditional | Chatbot server .env | Operator | — | Secret | `<long-random-secret>` | Developer session tokens cannot be signed/verified = developer login off. |
 | `DEV_TOKEN_TTL_HOURS` | Optional | Chatbot server .env | Operator | — | Public | `8` | Default 8h developer session lifetime. |

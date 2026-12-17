@@ -1,6 +1,6 @@
 import { config } from "../../../config";
 import { prisma } from "../../../shared/prisma";
-import { developerEnabled, developerUsesPlainPassword } from "../Developer/dev.auth";
+import { developerCredentialInfo, developerEnabled } from "../Developer/dev.auth";
 import { testAiConnection, AiTestResult } from "../Ai/ai.client";
 
 /**
@@ -118,11 +118,17 @@ async function buildChecks(): Promise<SetupCheck[]> {
     : { id: "webcraft", label: "WebCraft connection (optional)", status: "ok", detail: "Not configured — that is fine. Admin-only clients are managed fully in the Owner Console; set WEBCRAFT_LICENSE_KEY only when WebCraft will provision/push licences." });
 
   /* ── Owner Console login (blocker) ────────────────────────────────── */
-  push(developerEnabled()
-    ? { id: "owner_login", label: "Owner Console login", status: developerUsesPlainPassword() ? "warn" : "ok", detail: developerUsesPlainPassword()
-        ? "Configured with plain DEV_PASSWORD — prefer DEV_PASSWORD_HASH (npm run dev:hash-password)."
-        : "Configured (DEV_USERNAME + DEV_PASSWORD_HASH)." }
-    : { id: "owner_login", label: "Owner Console login", status: "error", detail: "Not configured — nobody can sign in to the Owner Console to manage clients.", fix: "Set DEV_USERNAME, DEV_PASSWORD_HASH (npm run dev:hash-password) and DEV_TOKEN_SECRET in .env." });
+  const cred = developerCredentialInfo();
+  push(!developerEnabled() || !cred.usable
+    ? { id: "owner_login", label: "Owner Console login", status: "error",
+        detail: cred.hashFormat === "invalid"
+          ? `DEV_USERNAME="${cred.username}" is set, but DEV_PASSWORD_HASH format is INVALID (mangled — Dokploy/compose $ interpolation eats $salt/$hash, so no password can ever match).`
+          : "Not configured — nobody can sign in to the Owner Console to manage clients.",
+        fix: "Regenerate with `npm run hash-password` and paste the colon form scrypt:<salt>:<hash> (no $), or escape every $ as $$ in Dokploy/compose, or set DEV_PASSWORD (plain) temporarily. Set DEV_USERNAME + DEV_TOKEN_SECRET too, then redeploy." }
+    : { id: "owner_login", label: "Owner Console login", status: cred.type === "plain" || cred.hashFormat === "invalid" ? "warn" : "ok",
+        detail: `Username "${cred.username}" configured · credential: ${cred.type === "plain" ? "plain DEV_PASSWORD (temporary — prefer a hash)" : cred.type === "hash+plain" ? "DEV_PASSWORD_HASH + plain fallback" : "DEV_PASSWORD_HASH"}${cred.hashFormat ? ` · hash format ${cred.hashFormat}` : ""}. Sign in with exactly this username.`,
+        fix: cred.hashFormat === "invalid" ? "DEV_PASSWORD_HASH is mangled ($ interpolation) — plain DEV_PASSWORD is carrying login. Replace the hash with the colon form from `npm run hash-password`, then redeploy."
+          : cred.type === "plain" ? "Prefer DEV_PASSWORD_HASH (npm run hash-password, colon form) over plain DEV_PASSWORD." : undefined });
 
   /* ── Encryption key (blocker in production) ───────────────────────── */
   const encryptionSet = Boolean(process.env.SETTINGS_ENCRYPTION_KEY || process.env.CHANNEL_ENCRYPTION_KEY);

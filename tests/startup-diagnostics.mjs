@@ -9,7 +9,7 @@ delete process.env.SHOP_API_BASE_URL;
 delete process.env.FB_PAGE_ID;
 process.env.LICENSE_MODE = "enforce";
 process.env.DEV_USERNAME = "developer";
-process.env.DEV_PASSWORD_HASH = "scrypt$00$00";
+process.env.DEV_PASSWORD_HASH = "scrypt:" + "0".repeat(32) + ":" + "0".repeat(128); // valid format
 process.env.SETTINGS_ENCRYPTION_KEY = "test-encryption-key";
 process.env.CHATBOT_FRONTEND_URL = "https://chat.example.com";
 
@@ -32,7 +32,10 @@ const webcraft = status.checks.find((c) => c.id === "webcraft");
 assert.equal(webcraft.status, "ok");
 assert.match(webcraft.detail, /admin-only/i);
 // Owner login + encryption configured = ok; licence enforce = ok
-assert.equal(status.checks.find((c) => c.id === "owner_login").status, "ok");
+const ownerLogin = status.checks.find((c) => c.id === "owner_login");
+assert.equal(ownerLogin.status, "ok");
+assert.match(ownerLogin.detail, /developer/);          // configured username shown
+assert.match(ownerLogin.detail, /hash format valid/);  // credential type + format
 assert.equal(status.checks.find((c) => c.id === "encryption").status, "ok");
 assert.equal(status.checks.find((c) => c.id === "license_mode").status, "ok");
 // Only true blockers can make overall action_needed: here database may be
