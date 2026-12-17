@@ -201,7 +201,7 @@ built-in local TF-IDF matcher.
 ```bash
 cp .env.example .env        # fill DATABASE_URL + keys (see ENV KEYS)
 npm install
-npx prisma migrate dev      # create tables in your local PostgreSQL
+npm run migrate             # create tables in your local PostgreSQL
 npm run dev                 # http://localhost:5500  (public home at /, setup at /setup)
 ```
 
@@ -212,6 +212,30 @@ Then open `http://localhost:5500/setup` and work through the checklist
 For a first local chat test only, `LICENSE_MODE=open` disables licence
 enforcement — **never in production** (production is `enforce`; note that
 a *missing* `LICENSE_MODE` also behaves as open, so always set it).
+
+## Scripts
+
+Database scripts use generic names (no prefix). There is no
+seed script — this project has no seed file.
+
+| Script | Command | Purpose |
+|---|---|---|
+| `npm run dev` | `PORT=5500 tsx watch src/server.ts` | Run backend locally with reload (port 5500). |
+| `npm run build` | `prisma generate && prisma migrate deploy && tsc` | Production build; auto-migrates (`DATABASE_URL` needed at build time). |
+| `npm run start` | `PORT=5500 node dist/server.js` | Run the production build (port 5500). |
+| `npm run typecheck` | `tsc --noEmit` | TypeScript check without emitting. |
+| `npm run smoke` | `node tests/smoke.mjs` | Smoke test suite. |
+| `npm run generate` | `prisma generate` | Generate the Prisma client. |
+| `npm run migrate` | `prisma migrate dev` | Create/apply a migration in development. |
+| `npm run deploy` | `prisma migrate deploy` | Apply pending migrations (production). |
+| `npm run studio` | `prisma studio` | Open Prisma Studio. |
+| `npm run reset` | `prisma migrate reset` | Reset the database and re-apply all migrations. |
+| `npm run push` | `prisma db push` | Push schema changes without a migration (development only). |
+| `npm run status` | `prisma migrate status` | Show migration status. |
+| `npm run format` | `prisma format` | Format `prisma/schema.prisma`. |
+| `npm run validate` | `prisma validate` | Validate `prisma/schema.prisma`. |
+| `npm run dev:hash-password` | `node scripts/hash-password.mjs` | Generate a `DEV_PASSWORD_HASH` value. |
+| `npm run build:widget` | `node scripts/build-widget.mjs` | Rebuild the widget bundle into `public/embed/`. |
 
 ## Deploy
 

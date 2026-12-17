@@ -1,7 +1,7 @@
 {
   "name": "chatbot-api",
   "version": "7.0.0",
-  "description": "WebCraft Chatbot Platform V7 \u2014 one platform, many clients: per-client portal + knowledge base, website/Facebook/WhatsApp channels, WebCraft-only licence control, install packages (widget/server/CLI). See V7-CHANGES.md, SCHEMA.md, API-CONTRACT.md and README.md.",
+  "description": "WebCraft Chatbot Platform V7 — one platform, many clients: per-client portal + knowledge base, website/Facebook/WhatsApp channels, WebCraft-only licence control, install packages (widget/server/CLI). See V7-CHANGES.md, SCHEMA.md, API-CONTRACT.md and README.md.",
   "engines": {
     "node": ">=22.0.0"
   },
@@ -11,10 +11,15 @@
     "start": "PORT=5500 node dist/server.js",
     "typecheck": "tsc --noEmit",
     "smoke": "node tests/smoke.mjs",
+    "generate": "prisma generate",
+    "migrate": "prisma migrate dev",
+    "deploy": "prisma migrate deploy",
     "studio": "prisma studio",
-    "prisma:generate": "prisma generate",
-    "prisma:migrate": "prisma migrate dev",
-    "prisma:deploy": "prisma migrate deploy",
+    "reset": "prisma migrate reset",
+    "push": "prisma db push",
+    "status": "prisma migrate status",
+    "format": "prisma format",
+    "validate": "prisma validate",
     "dev:hash-password": "node scripts/hash-password.mjs",
     "build:widget": "node scripts/build-widget.mjs"
   },

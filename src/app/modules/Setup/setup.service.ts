@@ -60,7 +60,7 @@ async function buildChecks(): Promise<SetupCheck[]> {
   const databaseUrlSet = Boolean(process.env.DATABASE_URL);
   push(databaseUrlSet
     ? { id: "env_database_url", label: "DATABASE_URL", status: "ok", detail: "DATABASE_URL is set in .env." }
-    : { id: "env_database_url", label: "DATABASE_URL", status: "error", detail: "DATABASE_URL is not set — the chatbot has nowhere to store chats, leads and settings.", fix: "Set DATABASE_URL in .env (see .env.example), then run npm run prisma:migrate." });
+    : { id: "env_database_url", label: "DATABASE_URL", status: "error", detail: "DATABASE_URL is not set — the chatbot has nowhere to store chats, leads and settings.", fix: "Set DATABASE_URL in .env (see .env.example), then run npm run migrate." });
 
   /* ── Database reachable ───────────────────────────────────────────── */
   let dbOk = false;
@@ -74,14 +74,14 @@ async function buildChecks(): Promise<SetupCheck[]> {
     if (!dbOk && !dbErr) dbErr = "timed out after 3s";
   }
   push(!databaseUrlSet
-    ? { id: "database", label: "Database connection", status: "error", detail: "Cannot connect — DATABASE_URL is not set.", fix: "Set DATABASE_URL in .env, make sure PostgreSQL is running, then run npm run prisma:migrate." }
+    ? { id: "database", label: "Database connection", status: "error", detail: "Cannot connect — DATABASE_URL is not set.", fix: "Set DATABASE_URL in .env, make sure PostgreSQL is running, then run npm run migrate." }
     : dbOk
       ? { id: "database", label: "Database connection", status: "ok", detail: "PostgreSQL answered SELECT 1." }
-      : { id: "database", label: "Database connection", status: "error", detail: `Could not reach PostgreSQL (${dbErr}).`, fix: "Check PostgreSQL is running and DATABASE_URL is correct, then run npm run prisma:migrate." });
+      : { id: "database", label: "Database connection", status: "error", detail: `Could not reach PostgreSQL (${dbErr}).`, fix: "Check PostgreSQL is running and DATABASE_URL is correct, then run npm run migrate." });
 
   /* ── Migrations applied (only meaningful when the DB answers) ────── */
   if (!dbOk) {
-    push({ id: "migrations", label: "Database migrations", status: "error", detail: "Could not check migrations — the database is unreachable.", fix: "Fix the database connection first, then run npm run prisma:migrate." });
+    push({ id: "migrations", label: "Database migrations", status: "error", detail: "Could not check migrations — the database is unreachable.", fix: "Fix the database connection first, then run npm run migrate." });
   } else {
     try {
       const tables = await prisma.$queryRaw<{ table_name: string }[]>`
@@ -99,9 +99,9 @@ async function buildChecks(): Promise<SetupCheck[]> {
       if (have.has("pending_return_requests") && cols.length === 0) missing.push("the pending_return_requests.kind column (V4 exchanges)");
       push(missing.length === 0
         ? { id: "migrations", label: "Database migrations", status: "ok", detail: "All key tables are present, including leads and the V4 exchange column." }
-        : { id: "migrations", label: "Database migrations", status: "error", detail: `Migrations are not fully applied — missing ${missing.join(", ")}.`, fix: "Run npm run prisma:migrate (development) or npm run prisma:deploy (production) in the chatbot-api folder." });
+        : { id: "migrations", label: "Database migrations", status: "error", detail: `Migrations are not fully applied — missing ${missing.join(", ")}.`, fix: "Run npm run migrate (development) or npm run deploy (production) in the chatbot-api folder." });
     } catch (e) {
-      push({ id: "migrations", label: "Database migrations", status: "error", detail: `Could not inspect the database schema (${shortErr(e)}).`, fix: "Run npm run prisma:migrate in the chatbot-api folder." });
+      push({ id: "migrations", label: "Database migrations", status: "error", detail: `Could not inspect the database schema (${shortErr(e)}).`, fix: "Run npm run migrate in the chatbot-api folder." });
     }
   }
 
@@ -179,7 +179,7 @@ async function buildChecks(): Promise<SetupCheck[]> {
     const idx = await ProductIndexService.getStatus(config.clientKey);
     const lastSync = idx.lastSyncedAt ? ` Last synced ${idx.lastSyncedAt}.` : "";
     if (idx.tableMissing) {
-      push({ id: "product_index", label: "Product index", status: "error", detail: "The product_index_entries table does not exist — the V5.0 migration has not been applied, so the product index is running in temporary in-process memory only.", fix: "Run npm run prisma:deploy (production) or npm run prisma:migrate (development) in the chatbot-api folder, then restart. Until then, problem→solution matching still works via the live catalogue snapshot (first ~100 products)." });
+      push({ id: "product_index", label: "Product index", status: "error", detail: "The product_index_entries table does not exist — the V5.0 migration has not been applied, so the product index is running in temporary in-process memory only.", fix: "Run npm run deploy (production) or npm run migrate (development) in the chatbot-api folder, then restart. Until then, problem→solution matching still works via the live catalogue snapshot (first ~100 products)." });
     } else if (idx.building) {
       push({ id: "product_index", label: "Product index", status: "warn", detail: `The product index is building now (${idx.productCount} products so far, mode: ${idx.embeddingLabel}). Problem→solution questions use the best available state meanwhile.`, fix: "Wait for the sync to finish, then reload this page. You can watch progress via GET /api/admin/product-index/status." });
     } else if (idx.productCount === 0) {
