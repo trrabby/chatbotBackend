@@ -71,7 +71,7 @@ export const LicenseSyncController = {
       res.json({ synced: true, syncedAt: out.syncedAt, created: out.created });
     } catch (e) {
       if (e instanceof LicenseSyncError) { if (clientKey) void noteSyncError(clientKey, e.message); res.status(e.status).json({ synced: false, message: e.message }); return; }
-      res.status(500).json({ synced: false, message: `Could not apply the licence: ${(e as Error).message}` });
+      console.error("[license-sync] error:", (e as Error)?.stack || e); res.status(500).json({ synced: false, message: "Could not apply the licence. Please try again; the error has been logged." });
     }
   },
   /** WebCraft can read back what the chatbot currently holds for a client (reconciliation). */

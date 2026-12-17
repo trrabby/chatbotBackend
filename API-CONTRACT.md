@@ -1,7 +1,14 @@
 # API Contract — for the separate frontend (V7)
 
 Backend base: same origin in production, port **5500** locally.
-All JSON responses use `{ success: boolean, data?: …, message?: string }`
+All JSON responses use `{ success: boolean, data?: …, message?: string }`;
+every error is `{ success: false, message, code }` with a stable code
+(`UNAUTHORIZED`/`FORBIDDEN`/`NOT_FOUND`/`INTERNAL_ERROR`/
+`SERVICE_UNAVAILABLE`/…) — including unknown routes (404). CORS reflects
+the request Origin with `Access-Control-Allow-Credentials: true` (never
+`*` with credentials) and answers `OPTIONS` preflight on every route, so
+frontend `credentials: "include"` calls work cross-origin; optional
+`CORS_ORIGINS` restricts the reflected allowlist.
 unless noted (webhooks, health, exports, SSE stream). **V7 changed no
 route, method, or response shape** — only additive fields (dev-login
 `user.id`/`user.role`) and the removals listed at the end. **Generic

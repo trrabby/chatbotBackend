@@ -20,7 +20,7 @@ const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => async (r
   try { await fn(req, res); }
   catch (e) {
     const s = e instanceof KbError ? e.status : 500;
-    res.status(s).json({ success: false, message: e instanceof KbError ? e.message : `Server error: ${(e as Error).message}` });
+    if (!(e instanceof KbError)) console.error("[memory] error:", (e as Error)?.stack || e); res.status(s).json({ success: false, message: e instanceof KbError ? e.message : "Something went wrong on the server. Please try again; the error has been logged." });
   }
 };
 export const requireDeveloperOnly = (req: Request, res: Response, next: NextFunction): void => {

@@ -5,19 +5,35 @@ import { ApiRoutes } from "./app/routes";
 import { InternalLicenseRoutes } from "./app/modules/License/license.sync";
 import { publicStatsHandler } from "./app/modules/Public/public.stats";
 import { config } from "./config";
+import { corsOptionsFromEnv, errorEnvelopeMiddleware, globalErrorHandler, notFoundHandler } from "./shared/http";
 const app = express();
-app.use(cors());
+app.set("trust proxy", true); // Dokploy/Hostinger reverse proxy: req.ip + protocol are the real client's
+// CORS (17 Dec 2026 owner-login fix): reflect the request Origin (never
+// "*") with credentials allowed, so the separate frontend's
+// credentials:"include" fetches are not blocked by the browser, and
+// answer OPTIONS preflight for every route. CORS_ORIGINS optionally
+// restricts reflection to an allowlist (see src/shared/http.ts).
+app.use(cors(corsOptionsFromEnv()));
+app.options(/.*/, cors(corsOptionsFromEnv()));
+// Every JSON error leaves as { success:false, message, code }.
+app.use(errorEnvelopeMiddleware);
 // V4: keep the raw body so the Facebook webhook can verify Meta's
 // X-Hub-Signature-256 HMAC over the exact bytes received.
 app.use(express.json({ limit: "1mb", verify: (req: any, _res, buf) => { req.rawBody = buf; } }));
+app.use(express.urlencoded({ extended: true }));
 // V5.4: the embeddable widget bundle (built by `npm run build:widget`). Stores load it cross-origin with a plain <script>,
 // so it is served with CORS open and a short cache + ETag: a widget fix reaches every shop within minutes of a deploy.
+// (Plain script load, no credentials — "*" is correct here and only here.)
 app.use("/embed", express.static(path.join(__dirname, "..", "public", "embed"), { maxAge: "5m", setHeaders: (res) => { res.setHeader("Access-Control-Allow-Origin", "*"); } }));
 const healthHandler = async (_req: express.Request, res: express.Response) => {
   let db = "ok";
   try { const { prisma } = await import("./shared/prisma"); await prisma.$queryRaw`SELECT 1`; }
   catch (e: any) { db = "down"; console.error("[health] database check failed:", e?.message || e); }
-  res.status(db === "ok" ? 200 : 503).json({ success: db === "ok", service: "chatbot-api", status: db === "ok" ? "ok" : "degraded", database: db, version: "7.0.0" });
+  const ok = db === "ok";
+  res.status(ok ? 200 : 503).json({
+    success: ok, service: "chatbot-api", status: ok ? "ok" : "degraded", database: db, version: "7.0.0",
+    ...(ok ? {} : { message: "Database is unavailable right now. Please try again shortly.", code: "SERVICE_UNAVAILABLE" }),
+  });
 };
 app.get("/health", healthHandler);
 app.get("/api/health", healthHandler);
@@ -43,7 +59,6 @@ app.get("/setup", frontendRedirect("/owner"));
 app.get("/api/public/stats", publicStatsHandler);
 app.use("/internal", InternalLicenseRoutes);   // same path the store exposes, so WebCraft can use one URL shape for both
 app.use("/api", ApiRoutes);
-app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error("[server] error:", err?.stack || err?.message || err); res.status(err?.statusCode || 500).json({ success: false, message: err?.statusCode ? err.message : "Something went wrong on the server. Please try again; the error has been logged." });
-});
+app.use(notFoundHandler);
+app.use(globalErrorHandler);
 export default app;

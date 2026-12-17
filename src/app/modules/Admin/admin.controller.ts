@@ -39,7 +39,9 @@ export const AdminController = {
         features: b.features, licenseStatus: b.licenseStatus, validUntil: b.validUntil, active: b.active, webcraftLicenceKey: b.webcraftLicenceKey });
       res.json({ success: true, data: out });
     } catch (e: any) {
-      res.status(typeof e?.status === "number" ? e.status : 500).json({ success: false, code: e?.code, message: e?.message || "Server error" });
+      const st = typeof e?.status === "number" ? e.status : 500;
+      if (st >= 500) console.error("[admin] error:", e?.stack || e);
+      res.status(st).json({ success: false, code: e?.code, message: st >= 500 ? "Something went wrong on the server. Please try again; the error has been logged." : e?.message || "Request failed." });
     }
   },
   // V6 W-04: emergency break-glass pause/resume (max 24h, auto-expire, audited).
@@ -50,7 +52,7 @@ export const AdminController = {
       const out: any = await setBreakGlassPause(String(req.params.id), { hours: b.hours, reason: b.reason, actorType: isDeveloperRequest(req) ? "developer" : "admin", req });
       const { row, ...data } = out;
       res.json({ success: true, data });
-    } catch (e: any) { res.status(e instanceof PlatformError ? e.status : 500).json({ success: false, message: e?.message || "Server error" }); }
+    } catch (e: any) { const st = e instanceof PlatformError ? e.status : 500; if (st >= 500) console.error("[admin] error:", e?.stack || e); res.status(st).json({ success: false, message: st >= 500 ? "Something went wrong on the server. Please try again; the error has been logged." : e?.message || "Request failed." }); }
   },
   // Operator fallback: create/resend a client-portal invite for ONE client.
   // Primary path remains WebCraft provisioning; this never edits licence.
@@ -79,7 +81,7 @@ export const AdminController = {
         inviteExpiresAt: out.inviteExpiresAt || null,
       }});
     } catch (e: any) {
-      res.status(e instanceof PortalError ? e.status : 500).json({ success: false, message: e?.message || "Server error" });
+      const st = e instanceof PortalError ? e.status : 500; if (st >= 500) console.error("[admin] error:", e?.stack || e); res.status(st).json({ success: false, message: st >= 500 ? "Something went wrong on the server. Please try again; the error has been logged." : e?.message || "Request failed." });
     }
   },
   portalUsers: async (req: Request, res: Response) => {
@@ -109,6 +111,6 @@ export const AdminController = {
     if (!checkKey(req, res)) return;
     try {
       res.json({ success: true, data: await clearBreakGlassPause(String(req.params.id), { actorType: isDeveloperRequest(req) ? "developer" : "admin", req }) });
-    } catch (e: any) { res.status(e instanceof PlatformError ? e.status : 500).json({ success: false, message: e?.message || "Server error" }); }
+    } catch (e: any) { const st = e instanceof PlatformError ? e.status : 500; if (st >= 500) console.error("[admin] error:", e?.stack || e); res.status(st).json({ success: false, message: st >= 500 ? "Something went wrong on the server. Please try again; the error has been logged." : e?.message || "Request failed." }); }
   },
 };

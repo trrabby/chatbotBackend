@@ -23,6 +23,8 @@ technical-only with a read-only licence view.
 > licence keys added (or explicitly "none"), and deploy notes. A change
 > that makes this file untrue is not done.
 
+**Licence keys added in the 17 Dec 2026 CORS/auth audit: none.**
+
 **Licence keys added in V6: `whatsappChannel` (NEW — add it in the WebCraft
 catalog as BOOLEAN).** `chatbotMessenger` already existed.
 `chatbotMonthlyMessages` must be in the catalog as INT. Policy fields are
@@ -156,10 +158,7 @@ Prices/stock/dates are always read live and quoted verbatim.
 .
 ├── prisma/                  schema + migrations (PostgreSQL)
 ├── public/
-│   ├── home.html            public marketing home (Bengali-first)
-│   ├── portal.html          client portal UI (Bengali-first, Galada)
-│   ├── admin.html           technical console (licence read-only)
-│   ├── setup.html           first-run checklist
+│   ├── *.html               legacy static pages — NOT served (frontend repo owns all UI)
 │   └── embed/               built widget bundle (npm run build:widget)
 ├── src/
 │   ├── app/modules/         Admin, Ai, Channels, Chat, Connector, Developer,
@@ -202,12 +201,16 @@ built-in local TF-IDF matcher.
 cp .env.example .env        # fill DATABASE_URL + keys (see ENV KEYS)
 npm install
 npm run migrate             # create tables in your local PostgreSQL
-npm run dev                 # http://localhost:5500  (public home at /, setup at /setup)
+npm run dev                 # http://localhost:5500  (plain-text root; UI is the separate frontend, port 3500)
 ```
 
-Then open `http://localhost:5500/setup` and work through the checklist
-(database, client key, licence, shop connection, AI keys). Public home: `/`. Portal:
-`/portal`. Technical console: `/admin`. Health: `GET /api/health`.
+Then check `GET http://localhost:5500/api/health` (database reachable) and
+`GET /api/setup/status` (setup checklist JSON: database, client key,
+licence, shop connection, AI keys). The backend serves **no HTML**: `/` and
+`/api` answer plain text, `/admin` `/portal` `/setup` redirect to the
+separate frontend when `CHATBOT_FRONTEND_URL` is set. Public home, Owner
+Console (`/owner`) and Client Portal (`/portal`) all live in
+`chatbotFrontend` (port 3500) — the only two human doors.
 
 For a first local chat test only, `LICENSE_MODE=open` disables licence
 enforcement — **never in production** (production is `enforce`; note that
@@ -225,6 +228,7 @@ seed script — this project has no seed file.
 | `npm run start` | `PORT=5500 node dist/server.js` | Run the production build (port 5500). |
 | `npm run typecheck` | `tsc --noEmit` | TypeScript check without emitting. |
 | `npm run smoke` | `node tests/smoke.mjs` | Smoke test suite. |
+| `npm run test:cors` | `node tests/cors-auth-errors.mjs` | CORS preflight/credentials + auth error-envelope assertions (needs compiled `dist/`). |
 | `npm run generate` | `prisma generate` | Generate the Prisma client. |
 | `npm run migrate` | `prisma migrate dev` | Create/apply a migration in development. |
 | `npm run deploy` | `prisma migrate deploy` | Apply pending migrations (production). |
@@ -253,7 +257,7 @@ credentials are never shared with AI.
   `WEBCRAFT_LICENSE_KEY`, `PORTAL_SSO_SECRET`, `CHANNEL_ENCRYPTION_KEY` /
   `SETTINGS_ENCRYPTION_KEY` (back these up separately; losing them makes
   stored channel/settings secrets undecryptable).
-- After deploy: check `GET /api/health`, open `/setup`, then in WebCraft
+- After deploy: check `GET /api/health` and `GET /api/setup/status`, then in WebCraft
   **Save & Push** each client's licence and confirm the drift endpoint
   agrees. Rebuild the widget bundle (`npm run build:widget`) whenever
   `widget/` changes and commit `public/embed/`.
@@ -285,18 +289,18 @@ scrollbars, content never overflows at 360px, and the admin/portal
 logo links back to the public home page (`/`).
 
 
-`GET /` serves the public marketing site (Bengali-first, EN toggle):
+The separate frontend's `/` serves the public marketing site (Bengali-first, EN toggle; backend `GET /` is plain text only):
 what the chatbot does, how it works, channels, which businesses it
 serves, trust/isolation, FAQ — and every "own this chatbot" CTA links
 directly to WebCraft contact (`WEBCRAFT_CONTACT_URL`, default
 `https://webcraft.com.bd/contact`; owner: verify the exact contact
-path). Health stays at `/health` + `/api/health`; first-run setup
-stays at `/setup`; portal login `/portal`, technical console `/admin`
-(linked discreetly in the footer). Footer: Developed by webcraft.com.bd.
+path). Health stays at backend `/health` + `/api/health`; setup status is
+backend `GET /api/setup/status`; portal login is frontend `/portal`, Owner
+Console frontend `/owner`. Footer: Developed by webcraft.com.bd.
 
 | Call | Purpose |
 |---|---|
-| `GET /` | Public marketing home. |
+| frontend `GET /` | Public marketing home (backend `GET /` = plain server-running text). |
 | `GET /api/public/stats` | Live aggregate counts only (clients/businesses, conversations, messages answered, active portal users). No client names/PII; cached 60s; DB down = `available:false` and the page hides stats — numbers are never invented. |
 
 ## Settings master + connection line
@@ -378,8 +382,9 @@ documented as the **server service key**: server-to-server header auth
 (`x-chatbot-admin-key`) for scripts/integrations, never typed into a
 login page (the old admin-key login tab and `/admin/classic` are removed).
 Clients never use either — they use the Client Portal (`/portal`).
-Static `/admin`, `/portal`, `/setup`, `/` pages are fallbacks until the
-separate frontend reaches parity; see `API-CONTRACT.md` + `SCHEMA.md`.
+Backend `/admin`, `/portal`, `/setup` only redirect to the frontend
+(`CHATBOT_FRONTEND_URL`); the legacy `public/*.html` files are no longer
+served by any route. See `API-CONTRACT.md` + `SCHEMA.md`.
 saves: `POST /api/admin/settings`, `PUT/PATCH /api/portal/settings`,
 `PUT /api/dev/clients/:id/settings` (403 + audit when site-master and no
 verified site admin login).
@@ -553,10 +558,37 @@ Policy fields (lock behaviour, notice text/language, maintenance, renewal
 URL, branding, export-when-locked, provisional…) are first-class licence
 fields pushed flat by WebCraft — **never** add them as catalog keys.
 
+## Mandatory env + CORS / error contract
+
+**Only these env keys are mandatory in production** — everything else is
+managed from Settings / the portal, or is an optional fallback:
+`PORT=5500` · `NODE_ENV=production` · `DATABASE_URL` (database port 5501) ·
+`LICENSE_MODE=enforce` · `DEV_USERNAME` · `DEV_PASSWORD_HASH` ·
+`DEV_TOKEN_SECRET` · `SETTINGS_ENCRYPTION_KEY` · `WEBCRAFT_LICENSE_KEY`
+(the per-project licence key) · `CHATBOT_ADMIN_KEY` (server service key) ·
+`PUBLIC_BASE_URL`. `CHATBOT_FRONTEND_URL` is **optional** (only drives the
+`/admin` `/portal` `/setup` redirects; it never restricts CORS by itself).
+
+**CORS:** browser calls are cross-origin (frontend port 3500, widgets on
+client sites) and use `credentials: "include"`, so the API **reflects the
+request Origin** (never `*` with credentials) and sends
+`Access-Control-Allow-Credentials: true`; `OPTIONS` preflight is answered
+for every route. Optional `CORS_ORIGINS` restricts reflection to an
+allowlist (frontend + widget sites must all be listed then).
+
+**Errors:** every JSON error is `{ success: false, message, code }` with a
+stable machine code (`UNAUTHORIZED` 401, `FORBIDDEN` 403, `NOT_FOUND` 404,
+`INTERNAL_ERROR` 500, `SERVICE_UNAVAILABLE` 503, …) so the frontend
+classifies without parsing prose. Unknown routes answer the same shape
+(404), malformed JSON 400, oversized body 413; 5xx messages never leak
+internals (original error is logged server-side). Licence-sync errors keep
+`synced: false` and gain `success`/`code`. Health: `GET /health` and
+`GET /api/health` (503 + `SERVICE_UNAVAILABLE` when the database is down).
+
 ## ENV KEYS (complete)
 
 Every key in `.env.example` appears in the tables below and vice versa
-(170 keys, verified by script — re-verified in V7, no new keys). "Conditional" =
+(172 keys, verified by script — re-verified 17 Dec 2026 CORS/auth audit; `CORS_ORIGINS` added then, no licence keys). "Conditional" =
 required only when that feature/mode is used. Placeholder examples only —
 never commit real values. The three pairings that cause most setup
 failures:
@@ -579,6 +611,7 @@ failures:
 | `DATABASE_URL` | Required | Chatbot server .env | Operator | — | Secret | `"postgresql://user:password@localhost:5501/chatbot?schema=public"` | No database = service cannot start / health 503. Wrong credentials = same. |
 | `PUBLIC_BASE_URL` | Optional | Chatbot server .env | Operator | — | Public | `https://chatbot.example.com` | Embed/install snippets guess the origin from the request; wrong value = snippets point at the wrong host. |
 | `CHATBOT_FRONTEND_URL` | Optional | Chatbot server .env | Operator | Frontend origin (chatbotFrontend, port 3500) | Public | `https://chat.example.com` | Set = backend `/admin` `/portal` `/setup` redirect to the frontend (home/owner/portal there); unset = plain pointer message. Backend `/` and `/api` always plain server-running text. |
+| `CORS_ORIGINS` | Optional | Chatbot server .env | Operator | Frontend origin + every client site running the widget | Public | `(blank)` | Unset = reflect any browser Origin with credentials (never `*`), so frontend `credentials:"include"` and widgets on arbitrary client sites work. Set = only listed origins (+ `CHATBOT_FRONTEND_URL` + loopback) reflected; a forgotten widget/frontend origin is blocked by the browser ("failed to fetch"). |
 | `PUBLIC_RATE_LIMIT_PER_MIN` | Optional | Chatbot server .env | Operator | — | Public | `300` | Default 300/min per client/IP. Too low = real customers get 429; too high = weaker abuse guard. |
 | `DOMAIN_ALLOWLIST_STRICT` | Optional | Chatbot server .env | Operator | — | Public | `false` | Default off: unknown Origin is logged/allowed for non-browser callers. On = stricter, may block server-side callers without Origin. |
 | `CHATBOT_TIMEZONE` | Optional | Chatbot server .env | Operator | — | Public | `Asia/Dhaka` | Default Asia/Dhaka. Wrong zone = flash-sale/delivery dates quoted in the wrong timezone. |

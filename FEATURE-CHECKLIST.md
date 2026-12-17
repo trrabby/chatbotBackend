@@ -70,3 +70,19 @@ Status: Done=end-to-end+tested here. Partial=honest limit. API contracts preserv
 |V7-09|Docs SCHEMA.md + API-CONTRACT.md + V7-CHANGES.md + README/env sync|v7-schema-cleanup|Done|
 |V7-10|No feature loss / no licence keys; tsc + v6-platform/v6-settings/v55/smoke/v6-memory suites|run|Done|
 Licence keys added in V7: none.
+
+## Backend audit — CORS/auth + architecture (17 Dec 2026, no licence keys)
+Owner login "failed to fetch" root cause: `cors()` default sent
+`Access-Control-Allow-Origin: *` without credentials, which browsers reject
+for frontend `credentials:"include"` calls. Fixed + audited vs saved contexts.
+| # | Feature | Test | Status |
+|---|---|---|---|
+|A-01|CORS reflects request Origin (never `*` with credentials), `Allow-Credentials: true`, OPTIONS preflight 204 on all routes, auth headers allowed; optional `CORS_ORIGINS` allowlist (frontend URL alone never restricts; loopback allowed)|cors-auth-errors|Done|
+|A-02|Every JSON error `{success:false,message,code}` (401 UNAUTHORIZED/403 FORBIDDEN/404 NOT_FOUND/500 INTERNAL_ERROR/503 SERVICE_UNAVAILABLE…), unknown route JSON 404, malformed JSON 400, licence-sync keeps `synced:false` + gains success/code|cors-auth-errors|Done|
+|A-03|Health `/health` + `/api/health` honest DB check; 503 carries message+code|cors-auth-errors|Done|
+|A-04|5xx messages sanitised (dev/portal/platform/KB/memory/admin/settings/licence wraps log original, never leak)|cors-auth-errors+grep|Done|
+|A-05|Serial 6: backend 5500/db 5501/frontend 3500 in scripts+README; generic plain-text root; script names unprefixed (migrate/deploy/studio/reset/push/status/format/validate/generate)|inspect+smoke|Done|
+|A-06|Mandatory env only (PORT/NODE_ENV/DATABASE_URL/LICENSE_MODE/DEV_USERNAME/DEV_PASSWORD_HASH/DEV_TOKEN_SECRET/SETTINGS_ENCRYPTION_KEY/WEBCRAFT_LICENSE_KEY/CHATBOT_ADMIN_KEY/PUBLIC_BASE_URL), rest Settings/portal; `CHATBOT_FRONTEND_URL` optional; README env table = .env.example (172 keys)|script cross-check|Done|
+|A-07|Licence contract flat/policy/FULL_LOCK exact copy, settings-master 403+audit, tenant isolation, audit trail, two doors (Owner Console + Client Portal, no admin-key human login)|v55-contract+v6-platform+v6-settings-connection|Done|
+|A-08|README truth: no backend HTML (legacy public/*.html unserved), run/deploy/setup-status paths, CORS/error contract, mandatory env|inspect|Done|
+Licence keys added in this audit: none. Tests: tsc clean; smoke; cors-auth-errors 35; v55-contract 29; v6-platform 77; v6-settings-connection 26; v7-schema-cleanup 85.

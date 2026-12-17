@@ -146,11 +146,13 @@ ok(r.status === 403, "dev site client settings refused 403");
 r = await req("PUT", `/api/dev/clients/${soloRow.id}/settings`, { values: { chatbot_title: "Solo Dev" } }, T);
 ok(r.status === 200, "dev standalone settings ok");
 
-// UI markup served
+// Two doors (17 Dec 2026): backend serves no UI — /admin and /portal only
+// point at the separate frontend, which renders the connection line from
+// the API `connection` object asserted above.
 const adminHtml = await (await fetch(BASE + "/admin")).text();
 const portalHtml = await (await fetch(BASE + "/portal")).text();
-ok(adminHtml.includes("connectionLine") && adminHtml.includes("WebCraft site:") && !adminHtml.includes("WebCraft site client — WebCraft"), "admin UI connection line served");
-ok(portalHtml.includes("WebCraft site:") && !portalHtml.includes("WebCraft site client — WebCraft") && portalHtml.includes("connDisabled"), "portal UI connection line served");
+ok(adminHtml.includes("chatbot frontend") && !adminHtml.includes("<html"), "backend /admin is a plain frontend pointer, no HTML");
+ok(portalHtml.includes("chatbot frontend") && !portalHtml.includes("<html"), "backend /portal is a plain frontend pointer, no HTML");
 
 console.log(`\nSETTINGS CONNECTION TEST: ${n} assertions passed`);
 srv.close(); shop.close(); process.exit(0);

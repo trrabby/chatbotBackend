@@ -90,7 +90,7 @@ export const SettingsController = {
       await SettingsService.saveDbOverrides(values, targetClient || undefined);
       res.json({ success: true, data: { mode: "standalone", savedTo: "chatbot DB overrides", clientKey: targetClient || config.clientKey || "default" } });
     } catch (e) {
-      res.status(500).json({ success: false, message: `Could not save settings: ${(e as Error).message}` });
+      console.error("[settings] save error:", (e as Error)?.stack || e); res.status(500).json({ success: false, message: "Could not save settings. Please try again; the error has been logged." });
     }
   },
 };

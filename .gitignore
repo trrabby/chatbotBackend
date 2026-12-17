@@ -3,3 +3,6 @@ dist/
 .env
 storage/
 *.log
+*.tsbuildinfo
+.env.*
+!.env.example

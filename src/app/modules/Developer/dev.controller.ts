@@ -9,7 +9,7 @@ import { audit } from "../Platform/platform.audit";
 const baseUrlOf = (req: Request): string => (process.env.PUBLIC_BASE_URL || `${String(req.header("x-forwarded-proto") || req.protocol).split(",")[0]}://${req.get("host")}`).replace(/\/+$/, "");
 const wrap = (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
   try { await fn(req, res); }
-  catch (e) { const s = e instanceof DevError ? e.status : typeof (e as any)?.status === "number" ? (e as any).status : 500; res.status(s).json({ success: false, message: s === 500 ? `Server error: ${(e as Error).message}` : (e as Error).message }); }
+  catch (e) { const s = e instanceof DevError ? e.status : typeof (e as any)?.status === "number" ? (e as any).status : 500; if (s >= 500) console.error("[dev] error:", (e as Error)?.stack || e); res.status(s).json({ success: false, message: s >= 500 ? "Something went wrong on the server. Please try again; the error has been logged." : (e as Error).message }); }
 };
 export const requireDeveloper = (req: Request, res: Response, next: () => void) => {
   if (!developerEnabled()) { res.status(503).json({ success: false, message: "Developer login is not configured. Set DEV_USERNAME and DEV_PASSWORD_HASH in .env." }); return; }
