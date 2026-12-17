@@ -114,8 +114,8 @@ async function buildChecks(): Promise<SetupCheck[]> {
 
   /* ── WebCraft connection — OPTIONAL ───────────────────────────────── */
   push(process.env.WEBCRAFT_LICENSE_KEY
-    ? { id: "webcraft", label: "WebCraft connection (optional)", status: "ok", detail: "WEBCRAFT_LICENSE_KEY is set — WebCraft can provision clients and push licences for embedded and standalone clients." }
-    : { id: "webcraft", label: "WebCraft connection (optional)", status: "ok", detail: "Not configured — that is fine. Admin-only clients are managed fully in the Owner Console; set WEBCRAFT_LICENSE_KEY only when WebCraft will provision/push licences." });
+    ? { id: "webcraft", label: "WebCraft connection (optional)", status: "ok", detail: "Legacy shared WEBCRAFT_LICENSE_KEY is set (deprecated fallback only). Primary auth is per-client: embedded = parent product project licence key, standalone = own chatbot project licence key, admin-only = no key." }
+    : { id: "webcraft", label: "WebCraft connection (optional)", status: "ok", detail: "No shared key — correct. Embedded clients authenticate with the parent project licence key, standalone with their own project key (both bound hashed per client), admin-only needs no key. WEBCRAFT_LICENSE_KEY env is only a deprecated legacy fallback." });
 
   /* ── Owner Console login (blocker) ────────────────────────────────── */
   const cred = developerCredentialInfo();

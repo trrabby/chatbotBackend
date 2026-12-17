@@ -25,6 +25,7 @@ import {
 import { CURRENT_WIDGET_VERSION, compareVersions } from "./widget.version";
 import { developerEnabled, developerUsesPlainPassword } from "./dev.auth";
 import { invalidateLicenseCache } from "../License/license.service";
+import { commanderOf, hashLicenceKey, licenceKeySourceOf } from "../License/license.sync";
 import { invalidateAllowedDomains, normaliseDomain } from "../Platform/public.guard";
 import { audit } from "../Platform/platform.audit";
 import { classifySettingsClient } from "../Settings/settings.connection";
@@ -101,6 +102,8 @@ export interface ClientView {
   monthlyMessageCap: number | null;
   /** V6: WebCraft link, domain allowlist, break-glass pause, licence read-only. */
   webcraftProjectId: string | null;
+  licenceCommander: "embedded" | "webcraft-standalone" | "admin-only";
+  licenceKeySource: "parent-project" | "own-project" | "none" | "legacy-shared";
   allowedDomains: string[];
   breakGlassUntil: string | null;
   licenceReadOnly: boolean;
@@ -165,9 +168,11 @@ export const viewOf = (row: any, sessions = 0): ClientView => {
         ? null
         : messageCapOf({ ...eff, mode: "LICENSED", features: stored as any }),
     webcraftProjectId: (row as any).webcraftProjectId || null,
+    licenceCommander: commanderOf(row),
+    licenceKeySource: licenceKeySourceOf(row),
     allowedDomains: Array.isArray((row as any).allowedDomains) ? (row as any).allowedDomains : [],
     breakGlassUntil: (row as any).breakGlassUntil ? new Date((row as any).breakGlassUntil).toISOString() : null,
-    licenceReadOnly: eff.managedBy === "webcraft" || !!(row as any).webcraftProjectId,
+    licenceReadOnly: commanderOf(row) !== "admin-only",
     settingsConnection: (() => { const c = classifySettingsClient(row, String(row.clientKey));
       return { master: c.master, masterReason: c.reason, siteBaseUrl: c.siteBaseUrl, editableHere: c.master === "standalone",
         line: c.master === "site" ? "Not logged in to site — read-only here; site Settings → Chatbot is the master." : "Standalone — settings here are the master.",
@@ -215,6 +220,8 @@ const envClientView = (sessions: number): ClientView | null => {
     extraFeatures: {},
     monthlyMessageCap: null,
     webcraftProjectId: null,
+    licenceCommander: "admin-only",
+    licenceKeySource: "none",
     allowedDomains: [],
     breakGlassUntil: null,
     licenceReadOnly: false,
@@ -316,8 +323,11 @@ export const DevService = {
     };
     if (v.cap !== undefined && v.cap !== null)
       features[MESSAGE_CAP_KEY] = v.cap;
-    const webcraft = String(b.licenseSource || "manual") === "webcraft"; // awaiting WebCraft's first push → locked until it arrives
-    const row = await prisma.clientConfig.create({
+    const commander = ["embedded", "webcraft-standalone", "admin-only"].includes(String(b.licenceCommander || ""))
+      ? String(b.licenceCommander) : (String(b.licenseSource || "manual") === "webcraft" ? "webcraft-standalone" : "admin-only");
+    const bindKey = b.webcraftLicenceKey || b.parentLicenceKey || b.licenceKey;
+    if (commander !== "admin-only" && b.requireLicenceKey && !bindKey) throw new DevError(400, commander === "embedded" ? "Embedded client needs the parent product project licence key to bind (hashed)." : "Standalone client needs its own WebCraft project licence key to bind (hashed).");
+    const row = await (prisma.clientConfig as any).create({
       data: {
         clientKey: generateClientKey(),
         shopName: v.shopName,
@@ -325,11 +335,14 @@ export const DevService = {
         features,
         licenseStatus: v.licenseStatus || "TRIAL",
         validUntil: v.validUntil ?? null,
+        licenceCommander: commander,
         config: {
           active: true,
           notes: String(b.notes || "").slice(0, 1000),
           createdBy: "developer",
-          license: { managedBy: webcraft ? "webcraft" : "manual" },
+          license: { managedBy: commander === "admin-only" ? "manual" : "webcraft",
+            licenceKeySource: commander === "admin-only" ? "none" : bindKey ? (commander === "embedded" ? "parent-project" : "own-project") : "legacy-shared",
+            ...(bindKey && commander !== "admin-only" ? { webcraftKeyHash: hashLicenceKey(String(bindKey)) } : {}) },
         },
       },
     });
@@ -352,10 +365,10 @@ export const DevService = {
     // One licence commander per client. A WebCraft-commanded client's
     // licence (embedded product project or standalone) is READ-ONLY here.
     // Admin-only clients (no WebCraft) are commanded from this console.
-    if ((bk.managedBy === "webcraft" || (row as any).webcraftProjectId) && touchesLicence)
+    if (commanderOf(row) !== "admin-only" && touchesLicence && b.licenceCommander === undefined)
       throw new DevError(
         403,
-        `Licence is managed by WebCraft and is read-only in the chatbot${bk.lastSyncedAt ? ` (last pushed ${bk.lastSyncedAt})` : " (no push received yet)"}. Change it in WebCraft — it arrives by licence push. For an emergency stop use the break-glass pause (max 24h, audited).`,
+        `Licence is commanded by ${commanderOf(row) === "embedded" ? "the parent product project" : "its WebCraft chatbot project"} and is read-only here${bk.lastSyncedAt ? ` (last pushed ${bk.lastSyncedAt})` : " (no push received yet)"}. Change it there — it arrives by licence push. Admin-only clients are edited here. Emergency stop: break-glass pause (max 24h, audited).`,
       );
     const data: Record<string, any> = { ...v };
     delete data.cap;
@@ -406,6 +419,17 @@ export const DevService = {
       !data.licenseStatus
     )
       data.licenseStatus = "ACTIVE";
+    if (b.licenceCommander !== undefined) {
+      if (!["embedded", "webcraft-standalone", "admin-only"].includes(String(b.licenceCommander))) throw new DevError(400, "licenceCommander must be embedded, webcraft-standalone or admin-only.");
+      data.licenceCommander = String(b.licenceCommander);
+      const bindKey = b.webcraftLicenceKey || b.parentLicenceKey || b.licenceKey;
+      const lic: Record<string, any> = { ...bk, managedBy: data.licenceCommander === "admin-only" ? "manual" : "webcraft",
+        licenceKeySource: data.licenceCommander === "admin-only" ? "none" : bindKey || bk.webcraftKeyHash ? (data.licenceCommander === "embedded" ? "parent-project" : "own-project") : "legacy-shared" };
+      if (bindKey && data.licenceCommander !== "admin-only") lic.webcraftKeyHash = hashLicenceKey(String(bindKey));
+      if (data.licenceCommander === "admin-only") delete lic.webcraftKeyHash;
+      data.config = { ...(data.config || cfg), license: lic };
+      void audit({ clientKey: String(row.clientKey), actorType: "developer", action: "client.commander.change", entity: "ClientConfig", entityId: String(row.id), metadata: { from: commanderOf(row), to: data.licenceCommander, licenceKeySource: lic.licenceKeySource } });
+    }
     const next = await prisma.clientConfig.update({ where: { id }, data });
     invalidateClientOverrides(row.clientKey);
     invalidateLicenseCache(row.clientKey);

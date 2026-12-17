@@ -9,15 +9,19 @@ Every call below is WebCraft → chatbot over HTTPS.
 Auth for internal calls: `Authorization: Bearer <licence key>` (raw key and
 `x-webcraft-licence-key` header also accepted). Two key forms work:
 
-- **Per-project licence key (recommended):** the key WebCraft generates for
-  the project, given to the chatbot at provisioning (`webcraftLicenceKey`,
-  stored only as a SHA-256 hash) or via the admin console. Checked for that
-  client only.
-- **Shared key:** `WEBCRAFT_LICENSE_KEY` in the chatbot `.env` — one key for
-  the whole deployment. Simpler for a single shop; less isolated.
+- **Embedded:** the **parent product project's licence key** (Elite Store /
+  SchoolOS / ApartmentOS project). Chatbot is a feature inside that project —
+  **no separate chatbot licence key, no separate chatbot project.**
+- **Standalone:** that **chatbot project's own licence key** in WebCraft —
+  needed for billing/accountability of the separate product.
+- **Admin-only:** **no licence key**; Owner Console manages, pushes refused.
+- Per-client key is bound at provisioning (`licenceCommander` +
+  `webcraftLicenceKey`/`parentLicenceKey`, stored only as SHA-256 hash) or
+  pre-bound in Owner Console, and checked for that client only.
+- `WEBCRAFT_LICENSE_KEY` env is a **deprecated legacy shared fallback only**
+  for unbound legacy clients — leave unset; it never overrides a bound key.
 
-No key configured = internal endpoints answer **503**. Wrong key = clean
-**401** (WebCraft's previous-key rotation fallback works).
+Wrong key = clean **401**; admin-only push = **403**.
 
 ## One-time setup in WebCraft
 
@@ -37,7 +41,7 @@ No key configured = internal endpoints answer **503**. Wrong key = clean
    - Auth strategy: **BEARER_HEADER** (raw key header also accepted).
 4. Set the chatbot server env (see README → ENV KEYS): at minimum
    `LICENSE_MODE=enforce`, `DATABASE_URL`, `CHATBOT_ADMIN_KEY`,
-   `WEBCRAFT_LICENSE_KEY` (or per-project keys), `PORTAL_SSO_SECRET`,
+   per-client licence key binding (parent/own project; no global key), `PORTAL_SSO_SECRET`,
    `CHANNEL_ENCRYPTION_KEY` / `SETTINGS_ENCRYPTION_KEY`.
 
 ## Provision a client (W-01, idempotent)
@@ -148,12 +152,12 @@ Licence read-only has one emergency exception: an operator can pause a
 client's chat for at most 24 hours from the technical console (Danger
 zone). It is audit-logged, auto-expires, and does **not** change the
 licence — WebCraft's next push does not clear it; resume or expiry does.
-Commercial suspension still belongs to WebCraft (push SUSPENDED).
+Commercial suspension belongs to the commander: parent/own WebCraft project push, or Owner Console for admin-only.
 
 ## Key rotation
 
-Generate the new key in WebCraft, update it in the chatbot (per-client key
-via provisioning/console, or `WEBCRAFT_LICENSE_KEY` env) during the overlap
+Generate the new key in WebCraft (parent project for embedded, own project
+for standalone), re-bind it per client via provisioning/console during the overlap
 window, then push. Until updated, pushes still land via WebCraft's
 previous-key fallback on 401.
 

@@ -1,6 +1,10 @@
 /**
  * V5.4 — WebCraft → chatbot LICENCE PUSH, one call per client. Mirrors the store's POST /internal/license-sync:
- *   Authorization: Bearer <WEBCRAFT_LICENSE_KEY>      (raw key also accepted; constant-time compare; 503 until the key is configured)
+ *   Authorization: Bearer <licence key>  — embedded: the PARENT product project's licence key
+ *   (chatbot is a feature inside it, no separate chatbot key/project); standalone: that
+ *   chatbot project's own licence key. Stored hashed per client binding. Admin-only
+ *   clients have no licence key and never accept pushes. WEBCRAFT_LICENSE_KEY env is a
+ *   deprecated legacy shared fallback only, never mandatory.
  *   body: { clientKey, status, planType?, tier?, validUntil?, ...flat feature flags }   (boolean | number | string | null values)
  *   200  { synced: true, syncedAt, created }          (top-level, exactly like the store — WebCraft reads these fields)
  * One chatbot serves many shops, so the body names the client (`clientKey`, or header x-chatbot-client-key, or /license-sync/:clientKey).
@@ -16,23 +20,41 @@ import { LicenseSyncError, ParsedSync, bookkeepingOf, parseSyncBody } from "./li
 
 const safeEq = (a: string, b: string): boolean => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 export const hashLicenceKey = (key: string): string => createHash("sha256").update(String(key || "")).digest("hex");
-/** V5.5: per-client licence key (stored only as SHA-256 hash in config.license.webcraftKeyHash,
- *  set via developer/admin client upsert field `webcraftLicenceKey`) wins for that client;
- *  otherwise the shared WEBCRAFT_LICENSE_KEY env key applies (multi-client deployments). */
+export type LicenceCommander = "embedded" | "webcraft-standalone" | "admin-only";
+export const commanderOf = (row: any): LicenceCommander => {
+  const c = String(row?.licenceCommander || "");
+  if (c === "embedded" || c === "admin-only" || c === "webcraft-standalone") return c;
+  return row?.config?.license?.managedBy === "manual" && !row?.webcraftProjectId ? "admin-only" : "webcraft-standalone";
+};
+export const licenceKeySourceOf = (row: any): "parent-project" | "own-project" | "none" | "legacy-shared" => {
+  const c = commanderOf(row);
+  if (c === "admin-only") return "none";
+  if (row?.config?.license?.webcraftKeyHash) return c === "embedded" ? "parent-project" : "own-project";
+  return "legacy-shared";
+};
+/** Auth per commander: embedded = parent project licence key, standalone = own
+ *  project licence key, both stored hashed per client (primary). Admin-only =
+ *  no key, pushes refused. Shared WEBCRAFT_LICENSE_KEY env = legacy fallback
+ *  ONLY for clients with no bound key yet; never mandatory, never overrides
+ *  a bound per-client key. */
 export const verifyWebcraftKey = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-  const provided = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "").trim();
+  const provided = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "").trim()
+    || String(req.header("x-webcraft-licence-key") || req.header("x-webcraft-license-key") || "");
   const clientKey = String(req.params.clientKey || req.header("x-chatbot-client-key") || req.query.clientKey || (req.body as any)?.clientKey || "");
-  if (clientKey && provided) {
-    try {
-      const row: any = await prisma.clientConfig.findUnique({ where: { clientKey } });
-      const hash = row?.config?.license?.webcraftKeyHash;
-      if (hash) { if (safeEq(hashLicenceKey(provided), String(hash))) { next(); return; } res.status(401).json({ synced: false, message: "Invalid license key" }); return; }
-    } catch { /* fall through to shared key */ }
+  let row: any = null;
+  if (clientKey) { try { row = await prisma.clientConfig.findUnique({ where: { clientKey } }); } catch { /* legacy fallback below */ } }
+  if (row && commanderOf(row) === "admin-only") {
+    res.status(403).json({ synced: false, success: false, code: "ADMIN_ONLY_CLIENT", message: "Admin-only client — no licence key, licence is managed in the Owner Console. WebCraft pushes are refused." }); return;
   }
-  const expected = process.env.WEBCRAFT_LICENSE_KEY || "";
-  if (!expected) { res.status(503).json({ synced: false, message: "WEBCRAFT_LICENSE_KEY is not configured on this chatbot instance." }); return; }
-  if (!provided || !safeEq(provided, expected)) { res.status(401).json({ synced: false, message: "Invalid license key" }); return; }
-  next();
+  const hash = row?.config?.license?.webcraftKeyHash;
+  if (hash) {
+    if (provided && safeEq(hashLicenceKey(provided), String(hash))) { next(); return; }
+    res.status(401).json({ synced: false, success: false, code: "INVALID_LICENCE_KEY", message: commanderOf(row) === "embedded" ? "Invalid licence key — embedded chatbot uses the parent product project's licence key." : "Invalid licence key — standalone chatbot uses its own WebCraft project licence key." }); return;
+  }
+  const legacy = process.env.WEBCRAFT_LICENSE_KEY || "";
+  if (legacy && provided && safeEq(provided, legacy)) { next(); return; }
+  if (!provided) { res.status(401).json({ synced: false, success: false, code: "LICENCE_KEY_REQUIRED", message: "Licence key required: embedded = parent project licence key, standalone = own project licence key. Bind it per client (provision/console); WEBCRAFT_LICENSE_KEY env is only a deprecated legacy fallback." }); return; }
+  res.status(401).json({ synced: false, success: false, code: "INVALID_LICENCE_KEY", message: "Invalid licence key for this client." });
 };
 const autoProvision = (): boolean => String(process.env.WEBCRAFT_AUTO_PROVISION ?? "true").toLowerCase() !== "false";
 const KEY_RE = /^[A-Za-z0-9_\-]{8,120}$/;
@@ -44,7 +66,7 @@ export async function applyLicenseSync(clientKey: string, p: ParsedSync, source:
   if (!row && !autoProvision()) throw new LicenseSyncError(404, "Unknown client. Create it in the developer console first (WEBCRAFT_AUTO_PROVISION=false).");
   const syncedAt = new Date().toISOString();
   const prev = (row?.config && typeof row.config === "object" ? row.config : {}) as Record<string, any>;
-  const license = { ...bookkeepingOf(row), managedBy: "webcraft", lastSyncedAt: syncedAt, lastSyncSource: source, planType: p.planType, tier: p.tier, policy: p.policy, syncError: null, syncErrorAt: null };
+  const license = { ...bookkeepingOf(row), managedBy: "webcraft", licenceKeySource: licenceKeySourceOf(row), lastSyncedAt: syncedAt, lastSyncSource: source, planType: p.planType, tier: p.tier, policy: p.policy, syncError: null, syncErrorAt: null };
   const data: Record<string, any> = { licenseStatus: p.status, validUntil: p.validUntil, features: p.features, config: { ...prev, active: prev.active !== false, license } };
   if (p.shopName) data.shopName = p.shopName;
   if (p.shopApiBaseUrl) data.shopApiBaseUrl = p.shopApiBaseUrl.replace(/\/+$/, "");

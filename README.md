@@ -274,7 +274,7 @@ credentials are never shared with AI.
 - Set every production env key from the ENV KEYS table in the Dokploy/
   Hostinger env panel — especially `NODE_ENV=production`,
   `LICENSE_MODE=enforce`, `DATABASE_URL`, `CHATBOT_ADMIN_KEY`,
-  `WEBCRAFT_LICENSE_KEY`, `PORTAL_SSO_SECRET`, `CHANNEL_ENCRYPTION_KEY` /
+  `PORTAL_SSO_SECRET`, `CHANNEL_ENCRYPTION_KEY` /
   `SETTINGS_ENCRYPTION_KEY` (back these up separately; losing them makes
   stored channel/settings secrets undecryptable).
 - After deploy: check `GET /api/health` and `GET /api/setup/status`, then in WebCraft
@@ -590,9 +590,13 @@ managed from Settings / the portal, or is an optional fallback:
 aliases `PUBLIC_BASE_URL` (= backend) and `CHATBOT_FRONTEND_URL`
 (= frontend) still work — do not put the frontend domain in
 `PUBLIC_BASE_URL`; the startup log detects and warns about that.
-`WEBCRAFT_LICENSE_KEY` is **optional** — set it only when WebCraft will
-provision/push licences (embedded or standalone clients); admin-only
-operation needs no WebCraft key. `CHATBOT_ADMIN_KEY` (server service key)
+There is **no global licence key**. Embedded clients (chatbot as a feature
+inside Elite/School/Apartment) authenticate pushes with the **parent product
+project's licence key** — no separate chatbot key or project. Standalone
+chatbot projects use **their own WebCraft project licence key** (billing /
+accountability). Admin-only clients have **no licence key**. Per-client keys
+are bound hashed at provision/console; `WEBCRAFT_LICENSE_KEY` env is a
+**deprecated legacy shared fallback only — leave unset**. `CHATBOT_ADMIN_KEY` (server service key)
 is **optional**; `FRONTEND_URL` only drives the
 `/admin` `/portal` `/setup` redirects; it never restricts CORS by itself.
 
@@ -620,8 +624,9 @@ required only when that feature/mode is used. Placeholder examples only —
 never commit real values. The three pairings that cause most setup
 failures:
 
-- `WEBCRAFT_LICENSE_KEY` (chatbot) **↔** the per-project **licence key**
-  WebCraft generates for the project.
+- Licence key per client: embedded **↔ parent product project licence key**;
+  standalone **↔ own chatbot project licence key**; admin-only **↔ none**.
+  Bound hashed per client; no global `WEBCRAFT_LICENSE_KEY` (legacy fallback).
 - `SHOP_CONFIG_SECRET` (chatbot) **↔** `CHATBOT_CONFIG_SECRET` (shop server)
   — identical value.
 - `CHATBOT_CLIENT_KEY` / portal client key **↔** widget
@@ -665,7 +670,7 @@ failures:
 
 | Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
 |---|---|---|---|---|---|---|---|
-| `WEBCRAFT_LICENSE_KEY` | Optional (only for WebCraft-commanded clients) | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | **Pair: the per-project licence key WebCraft generates for this project** (or per-client key stored hashed in the chatbot) | Secret | `<licence-key-issued-by-webcraft>` | Unset = admin-only mode: platform runs fully, WebCraft push endpoints answer 503. Wrong key = WebCraft push 401, licence never updates. |
+| `WEBCRAFT_LICENSE_KEY` | Deprecated legacy fallback — leave unset | Chatbot server .env | Operator | Per-client bound key is primary: embedded = parent project key, standalone = own project key, admin-only = none | Secret | `(blank)` | Unset is correct: per-client hashed keys authenticate provision/push/report/drift. Set only as temporary fallback for unbound legacy clients; never overrides a bound key. |
 | `WEBCRAFT_AUTO_PROVISION` | Optional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `true` | Default true: first push for an unknown clientKey creates the client. False = client must be created first or pushes are refused. |
 | `WEBCRAFT_CONTACT_URL` | Optional | Chatbot server .env | Operator | — | Public | `https://webcraft.com.bd/contact` | Blank/invalid (non-http) = default https://webcraft.com.bd/contact used for the public-home CTA. Owner: verify exact WebCraft contact path. |
 | `CHATBOT_LOCK_UNTIL_FIRST_SYNC` | Optional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `true` | Default true: WebCraft-managed client stays locked until first push. False = may serve before WebCraft grants anything. |

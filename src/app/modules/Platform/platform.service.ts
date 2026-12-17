@@ -5,13 +5,15 @@
  * only (embedded product project or standalone chatbot project): WebCraft
  * provisions them (idempotently), pushes licences (/internal/license-sync)
  * and reads reports back. Admin-only clients never touch this contract.
- * Auth mirrors licence sync: the shared WEBCRAFT_LICENSE_KEY, or a
- * per-client licence key (stored only as a SHA-256 hash).
+ * Auth per commander: embedded = PARENT product project licence key (no
+ * separate chatbot key/project), standalone = own chatbot project licence
+ * key, both stored hashed per client. Admin-only = no key, refused here.
+ * WEBCRAFT_LICENSE_KEY env is a deprecated legacy shared fallback only.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { NextFunction, Request, Response } from "express";
 import { prisma } from "../../../shared/prisma";
-import { hashLicenceKey } from "../License/license.sync";
+import { commanderOf, hashLicenceKey, licenceKeySourceOf } from "../License/license.sync";
 import { applyLicenseSync } from "../License/license.sync";
 import { parseSyncBody, bookkeepingOf } from "../License/license.effective";
 import { invalidateLicenseCache, LicenseService } from "../License/license.service";
@@ -31,20 +33,34 @@ const safeEq = (a: string, b: string): boolean => {
   return timingSafeEqual(x, y);
 };
 
-/** Shared key OR that client's per-client licence key (either wins). */
+/** Per-client bound key primary (parent/own project), legacy shared fallback
+ *  only when unbound; admin-only refused; first-bind provision allowed when
+ *  declared commander + presented key equals the key being bound. */
 export const verifyPlatformKey = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   const provided = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "").trim()
     || String(req.header("x-webcraft-licence-key") || req.header("x-webcraft-license-key") || "");
-  const shared = process.env.WEBCRAFT_LICENSE_KEY || "";
-  if (provided && shared && safeEq(provided, shared)) { next(); return; }
   const clientKey = String(req.params.clientKey || (req.body as any)?.clientKey || req.header("x-chatbot-client-key") || "");
-  if (provided && clientKey) {
-    const row: any = await safe(() => prisma.clientConfig.findUnique({ where: { clientKey } }), null);
-    const hash = row?.config?.license?.webcraftKeyHash;
-    if (hash && safeEq(hashLicenceKey(provided), String(hash))) { next(); return; }
+  const projectId = String((req.body as any)?.webcraftProjectId || "");
+  let row: any = null;
+  if (clientKey) row = await safe(() => prisma.clientConfig.findUnique({ where: { clientKey } }), null);
+  if (!row && projectId) row = await safe(() => db.clientConfig.findUnique({ where: { webcraftProjectId: projectId } }), null);
+  if (row && commanderOf(row) === "admin-only") {
+    res.status(403).json({ success: false, code: "ADMIN_ONLY_CLIENT", message: "Admin-only client — no licence key, managed in the Owner Console." }); return;
   }
-  if (!shared && !provided) { res.status(503).json({ success: false, message: "WEBCRAFT_LICENSE_KEY is not configured on this chatbot instance." }); return; }
-  res.status(401).json({ success: false, message: "Invalid licence key." });
+  const hash = row?.config?.license?.webcraftKeyHash;
+  if (hash) {
+    if (provided && safeEq(hashLicenceKey(provided), String(hash))) { next(); return; }
+    res.status(401).json({ success: false, code: "INVALID_LICENCE_KEY", message: "Invalid licence key for this client." }); return;
+  }
+  const legacy = process.env.WEBCRAFT_LICENSE_KEY || "";
+  if (provided && legacy && safeEq(provided, legacy)) { next(); return; }
+  // First bind: new embedded/standalone client, presented key is the parent/own
+  // project key being bound (stored hashed). Owner can pre-bind in console instead.
+  const declared = String((req.body as any)?.licenceCommander || "");
+  const bindKey = String((req.body as any)?.webcraftLicenceKey || (req.body as any)?.parentLicenceKey || (req.body as any)?.licenceKey || "");
+  if (!row && provided && bindKey && safeEq(provided, bindKey) && (declared === "embedded" || declared === "webcraft-standalone")) { next(); return; }
+  if (!provided) { res.status(401).json({ success: false, code: "LICENCE_KEY_REQUIRED", message: "Licence key required: embedded = parent project key, standalone = own project key. WEBCRAFT_LICENSE_KEY env is only a deprecated legacy fallback." }); return; }
+  res.status(401).json({ success: false, code: "INVALID_LICENCE_KEY", message: "Invalid licence key." });
 };
 
 const CLIENT_KEY_RE = /^[A-Za-z0-9_\-]{8,120}$/;
@@ -54,7 +70,7 @@ export interface ProvisionInput {
   clientKey?: string; webcraftProjectId?: string; shopName?: string;
   shopApiBaseUrl?: string; allowedDomains?: string[]; connector?: Record<string, unknown>;
   ownerEmail?: string; ownerName?: string; owner?: { email?: string; name?: string };
-  webcraftLicenceKey?: string; licence?: Record<string, unknown>; license?: Record<string, unknown>;
+  webcraftLicenceKey?: string; parentLicenceKey?: string; licenceKey?: string; licenceCommander?: string; licence?: Record<string, unknown>; license?: Record<string, unknown>;
   notes?: string;
 }
 
@@ -76,9 +92,13 @@ export async function provision(input: ProvisionInput, req?: Request) {
     ? [...new Set(input.allowedDomains.map(normaliseDomain).filter(Boolean))]
     : undefined;
   const prevCfg = (row?.config && typeof row.config === "object" ? row.config : {}) as Record<string, any>;
+  const commander = ["embedded", "webcraft-standalone"].includes(String(input.licenceCommander || ""))
+    ? String(input.licenceCommander) : (row ? commanderOf(row) : "webcraft-standalone");
+  const bindKey = input.webcraftLicenceKey || input.parentLicenceKey || input.licenceKey;
   const licenseCfg = {
     ...bookkeepingOf(row), managedBy: "webcraft",
-    ...(input.webcraftLicenceKey ? { webcraftKeyHash: hashLicenceKey(String(input.webcraftLicenceKey)) } : {}),
+    licenceKeySource: bindKey || row?.config?.license?.webcraftKeyHash ? (commander === "embedded" ? "parent-project" : "own-project") : "legacy-shared",
+    ...(bindKey ? { webcraftKeyHash: hashLicenceKey(String(bindKey)) } : {}),
   };
   const data: Record<string, any> = {
     ...(projectId ? { webcraftProjectId: projectId } : {}),
@@ -86,7 +106,7 @@ export async function provision(input: ProvisionInput, req?: Request) {
     ...(input.shopApiBaseUrl !== undefined ? { shopApiBaseUrl: input.shopApiBaseUrl ? String(input.shopApiBaseUrl).replace(/\/+$/, "") : null } : {}),
     ...(allowedDomains !== undefined ? { allowedDomains } : {}),
     ...(input.connector && typeof input.connector === "object" ? { connector: input.connector } : {}),
-    config: { ...prevCfg, active: prevCfg.active !== false, license: licenseCfg, ...(input.connector && typeof input.connector === "object" ? { connector: input.connector } : {}), ...(input.notes ? { notes: String(input.notes).slice(0, 1000) } : {}) },
+    licenceCommander: commander, config: { ...prevCfg, active: prevCfg.active !== false, license: licenseCfg, ...(input.connector && typeof input.connector === "object" ? { connector: input.connector } : {}), ...(input.notes ? { notes: String(input.notes).slice(0, 1000) } : {}) },
   };
   if (created) {
     row = await db.clientConfig.create({
@@ -94,7 +114,7 @@ export async function provision(input: ProvisionInput, req?: Request) {
         clientKey, shopName: data.shopName || clientKey, shopApiBaseUrl: data.shopApiBaseUrl ?? null,
         features: {}, licenseStatus: "TRIAL", validUntil: null,
         allowedDomains: data.allowedDomains ?? [], connector: data.connector ?? null,
-        webcraftProjectId: projectId, config: data.config,
+        webcraftProjectId: projectId, licenceCommander: commander, config: data.config,
       },
     });
   } else {
@@ -133,7 +153,7 @@ export async function provision(input: ProvisionInput, req?: Request) {
     clientKey, created, webcraftProjectId: row.webcraftProjectId || projectId,
     shopName: row.shopName || null, shopApiBaseUrl: row.shopApiBaseUrl || null,
     allowedDomains: row.allowedDomains ?? [], connector: row.connector ?? row.config?.connector ?? null,
-    licenceApplied, licence: await licenceSummary(clientKey),
+    licenceApplied, licenceCommander: commander, licenceKeySource: licenseCfg.licenceKeySource, licence: await licenceSummary(clientKey),
     owner, portalPath: "/portal",
   };
 }

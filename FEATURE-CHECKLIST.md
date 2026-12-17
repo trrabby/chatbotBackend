@@ -1,5 +1,5 @@
 # Chatbot Platform V6 — Feature Checklist (§17)
-Owner approved 16 Dec 2026. Model: WebCraft only commercial commander; chatbot executor; reports back only; admin technical-only licence read-only; one platform many clients.
+Owner approved 16 Dec 2026. Model (corrected 17 Dec): WebCraft OPTIONAL; embedded=parent project licence key/no separate chatbot key, standalone=own project key, admin-only=no key; one commander per client; one platform many clients.
 Status: Done=end-to-end+tested here. Partial=honest limit.
 | # | Feature | Test | Status |
 |---|---|---|---|
@@ -100,3 +100,5 @@ Licence keys added: none.
 
 ## URL naming clarity (17 Dec 2026, no licence keys)
 |U-01|Primary BACKEND_PUBLIC_URL (API, chatbotapi.*) + FRONTEND_URL (interface, chatbot.*); PUBLIC_BASE_URL/CHATBOT_FRONTEND_URL legacy aliases; frontend-looking PUBLIC_BASE_URL treated as frontend + startup warn with exact pair, never embed origin|url-naming+startup-diagnostics|Done|
+
+|O-04|Licence key model corrected: embedded parent-project key, standalone own-project key, admin-only none; WEBCRAFT_LICENSE_KEY legacy fallback only; commander+key-source in Owner Console view; wrong key 401, admin-only push 403|tests/licence-key-modes.mjs|Done|

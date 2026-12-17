@@ -29,7 +29,7 @@ widget script unchanged.
 | Client portal user | `POST /api/portal/login` {email,password} → Bearer session; or SSO `POST /api/portal/sso`; invite `POST /api/portal/invite/accept` | Roles owner/staff/viewer; multi-client picker after password verify. |
 | Shop admin (integrated) | header `x-shop-jwt` | Verified against the shop; ADMIN/SUPER_ADMIN only; bound to its client. |
 | Server service key | header `x-chatbot-admin-key` (or `x-admin-key` on channels/connector) = `CHATBOT_ADMIN_KEY` | **Server-to-server only — no human login UI (removed V7).** Fail-closed 503 when unset. |
-| WebCraft | `Authorization: Bearer <licence key>` on `/api/internal/*` + `/api/platform/*` | Only for WebCraft-commanded clients (embedded/standalone); admin-only clients are commanded in the Owner Console. |
+| WebCraft | `Authorization: Bearer <licence key>` on `/api/internal/*` + `/api/platform/*` | Embedded = parent product project licence key (no separate chatbot key/project); standalone = own chatbot project key; admin-only = no key, pushes 403. Per-client hashed binding primary; WEBCRAFT_LICENSE_KEY env deprecated legacy fallback only. |
 | Public widget | `clientKey` (+ domain allowlist/rate limit guard) | Never a secret; licence enforced server-side. |
 | Meta webhooks | HMAC `x-hub-signature-256` + verify token handshake | Always fast 200; V7 durable idempotency dedupes exact retries. |
 
