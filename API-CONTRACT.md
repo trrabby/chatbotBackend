@@ -48,7 +48,11 @@ widget script unchanged.
 `GET|POST /clients` · `PATCH|DELETE /clients/:id` ·
 `POST /clients/:id/rotate-key` · `PUT /clients/:id/settings` ·
 `POST /clients/:id/break-glass-pause|break-glass-resume` · `GET /system` ·
-Memory (all clients): `GET /api/dev/memory`, `/clients`, `/audit`,
+`GET /audit[?clientKey&limit]` (unfiltered owner audit: client/licence/
+owner/portal/knowledge/memory actions, newest first, limit default 50
+max 200; no clientKey includes owner-level rows like `owner.login`) ·
+Memory (all clients): `GET /api/dev/memory`, `/clients`, `/audit`
+(knowledge/memory actions only),
 `GET /clients/:clientKey`, `POST /clients/:clientKey/website/run`,
 `POST /clients/:clientKey/test-retrieval` (developer-only).
 

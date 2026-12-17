@@ -5,7 +5,7 @@ import { diagnoseCredentials, developerEnabled, developerTokenOf, isDeveloperReq
 import { DevError, DevService, embedSnippets, installSnippet } from "./dev.service";
 import { clearBreakGlassPause, setBreakGlassPause } from "../Platform/platform.service";
 import { bootstrapOwnerFromEnv } from "../Platform/platform.v7";
-import { audit } from "../Platform/platform.audit";
+import { audit, listAudit } from "../Platform/platform.audit";
 
 const baseUrlOf = (req: Request): string => (config.backendPublicUrl || `${String(req.header("x-forwarded-proto") || req.protocol).split(",")[0]}://${req.get("host")}`).replace(/\/+$/, "");
 const wrap = (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
@@ -64,6 +64,9 @@ export const DevController = {
   deleteClient: wrap(async (req, res) => { await DevService.deleteClient(String(req.params.id)); res.json({ success: true, data: { id: String(req.params.id) } }); }),
   setSettings: wrap(async (req, res) => { res.json({ success: true, data: await DevService.setClientSettings(String(req.params.id), (req.body as any)?.values || {}) }); }),
   system: wrap(async (_req, res) => { res.json({ success: true, data: await DevService.systemStatus() }); }),
+  // Owner audit: unfiltered (client/licence/owner/portal/memory/…), unlike
+  // /api/dev/memory/audit which is knowledge/memory actions only.
+  audit: wrap(async (req, res) => { res.json({ success: true, data: await listAudit({ clientKey: String(req.query.clientKey || "") || undefined, limit: Number(req.query.limit) || undefined }) }); }),
   // V6 W-04: emergency break-glass pause (max 24h, auto-expire, audited).
   breakGlassPause: wrap(async (req, res) => {
     const b = (req.body || {}) as any;

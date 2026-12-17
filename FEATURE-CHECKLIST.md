@@ -123,3 +123,12 @@ clientID + install snippet + portal invite. Errors classified (code+message).
 Licence keys added in owner-model round: none.
 
 Owner-model tests: owner-model 51 + v54 + v55-contract 29 + v6-platform 77 + v6-settings 26 + v6-memory 74 + cors 36 + licence-keys + smoke; tsc clean. Licence keys added: none.
+
+## Owner audit read fix (17 Dec 2026, no licence keys)
+Gap (from frontend F-19 live test): Owner Portal audit read `GET /api/dev/memory/audit`, which filters to knowledge/memory.* only, so client/licence/owner actions never showed. Fixed both sides.
+| # | Feature | Test | Status |
+|---|---|---|---|
+|OA-01|GET /api/dev/audit[?clientKey&limit] owner-only, unfiltered (client.create/update/secret.rotate, licence.push, owner.login null-clientKey, portal/knowledge/memory), newest first, limit default 50 max 200|tests/owner-audit.mjs 25|Done|
+|OA-02|GET /api/dev/memory/audit unchanged knowledge/memory-only (+clientKey)|owner-audit + v6-memory-website 74|Done|
+|OA-03|Frontend Owner audit (global + per-client) reads /api/dev/audit; no memory/audit reads left in frontend|grep + frontend tsc/lint/test:api 38|Done|
+Licence keys added in owner-audit fix: none. Tests: tsc clean; owner-audit 25; owner-model 51; v6-memory-website 74.

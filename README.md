@@ -41,6 +41,14 @@ client. The chatbot enforces each client's licence identically in all modes.
   rate (reported as `ignoredFields`). Copied clientID on a wrong domain =
   403 `DOMAIN_NOT_ALLOWED`; per-client rate = 429 `RATE_LIMIT_EXCEEDED`;
   errors are classified `{success:false, code, message}` throughout.
+- **Owner audit read:** `GET /api/dev/audit[?clientKey=…&limit=…]` (owner
+  sign-in only, newest first, limit default 50 / max 200) returns the
+  **unfiltered** audit trail — `client.*`, `licence.*`, `owner.*` (incl.
+  `owner.login` rows with no clientKey), `portal.*`, `knowledge.*`,
+  `memory.*`, …; `clientKey` narrows to one client. The memory-only view
+  stays at `GET /api/dev/memory/audit` (knowledge/memory actions only) —
+  the Owner Portal audit page reads `/api/dev/audit`, not the memory audit.
+  Licence keys added in this fix: none.
 
 **Licence keys added in V6: `whatsappChannel` (NEW — add it in the WebCraft
 catalog as BOOLEAN).** `chatbotMessenger` already existed.

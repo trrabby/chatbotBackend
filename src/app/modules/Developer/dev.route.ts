@@ -18,6 +18,7 @@ router.put("/clients/:id/settings", DevController.setSettings);
 router.post("/clients/:id/break-glass-pause", DevController.breakGlassPause); // V6 W-04
 router.post("/clients/:id/break-glass-resume", DevController.breakGlassResume);
 router.get("/system", DevController.system);
+router.get("/audit", DevController.audit); // GET /api/dev/audit[?clientKey&limit] — unfiltered owner audit (memory-only view: /api/dev/memory/audit)
 export const DeveloperRoutes = router;
 
 /** GET /api/admin/settings/catalog — labels, groups and control types for the settings page. Guarded by the normal admin guard
