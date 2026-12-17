@@ -3,8 +3,8 @@ import express from "express";
 import path from "node:path";
 import { ApiRoutes } from "./app/routes";
 import { InternalLicenseRoutes } from "./app/modules/License/license.sync";
-import { publicStatsHandler, webcraftContactUrl } from "./app/modules/Public/public.stats";
-import fs from "node:fs";
+import { publicStatsHandler } from "./app/modules/Public/public.stats";
+import { config } from "./config";
 const app = express();
 app.use(cors());
 // V4: keep the raw body so the Facebook webhook can verify Meta's
@@ -21,29 +21,26 @@ const healthHandler = async (_req: express.Request, res: express.Response) => {
 };
 app.get("/health", healthHandler);
 app.get("/api/health", healthHandler);
-// Technical console: one static, dependency-free HTML page (fallback until separate frontend parity; V7).
-// Works from both src/ (tsx dev) and dist/ (built) — public/ sits at the project root in both cases.
-app.get("/admin", (_req, res) => res.sendFile(path.join(__dirname, "..", "public", "admin.html")));
-// V4.2 setup page: the first thing a new install should see. Served at
-// /setup AND at the root (which previously answered "Cannot GET /").
-app.get("/portal", (_req, res) => res.sendFile(path.join(__dirname, "..", "public", "portal.html")));
-app.get("/setup", (_req, res) => res.sendFile(path.join(__dirname, "..", "public", "setup.html")));
-// Public marketing home (owner 16 Dec 2026): GET / is the public site,
-// health stays /health + /api/health, setup stays /setup. CTA target is
-// env-driven (WEBCRAFT_CONTACT_URL) so the contact path can change
-// without a code edit; the page fetches live aggregate stats itself.
+// Generic backend root (owner, 17 Dec 2026): like his other backends, the
+// API root answers plain text only. Everything visible — public home,
+// Owner Console, Client Portal — lives in the separate frontend
+// (trrabby/chatbotFrontend, port 3500). No HTML is served from here.
+const runningHandler = (_req: express.Request, res: express.Response) => {
+  res.type("text/plain").send(`Chatbot backend server is running at port ${config.port}`);
+};
+app.get("/", runningHandler);
+app.get("/api", runningHandler);
+// Old static-page paths now point at the frontend: redirect when
+// CHATBOT_FRONTEND_URL is configured, else a plain pointer message.
+const frontendRedirect = (frontendPath: string) => (_req: express.Request, res: express.Response) => {
+  if (config.frontendUrl) { res.redirect(302, `${config.frontendUrl}${frontendPath}`); return; }
+  res.type("text/plain").send(`Chatbot backend server is running at port ${config.port}. The interface is in the separate chatbot frontend (chatbotFrontend, port 3500) at ${frontendPath} — set CHATBOT_FRONTEND_URL on this backend to redirect here automatically.`);
+};
+app.get("/admin", frontendRedirect("/owner"));
+app.get("/portal", frontendRedirect("/portal"));
+app.get("/setup", frontendRedirect("/owner"));
+// Live aggregate stats for the frontend public home (real DB counts only).
 app.get("/api/public/stats", publicStatsHandler);
-app.get("/", (_req, res) => {
-  try {
-    const html = fs.readFileSync(path.join(__dirname, "..", "public", "home.html"), "utf8")
-      .split("__WEBCRAFT_CONTACT_URL__").join(webcraftContactUrl());
-    res.setHeader("Cache-Control", "public, max-age=300");
-    res.type("html").send(html);
-  } catch (e: any) {
-    console.error("[home] failed to serve public home:", e?.message || e);
-    res.sendFile(path.join(__dirname, "..", "public", "setup.html"));
-  }
-});
 app.use("/internal", InternalLicenseRoutes);   // same path the store exposes, so WebCraft can use one URL shape for both
 app.use("/api", ApiRoutes);
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

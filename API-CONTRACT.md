@@ -4,8 +4,15 @@ Backend base: same origin in production, port **5500** locally.
 All JSON responses use `{ success: boolean, data?: …, message?: string }`
 unless noted (webhooks, health, exports, SSE stream). **V7 changed no
 route, method, or response shape** — only additive fields (dev-login
-`user.id`/`user.role`) and the removals listed at the end. Static pages
-(`/`, `/admin`, `/portal`, `/setup`) are fallbacks until frontend parity.
+`user.id`/`user.role`) and the removals listed at the end. **Generic
+backend root:** `GET /` and `GET /api` answer plain text only —
+`Chatbot backend server is running at port 5500` (actual configured
+port), no HTML. The separate frontend (`chatbotFrontend`, port 3500)
+shows everything: public home `/`, Owner Console `/owner`, Client
+Portal `/portal`. Backend `/admin`, `/portal`, `/setup` redirect to the
+frontend when `CHATBOT_FRONTEND_URL` is set, else answer a plain
+pointer message. `/health` + `/api/health` stay JSON; `/embed/*`
+widget script unchanged.
 
 ## Auth modes
 

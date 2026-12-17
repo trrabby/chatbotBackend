@@ -3,6 +3,9 @@ dotenv.config();
 const num = (v: string | undefined, d: number) => { const n = Number(v); return Number.isFinite(n) && v !== undefined && v !== "" ? n : d; };
 export const config = {
   port: num(process.env.PORT, 5500),
+  // Separate frontend (chatbotFrontend, port 3500) shows everything:
+  // public home, Owner Console, Client Portal. Backend root stays plain.
+  frontendUrl: (process.env.CHATBOT_FRONTEND_URL || "").replace(/\/+$/, ""),
   nodeEnv: process.env.NODE_ENV || "development",
   clientKey: process.env.CHATBOT_CLIENT_KEY || "",
   adminKey: process.env.CHATBOT_ADMIN_KEY || "",

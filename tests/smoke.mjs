@@ -595,14 +595,22 @@ if (visionCheck.status === "ok") assert.ok(/model/i.test(visionCheck.detail), "V
 else assert.ok(visionCheck.fix && /AI_API_KEY|chatbot_ai_api_key|vision/i.test(visionCheck.fix), "V4.4: non-ok vision line carries a fix instruction");
 assert.equal(statusJson.links.admin, "/admin");
 assert.equal(statusJson.links.health, "/health");
+// Generic backend root (owner 17 Dec 2026): plain text only, no HTML —
+// the separate frontend shows everything (home/owner/portal).
 const rootRes = await fetch(`${setupBase}/`);
 assert.equal(rootRes.status, 200, "root responds 200");
-const rootHtml = await rootRes.text();
-assert.ok(rootHtml.includes("webcraft.com.bd/contact") && rootHtml.includes("/api/public/stats"), "root serves the public home");
-const setupPageRes = await fetch(`${setupBase}/setup`);
-assert.equal(setupPageRes.status, 200, "/setup responds 200");
-assert.ok((await setupPageRes.text()).includes("Chatbot Setup"), "/setup serves the setup page");
+assert.ok((rootRes.headers.get("content-type") || "").includes("text/plain"), "root is plain text");
+assert.match(await rootRes.text(), /^Chatbot backend server is running at port \d+$/, "root says server is running at port");
+const apiRootRes = await fetch(`${setupBase}/api`);
+assert.equal(apiRootRes.status, 200, "/api root responds 200");
+assert.match(await apiRootRes.text(), /^Chatbot backend server is running at port \d+$/, "/api root says server is running at port");
+for (const p of ["/admin", "/portal", "/setup"]) {
+  const r = await fetch(`${setupBase}${p}`, { redirect: "manual" });
+  assert.ok(r.status === 200 || r.status === 302, `${p} points at the frontend`);
+  const body = r.status === 302 ? (r.headers.get("location") || "") : await r.text();
+  assert.ok(!body.includes("<html"), `${p} serves no backend HTML`);
+}
 await new Promise(r => setupServer.close(r));
-console.log("SMOKE OK (V4.2 setup): /api/setup/status shape (license + database checks, valid statuses, fixes on errors), GET / serves public home, GET /setup serves setup page");
+console.log("SMOKE OK (V4.2 setup + generic backend root): /api/setup/status shape, GET / and /api plain 'server is running at port', /admin /portal /setup point at frontend, no backend HTML");
 stubShop.close();
 console.log("SMOKE OK (V4 service): reviews from real shop data, menu payload, value-first lead capture + dedupe + decline, EXCHANGE pending record, V4.5 gift switch-off stop-at-start + friendly wording, cart totals + guest login gate, coupon, export auth + CSV, FB inert — all against a stub shop");

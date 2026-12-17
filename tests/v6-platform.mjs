@@ -301,22 +301,16 @@ r = await req("POST","/api/portal/logout",{},A);
 r = await req("GET","/api/portal/me",undefined,A);
 ok(r.status===401, "logout revokes session");
 
-// public home + stats H-01/H-02
-let homeRes = await fetch(BASE+"/"); let homeHtml = await homeRes.text();
-ok(homeRes.status===200 && homeHtml.includes("https://webcraft.com.bd/contact") && !homeHtml.includes("__WEBCRAFT_CONTACT_URL__"), "public home 200 with default WebCraft contact CTA H-01");
-ok(homeHtml.includes("/portal") && homeHtml.includes("webcraft.com.bd"), "public home portal link + footer credit");
-ok(homeHtml.includes('id="chat-preview"') && homeHtml.includes("preview-stage") && homeHtml.includes("SCENARIOS"), "animated live-chat preview present H-06");
-ok(homeHtml.includes("গল্প থেকে সঠিক পণ্য") && homeHtml.includes("ছবি দিয়ে পণ্য খোঁজা") && homeHtml.includes("ডেলিভারি ও গিফট"), "preview scenarios story/photo/delivery-gift H-06");
-ok(homeHtml.includes("prefers-reduced-motion") && homeHtml.includes("IntersectionObserver") && homeHtml.includes("preview-pause"), "preview reduced-motion + off-screen pause + pause button H-06");
-ok(!homeHtml.includes("স্থির উদাহরণ"), "static mock replaced by animated preview H-06");
-const adminHtml = await (await fetch(BASE+"/admin")).text();
-ok(adminHtml.includes("Developer / owner (operator") && !adminHtml.includes("Admin key (one shop)") && !adminHtml.includes("x-chatbot-admin-key") && adminHtml.includes("Registered portal users"), "admin human login developer-only, no admin-key tab V7 + users table P-07");
-const portalHtml = await (await fetch(BASE+"/portal")).text();
-ok(portalHtml.includes("needsClientChoice") && portalHtml.includes("Portal users"), "portal picker + users page P-07");
-process.env.WEBCRAFT_CONTACT_URL = "https://example.test/contact-us";
-homeHtml = await (await fetch(BASE+"/")).text();
-ok(homeHtml.includes("https://example.test/contact-us"), "public home CTA follows WEBCRAFT_CONTACT_URL env");
-delete process.env.WEBCRAFT_CONTACT_URL;
+// generic backend root (owner 17 Dec 2026): plain text, frontend shows everything
+let homeRes = await fetch(BASE+"/"); let homeText = await homeRes.text();
+ok(homeRes.status===200 && /^Chatbot backend server is running at port \d+$/.test(homeText), "backend root plain server-running message");
+let apiRootText = await (await fetch(BASE+"/api")).text();
+ok(/^Chatbot backend server is running at port \d+$/.test(apiRootText), "backend /api root plain server-running message");
+for (const p of ["/admin","/portal","/setup"]) {
+  const rr = await fetch(BASE+p, {redirect:"manual"});
+  const bb = rr.status===302 ? (rr.headers.get("location")||"") : await rr.text();
+  ok((rr.status===200||rr.status===302) && !bb.includes("<html"), p+" points at frontend, no backend HTML");
+}
 r = await req("GET","/api/public/stats");
 ok(r.status===200 && r.j.data.available===true && typeof r.j.data.clients==="number" && typeof r.j.data.conversations==="number" && typeof r.j.data.messagesAnswered==="number" && typeof r.j.data.portalUsers==="number", "public stats aggregate shape H-02");
 ok(!JSON.stringify(r.j).includes("alpha.test") && !JSON.stringify(r.j).includes("shopName"), "public stats no PII/client names");

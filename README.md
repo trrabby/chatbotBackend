@@ -97,7 +97,8 @@ a domain allowlist and rate limiting.
   full-state licence push (status lifecycle, feature flags, INT message
   cap, 15 policy fields + provisional), drift endpoint, usage/health/
   leads/conversations/channels reporting, break-glass pause with audit.
-- **Public home** (`/`): Bengali-first marketing site (EN toggle) expressing the
+- **Generic backend root:** `GET /` and `GET /api` answer plain text `Chatbot backend server is running at port 5500` — no HTML from the backend. The separate frontend (`chatbotFrontend`, port 3500) shows everything.
+- **Public home** (frontend `/`): Bengali-first marketing site (EN toggle) expressing the
   chatbot, with live aggregate stats from `GET /api/public/stats` (real DB
   counts only, no client names/PII; hidden when zero/unavailable) and every
   CTA linking to WebCraft contact (`WEBCRAFT_CONTACT_URL`). The hero carries
@@ -124,10 +125,10 @@ a domain allowlist and rate limiting.
 ┌────────────────────────────────────────────────────────────────────────┐
 │  Chatbot Platform V7  (Express 5 + Prisma 6.7 + PostgreSQL, port 5500) │
 │                                                                        │
-│   /              public marketing home + GET /api/public/stats        │
-│   /portal        client portal (Bengali-first)                         │
-│   /admin         technical console (licence READ-ONLY)                 │
-│   /setup         first-run checklist                                   │
+│   / and /api     plain text: "Chatbot backend server is running       │
+│                  at port 5500" (generic backend, no HTML)              │
+│   /admin /portal /setup   redirect to the separate frontend           │
+│                  (chatbotFrontend 3500: home + /owner + /portal)       │
 │   /embed/widget.js   widget bundle served to every site                │
 │   /api/chat/*        website chat (domain allowlist + rate limit)      │
 │   /api/portal/*      portal API (owner/staff/viewer, SSO)              │
@@ -553,6 +554,7 @@ failures:
 | `NODE_ENV` | Optional | Chatbot server .env | Operator | — | Public | `development` | Unset = development behaviour (looser guards). Production must be `production`. |
 | `DATABASE_URL` | Required | Chatbot server .env | Operator | — | Secret | `"postgresql://user:password@localhost:5501/chatbot?schema=public"` | No database = service cannot start / health 503. Wrong credentials = same. |
 | `PUBLIC_BASE_URL` | Optional | Chatbot server .env | Operator | — | Public | `https://chatbot.example.com` | Embed/install snippets guess the origin from the request; wrong value = snippets point at the wrong host. |
+| `CHATBOT_FRONTEND_URL` | Optional | Chatbot server .env | Operator | Frontend origin (chatbotFrontend, port 3500) | Public | `https://chat.example.com` | Set = backend `/admin` `/portal` `/setup` redirect to the frontend (home/owner/portal there); unset = plain pointer message. Backend `/` and `/api` always plain server-running text. |
 | `PUBLIC_RATE_LIMIT_PER_MIN` | Optional | Chatbot server .env | Operator | — | Public | `300` | Default 300/min per client/IP. Too low = real customers get 429; too high = weaker abuse guard. |
 | `DOMAIN_ALLOWLIST_STRICT` | Optional | Chatbot server .env | Operator | — | Public | `false` | Default off: unknown Origin is logged/allowed for non-browser callers. On = stricter, may block server-side callers without Origin. |
 | `CHATBOT_TIMEZONE` | Optional | Chatbot server .env | Operator | — | Public | `Asia/Dhaka` | Default Asia/Dhaka. Wrong zone = flash-sale/delivery dates quoted in the wrong timezone. |
