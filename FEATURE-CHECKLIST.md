@@ -151,3 +151,16 @@ Locked model preserved: Owner Portal wholly manages clients/features/cap/rate/do
 Licence keys added in owner update: none.
 
 Owner-update counts: 11 rows — 11 Done, 0 Partial, 0 Pending. Tests: owner-update-17dec 62 + smoke + cors 36 + v55 29 + v6-platform 77 + v6-settings 26 + v6-memory 74 + owner-model 51 + owner-audit 25 + licence-keys + v7 85; tsc clean; fresh Postgres all migrations incl 20261220000000 + production boot/health/owner-login smoke; env sync 175 keys README=.env.example. Frontend c799b4fe contract aligned exactly (defaultPassword, mustChangePassword, change-password, admin reset-password, connector test-route, config preset/routes/endpoints preserve, owner memory entries, portal settings catalog, dev logout revoke). Licence keys added: none.
+
+## Elite Store catalog — backend (17 Dec 2026, no licence keys)
+Verified against Elite Store source `store-build/backend/src/app/modules/*/*.route.ts`
+(mounted under `/api`). Backend only; frontend consumes `catalog`/`disabledModules` from the view.
+| # | Feature | Test | Status |
+|---|---|---|---|
+|EC-01|Catalog metadata file: 82 entries key/module/method/path/auth public-customer-admin-secret/usage live-memory-both/enabled default/purpose/fieldMappingHints/verified (API entries true; website pages false)|elite-catalog|Done|
+|EC-02|Exact Elite preset: products/categories/brands/vendors/flash/search/coupons/cart/wishlist/orders/guest/payments/shipments/returns/reviews/notifications/site-settings/homepage/banners/designs; backendBaseUrl origin, paths include /api, trailing /api stripped; variant field mapping (variants.0.price/stock, publicId)|elite-catalog mock|Done|
+|EC-03|Disabled modules with reasons: auth/users/vendors-admin/vendor-withdrawals/inventory/wallet/facebook/internal-license/fraud/access-roles/tracking-admin/activity-logs/design-admin/homepage-admin/banner-admin/payment-callbacks|elite-catalog|Done|
+|EC-04|Methods GET/POST/PATCH/DELETE (PUT rejected); per-route enabled flag preserved across saves, catalog default when omitted; memory fetch skips disabled product/category routes|elite-catalog+owner-update|Done|
+|EC-05|Test-route: enabled GET executes (SSRF/timeout/sample); destructive or disabled = dry-run only, never executed; placeholder defaults for every {var}|elite-catalog mock hits|Done|
+|EC-06|View includes catalog (defined/enabled merged) + disabledModules; README updated; tsc + existing suites; push chatbotBackend main + read-back|run|Done|
+Licence keys added in Elite catalog round: none.

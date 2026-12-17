@@ -34,11 +34,14 @@ router.post("/test-route", wrap(async (req, res) => {
   if (!auth) return;
   const clientKey = boundChannelClientKey(req, res, req.body?.clientKey);
   if (!clientKey) return;
-  const sampleId = String(req.body?.sampleId || "1");
+  const sampleId = req.body?.sampleId ? String(req.body.sampleId) : null;
   const out = await testConnectorRoute(clientKey, {
     routeKey: String(req.body?.route || req.body?.routeKey || "productList"),
     config: req.body?.connector,
-    vars: { query: String(req.body?.query || ""), id: sampleId, slug: sampleId, orderId: sampleId },
+    // Unsupplied vars fall back to catalog placeholders in testConnectorRoute.
+    vars: { ...(req.body?.vars || {}),
+      ...(req.body?.query ? { query: String(req.body.query) } : {}),
+      ...(sampleId ? { id: sampleId, slug: sampleId, orderId: sampleId } : {}) },
   });
   res.json({ success: true, data: { ...out, message: out.ok ? "Route works." : out.error?.message } });
 }));

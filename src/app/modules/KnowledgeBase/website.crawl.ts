@@ -661,6 +661,7 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
     // only, never in the body (same rule as crawled product pages).
     if (routesCfg && routesCfg.preset !== "knowledge-only") {
       for (const key of ["productList", "categoryList"] as const) {
+        if (routesCfg.routes[key]?.enabled === false) continue; // owner-disabled route
         const routeUrl = resolveRouteUrl(routesCfg, key, { query: "" });
         if (!routeUrl) continue;
         try {

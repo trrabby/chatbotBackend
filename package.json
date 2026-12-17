@@ -29,7 +29,8 @@
     "test:licence-keys": "node tests/licence-key-modes.mjs",
     "test:owner-model": "node tests/owner-model.mjs",
     "test:owner-audit": "node tests/owner-audit.mjs",
-    "test:owner-update": "node tests/owner-update-17dec.mjs"
+    "test:owner-update": "node tests/owner-update-17dec.mjs",
+    "test:elite-catalog": "node tests/elite-catalog.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",

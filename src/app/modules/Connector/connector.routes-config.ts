@@ -36,13 +36,15 @@
 import { prisma } from "../../../shared/prisma";
 import { ClassifiedError } from "../../../shared/errors";
 import { decryptSecret, encryptSecret } from "../Platform/platform.crypto";
+import {
+  DISABLED_MODULES, ELITE_CATALOG, ELITE_FIELD_MAPPING, catalogByKey, routeVarDefaults,
+  type RouteMethod,
+} from "./connector.catalog";
+export { DISABLED_MODULES, ELITE_CATALOG } from "./connector.catalog";
 
 const db = prisma as any;
-export const ROUTE_KEYS = [
-  "productList", "productDetail", "productSearch", "categoryList", "categoryProducts",
-  "orderCreate", "orderTrack",
-  "delivery", "policy", "faq", "about", "contact", "sitemap",
-] as const;
+/** Catalog keys (Elite-verified) + legacy categoryProducts for old configs. */
+export const ROUTE_KEYS = [...ELITE_CATALOG.map((c) => c.key), "categoryProducts"] as const;
 /** Frontend route-key aliases (c799b4fe) → canonical keys. */
 export const ROUTE_KEY_ALIASES: Record<string, string> = { categories: "categoryList" };
 export const canonicalRouteKey = (k: string): string => ROUTE_KEY_ALIASES[String(k || "")] || String(k || "");
@@ -50,7 +52,7 @@ export type RouteKey = (typeof ROUTE_KEYS)[number];
 export const CONNECTOR_PRESETS = ["elite-store", "generic-rest", "knowledge-only", "custom"] as const;
 export type ConnectorPreset = (typeof CONNECTOR_PRESETS)[number];
 
-export interface RouteDef { path: string; method: "GET" | "POST" }
+export interface RouteDef { path: string; method: RouteMethod; enabled?: boolean }
 export interface ConnectorRoutesConfig {
   preset: ConnectorPreset;
   backendBaseUrl: string;
@@ -63,7 +65,7 @@ export interface ConnectorRoutesConfig {
   updatedAt?: string;
 }
 
-const route = (path: string, method: "GET" | "POST" = "GET"): RouteDef => ({ path, method });
+const route = (path: string, method: RouteMethod = "GET", enabled = true): RouteDef => ({ path, method, enabled });
 const DEFAULT_FIELDS: Record<string, string> = {
   id: "id", name: "name", description: "description", category: "category",
   brand: "brand", sku: "sku", price: "price", comparePrice: "comparePrice",
@@ -75,19 +77,14 @@ export function presetRoutes(preset: ConnectorPreset): Pick<ConnectorRoutesConfi
   if (preset === "knowledge-only")
     return { routes: {}, pagePatterns: [], fieldMapping: { listPath: "data", itemPath: "data", fields: { ...DEFAULT_FIELDS } } };
   if (preset === "elite-store")
+    // Exact Elite Store catalog: backendBaseUrl is the ORIGIN and every
+    // path already carries /api. Admin/secret/callback routes are present
+    // but enabled:false (catalog default) so the owner sees the full map.
     return {
-      routes: {
-        productList: route("/products?limit=100"),
-        productDetail: route("/products/slug/{slug}"),
-        productSearch: route("/products?search={query}"),
-        categoryList: route("/categories/tree"),
-        orderTrack: route("/orders/track/{orderId}"),
-        delivery: route("/delivery"), policy: route("/return-policy"),
-        faq: route("/faq"), about: route("/about"), contact: route("/contact"),
-        sitemap: route("/sitemap.xml"),
-      },
+      routes: Object.fromEntries(ELITE_CATALOG.map((c) => [c.key, route(c.path, c.method, c.enabled)])),
       pagePatterns: ["/product/{slug}", "/category/{slug}", "/shop", "/pages/{slug}"],
-      fieldMapping: { listPath: "data", itemPath: "data", fields: { ...DEFAULT_FIELDS, category: "category.name", brand: "brand.name" } },
+      fieldMapping: { listPath: ELITE_FIELD_MAPPING.listPath, itemPath: ELITE_FIELD_MAPPING.itemPath,
+        fields: { ...ELITE_FIELD_MAPPING.fields } },
     };
   if (preset === "generic-rest")
     return {
@@ -145,9 +142,14 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
     const path = cleanPath(typeof v === "string" ? v : (v as any).path, key);
     if (!path) continue;
     const method = String(typeof v === "string" ? "GET" : (v as any).method || "GET").toUpperCase();
-    if (!["GET", "POST"].includes(method))
-      throw new ClassifiedError(400, `Route "${key}" method must be GET or POST.`, "CONNECTOR_ROUTES_INVALID");
-    routes[key] = { path, method: method as "GET" | "POST" };
+    if (!["GET", "POST", "PATCH", "DELETE"].includes(method))
+      throw new ClassifiedError(400, `Route "${key}" method must be GET, POST, PATCH or DELETE.`, "CONNECTOR_ROUTES_INVALID");
+    // Enabled flag preserved: explicit value wins, else the stored flag,
+    // else the catalog default (admin/secret/callback start disabled).
+    const enabledIn = typeof v === "string" ? undefined : (v as any).enabled;
+    const enabled = typeof enabledIn === "boolean" ? enabledIn
+      : existing?.routes[key]?.enabled ?? catalogByKey.get(key)?.enabled ?? true;
+    routes[key] = { path, method: method as RouteMethod, enabled };
   }
   const pagePatternRoute = rawRoutesIn.pagePatterns;
   const pagePatterns = [
@@ -175,7 +177,9 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
   const timeoutMs = Math.min(60_000, Math.max(1_000, Number(raw.timeoutMs) || existing?.timeoutMs || 8_000));
   return {
     preset,
-    backendBaseUrl: cleanUrl(raw.backendBaseUrl ?? raw.baseUrl ?? existing?.backendBaseUrl, "backendBaseUrl"),
+    backendBaseUrl: (() => { const u = cleanUrl(raw.backendBaseUrl ?? raw.baseUrl ?? existing?.backendBaseUrl, "backendBaseUrl");
+      // Elite paths include /api, so its backendBaseUrl is the origin only.
+      return preset === "elite-store" ? u.replace(/\/api$/, "") : u; })(),
     websiteUrl: cleanUrl(raw.websiteUrl ?? existing?.websiteUrl
       ?? (() => { try { return raw.baseUrl ? new URL(String(raw.baseUrl)).origin : ""; } catch { return ""; } })(), "websiteUrl"),
     routes, pagePatterns,
@@ -198,11 +202,15 @@ export const connectorRoutesView = (cfg: ConnectorRoutesConfig | null) => cfg ? 
   auth: { headerName: cfg.auth.headerName, secretSet: !!cfg.auth.secretSet, envName: cfg.auth.envName || null },
   timeoutMs: cfg.timeoutMs, updatedAt: cfg.updatedAt || null,
   definedRoutes: ROUTE_KEYS.filter((k) => cfg.routes[k]?.path),
+  catalog: ELITE_CATALOG.map((c) => ({ ...c,
+    ...(cfg.routes[c.key] ? { path: cfg.routes[c.key]!.path, method: cfg.routes[c.key]!.method,
+      enabled: cfg.routes[c.key]!.enabled ?? c.enabled, defined: true } : { defined: false }) })),
+  disabledModules: DISABLED_MODULES,
   // Frontend (c799b4fe) connector shape mirrors:
   type: cfg.preset === "knowledge-only" ? "knowledge-only" : cfg.preset === "elite-store" ? "webcraft-app" : "generic-rest",
   baseUrl: cfg.backendBaseUrl, authHeader: cfg.auth.headerName, authEnv: cfg.auth.envName || "",
   endpoints: {
-    products: cfg.routes.productSearch?.path || cfg.routes.productList?.path,
+    products: cfg.routes.productList?.path || cfg.routes.productSearch?.path,
     product: cfg.routes.productDetail?.path, order: cfg.routes.orderCreate?.path,
   },
   fieldMap: cfg.fieldMapping.fields, listPath: cfg.fieldMapping.listPath, itemPath: cfg.fieldMapping.itemPath,
@@ -272,6 +280,7 @@ export interface RouteTestResult {
   ok: boolean; routeKey: string; url: string | null; method: string;
   status: number | null; ms: number; contentType: string | null;
   count: number | null; sampleKeys: string[]; sample: unknown;
+  dryRun?: boolean; executed?: boolean; note?: string;
   error: { code: string; message: string; messageBn: string } | null;
 }
 /** Probe one defined route: SSRF guard + timeout + honest sample/count. */
@@ -292,9 +301,21 @@ export async function testConnectorRoute(
     return fail("CONNECTOR_ROUTES_INVALID", `routeKey must be one of ${ROUTE_KEYS.join(", ")}.`);
   const def = cfg.routes[routeKey];
   if (!def?.path) return fail("ROUTE_NOT_DEFINED", `Route "${routeKey}" is not defined for this client. Define it (or apply a preset) and test again.`);
-  const url = resolveRouteUrl(cfg, routeKey, input.vars || { query: "", id: "1", slug: "sample", orderId: "1" });
+  const vars = { ...routeVarDefaults(def.path), ...(input.vars || {}) };
+  const url = resolveRouteUrl(cfg, routeKey, vars);
   if (!url) return fail("CONNECTOR_ROUTES_INVALID", `Route "${routeKey}" has a path but no backendBaseUrl/websiteUrl to resolve it against.`);
   base.url = url; base.method = def.method;
+  // Destructive or disabled routes are NEVER executed by a test: dry-run
+  // resolves the URL with placeholder vars and reports what would be called.
+  const entry = catalogByKey.get(routeKey);
+  const disabled = def.enabled === false || (def.enabled === undefined && entry?.enabled === false);
+  if (disabled || entry?.destructive || def.method !== "GET") {
+    const why = disabled ? "route is disabled" : "route is destructive/mutating";
+    return { ...base, ok: true, dryRun: true, executed: false,
+      note: `Dry-run only (${why}): ${def.method} ${url} was NOT executed.`,
+      sample: { dryRun: true, executed: false, method: def.method, url, vars,
+        auth: entry?.auth || null, usage: entry?.usage || null } };
+  }
   const started = Date.now();
   try {
     const { assertUrlSafe } = await import("../KnowledgeBase/website.crawl");

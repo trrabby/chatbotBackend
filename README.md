@@ -563,6 +563,28 @@ stale-snapshot metadata only) plus crawl seeded from page routes/patterns;
 no routes and no URL = 422 `MEMORY_ROUTES_NOT_DEFINED`, knowledge-only =
 422 `MEMORY_KNOWLEDGE_ONLY`; manual memory always works.
 
+**Elite Store route catalog.** The `elite-store` preset is the full verified
+Elite Store catalog (`src/app/modules/Connector/connector.catalog.ts`, checked
+against the Elite backend route source): 82 entries — products, categories,
+brands, vendors, flash sales, search/trending, coupons, cart, wishlist,
+orders, guest checkout, payments, shipments, returns, reviews, notifications,
+site-settings, homepage, banners, designs, plus website pages. Each entry
+carries `key/module/method/path/auth (public|customer|admin|secret)/usage
+(live|memory|both)/enabled/purpose/fieldMappingHints/verified`. Paths are
+relative to the backend **origin** and already include `/api` (a trailing
+`/api` on `backendBaseUrl` is stripped for this preset); price/stock map from
+`variants.0.*`, id from `publicId`. Route methods are GET/POST/PATCH/DELETE
+and each route's `enabled` flag is preserved across saves (admin/secret/
+gateway-callback routes default disabled). Modules the chatbot must never
+call (auth, users, vendors-admin, vendor-withdrawals, inventory, wallet,
+facebook, internal-license, fraud, access-roles, tracking-admin,
+activity-logs, design-admin, homepage-admin, banner-admin,
+payment-callbacks) are returned as `disabledModules` with reasons, and the
+connector-routes view includes the full `catalog`. Test-route executes only
+enabled GET routes; destructive (non-GET) or disabled routes return a
+dry-run (`dryRun:true, executed:false`, URL resolved with placeholder vars
+for every `{var}`) and are never executed. **Licence keys added: none.**
+
 **Memory storage + manual CRUD.** `GET /api/portal/memory/storage`,
 `GET /api/portal/knowledge/storage`, `GET /api/dev/clients/:id/memory/storage`,
 `GET /api/dev/memory/clients/:clientKey/storage` return real totals
