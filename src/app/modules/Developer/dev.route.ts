@@ -9,7 +9,11 @@ router.get("/clients", DevController.listClients);
 router.post("/clients", DevController.createClient);
 router.patch("/clients/:id", DevController.updateClient);
 router.delete("/clients/:id", DevController.deleteClient);
-router.post("/clients/:id/rotate-key", DevController.rotateKey);
+router.post("/clients/:id/rotate-key", DevController.rotateKey); // legacy: rotates public clientID (breaks embeds) — prefer secret rotate
+router.post("/clients/:id/secret/rotate", DevController.rotateSecret);
+router.post("/clients/:id/rotate-secret", DevController.rotateSecret);
+router.post("/clients/:id/secret/revoke", DevController.revokeSecret);
+router.post("/clients/:id/revoke-secret", DevController.revokeSecret);
 router.put("/clients/:id/settings", DevController.setSettings);
 router.post("/clients/:id/break-glass-pause", DevController.breakGlassPause); // V6 W-04
 router.post("/clients/:id/break-glass-resume", DevController.breakGlassResume);

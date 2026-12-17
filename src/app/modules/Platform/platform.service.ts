@@ -26,7 +26,7 @@ import { audit, ipOf } from "./platform.audit";
 import { invalidateAllowedDomains, normaliseDomain } from "./public.guard";
 
 const db = prisma as any;
-export class PlatformError extends Error { constructor(public status: number, message: string) { super(message); } }
+export class PlatformError extends Error { constructor(public status: number, message: string, public code: string = "PLATFORM_ERROR") { super(message); } }
 const safe = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => { try { return await fn(); } catch { return fallback; } };
 const safeEq = (a: string, b: string): boolean => {
   const x = createHash("sha256").update(a).digest(); const y = createHash("sha256").update(b).digest();
@@ -83,7 +83,7 @@ export async function provision(input: ProvisionInput, req?: Request) {
   let row: any = null;
   if (projectId) row = await safe(() => db.clientConfig.findUnique({ where: { webcraftProjectId: projectId } }), null);
   if (!row && input.clientKey) {
-    if (!CLIENT_KEY_RE.test(String(input.clientKey))) throw new PlatformError(400, "clientKey must be 8–120 letters, digits, - or _.");
+    if (!CLIENT_KEY_RE.test(String(input.clientKey))) throw new PlatformError(400, "clientKey must be 8–120 letters, digits, - or _.", "CLIENT_KEY_INVALID");
     row = await safe(() => prisma.clientConfig.findUnique({ where: { clientKey: String(input.clientKey) } }), null);
   }
   const created = !row;
@@ -100,11 +100,13 @@ export async function provision(input: ProvisionInput, req?: Request) {
     licenceKeySource: bindKey || row?.config?.license?.webcraftKeyHash ? (commander === "embedded" ? "parent-project" : "own-project") : "legacy-shared",
     ...(bindKey ? { webcraftKeyHash: hashLicenceKey(String(bindKey)) } : {}),
   };
+  const ownerManaged = !!prevCfg.ownerManaged;
   const data: Record<string, any> = {
     ...(projectId ? { webcraftProjectId: projectId } : {}),
-    ...(input.shopName ? { shopName: String(input.shopName).slice(0, 120) } : {}),
-    ...(input.shopApiBaseUrl !== undefined ? { shopApiBaseUrl: input.shopApiBaseUrl ? String(input.shopApiBaseUrl).replace(/\/+$/, "") : null } : {}),
-    ...(allowedDomains !== undefined ? { allowedDomains } : {}),
+    // Owner-managed split: provision/push never overwrites owner identity/domain.
+    ...(input.shopName && !ownerManaged ? { shopName: String(input.shopName).slice(0, 120) } : {}),
+    ...(input.shopApiBaseUrl !== undefined && !ownerManaged ? { shopApiBaseUrl: input.shopApiBaseUrl ? String(input.shopApiBaseUrl).replace(/\/+$/, "") : null } : {}),
+    ...(allowedDomains !== undefined && !ownerManaged ? { allowedDomains } : {}),
     ...(input.connector && typeof input.connector === "object" ? { connector: input.connector } : {}),
     licenceCommander: commander, config: { ...prevCfg, active: prevCfg.active !== false, license: licenseCfg, ...(input.connector && typeof input.connector === "object" ? { connector: input.connector } : {}), ...(input.notes ? { notes: String(input.notes).slice(0, 1000) } : {}) },
   };
@@ -162,7 +164,7 @@ export async function provision(input: ProvisionInput, req?: Request) {
  *  channels, knowledge. Read-only; contains no secrets or message bodies. */
 export async function report(clientKey: string) {
   const row: any = await safe(() => prisma.clientConfig.findUnique({ where: { clientKey } }), null);
-  if (!row) throw new PlatformError(404, "Unknown client.");
+  if (!row) throw new PlatformError(404, "Unknown client.", "CLIENT_NOT_FOUND");
   const [used, cap, sessions, messages, leadsTotal, leadsByStatus, unansweredOpen, kb, channels, portalUsers, licence, dbOk] = await Promise.all([
     monthlyUsed(clientKey).catch(() => 0),
     LicenseService.getMessageCap(clientKey).catch(() => null),
@@ -205,7 +207,7 @@ export async function report(clientKey: string) {
 export async function setBreakGlassPause(idOrClientKey: string, opts: { hours?: number; reason?: string; actorType: "developer" | "admin"; actorId?: string; req?: Request }) {
   const row: any = await safe(() => prisma.clientConfig.findUnique({ where: { id: idOrClientKey } }), null)
     || await safe(() => prisma.clientConfig.findUnique({ where: { clientKey: idOrClientKey } }), null);
-  if (!row) throw new PlatformError(404, "Client not found.");
+  if (!row) throw new PlatformError(404, "Client not found.", "CLIENT_NOT_FOUND");
   const requested = Number(opts.hours ?? 1);
   const hours = Math.min(24, Math.max(0.05, Number.isFinite(requested) ? requested : 1));
   const until = new Date(Date.now() + hours * 3600_000);
@@ -222,7 +224,7 @@ export async function setBreakGlassPause(idOrClientKey: string, opts: { hours?: 
 export async function clearBreakGlassPause(idOrClientKey: string, opts: { actorType: "developer" | "admin"; actorId?: string; req?: Request }) {
   const row: any = await safe(() => prisma.clientConfig.findUnique({ where: { id: idOrClientKey } }), null)
     || await safe(() => prisma.clientConfig.findUnique({ where: { clientKey: idOrClientKey } }), null);
-  if (!row) throw new PlatformError(404, "Client not found.");
+  if (!row) throw new PlatformError(404, "Client not found.", "CLIENT_NOT_FOUND");
   await db.clientConfig.update({ where: { id: row.id }, data: { breakGlassUntil: null } });
   invalidateLicenseCache(String(row.clientKey));
   void audit({

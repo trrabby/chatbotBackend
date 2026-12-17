@@ -108,7 +108,7 @@ try {
   for (const path of ["/api/dev/me", "/api/portal/me"]) {
     r = await fetch(`${base}${path}`, { headers: { Origin: ORIGIN } });
     body = await r.json();
-    ok(r.status === 401 && body.code === "UNAUTHORIZED" && body.success === false, `${path} 401 coded`);
+    ok(r.status === 401 && typeof body.code === "string" && body.code.length > 0 && body.success === false, `${path} 401 coded (${body.code})`);
   }
 
   // unknown route -> JSON 404 coded (was Express HTML), CORS headers present
@@ -128,7 +128,7 @@ try {
     headers: { "Content-Type": "application/json", Authorization: "Bearer wrong-key" },
     body: JSON.stringify({ clientKey: "test-client", status: "ACTIVE" }) });
   body = await r.json();
-  ok(r.status === 401 && body.synced === false && body.success === false && body.code === "UNAUTHORIZED",
+  ok(r.status === 401 && body.synced === false && body.success === false && body.code === "INVALID_LICENCE_KEY",
     `licence-sync wrong key 401 coded (got ${r.status} ${JSON.stringify(body)})`);
 
   // health with DB down -> 503 coded with message

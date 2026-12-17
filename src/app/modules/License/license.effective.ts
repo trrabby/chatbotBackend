@@ -56,11 +56,11 @@ export function normalisePolicy(raw: unknown): LicensePolicy {
     provisional: bool("provisional"), provisionalValidUntil: str("provisionalValidUntil"),
   };
 }
-export interface LicenseBookkeeping { managedBy?: "webcraft" | "manual"; lastSyncedAt?: string; lastSyncSource?: "PUSH" | "MANUAL"; planType?: string | null; tier?: string | null; syncError?: string | null; syncErrorAt?: string | null; policy?: Partial<LicensePolicy>; webcraftKeyHash?: string }
+export interface LicenseBookkeeping { managedBy?: "webcraft" | "manual" | "owner"; licenceKeySource?: string; billing?: Record<string, unknown>; lastIgnoredFields?: string[]; lastSyncedAt?: string; lastSyncSource?: "PUSH" | "MANUAL"; planType?: string | null; tier?: string | null; syncError?: string | null; syncErrorAt?: string | null; policy?: Partial<LicensePolicy>; webcraftKeyHash?: string }
 export interface LicenseRowLike { licenseStatus?: string | null; validUntil?: Date | string | null; features?: unknown; config?: unknown }
 export interface EffectiveLicense {
   mode: LicenseMode; reason: LockReason | null; status: string | null; validUntil: string | null; features: FeatureMap;
-  managedBy: "webcraft" | "manual" | "env"; planType: string | null; tier: string | null; lastSyncedAt: string | null; lastSyncSource: string | null; syncError: string | null;
+  managedBy: "webcraft" | "manual" | "owner" | "env"; planType: string | null; tier: string | null; lastSyncedAt: string | null; lastSyncSource: string | null; syncError: string | null;
   policy: LicensePolicy;
 }
 export const lockUntilFirstSync = (): boolean => String(process.env.CHATBOT_LOCK_UNTIL_FIRST_SYNC ?? "true").toLowerCase() !== "false";
@@ -76,7 +76,7 @@ export function resolveEffective(row: LicenseRowLike | null | undefined, now = D
   const vu = row?.validUntil ? new Date(row.validUntil as any) : null;
   const base = {
     status, validUntil: vu && !Number.isNaN(vu.getTime()) ? vu.toISOString() : null,
-    managedBy: (bk.managedBy === "webcraft" ? "webcraft" : "manual") as "webcraft" | "manual", planType: bk.planType ?? null, tier: bk.tier ?? null,
+    managedBy: (bk.managedBy === "webcraft" ? "webcraft" : bk.managedBy === "owner" ? "owner" : "manual") as "webcraft" | "manual" | "owner", planType: bk.planType ?? null, tier: bk.tier ?? null,
     lastSyncedAt: bk.lastSyncedAt ?? null, lastSyncSource: bk.lastSyncSource ?? null, syncError: bk.syncError ?? null,
     policy: normalisePolicy({ ...(bk.policy || {}), ...Object.fromEntries(POLICY_KEYS.filter(k => row?.features && typeof row.features === "object" && k in (row.features as any)).map(k => [k, (row!.features as any)[k]])) }),
   };
@@ -109,28 +109,53 @@ export function messageCapOf(eff: EffectiveLicense): number | null {
 }
 
 /* ── WebCraft payload validation (same shape the store accepts) ─────────────────────────────────── */
-export class LicenseSyncError extends Error { constructor(public status: number, message: string) { super(message); } }
+export class LicenseSyncError extends Error { constructor(public status: number, message: string, public code: string = "LICENCE_SYNC_INVALID") { super(message); } }
 const RESERVED = new Set(["status", "planType", "tier", "validUntil", "clientKey", "shopName", "shopApiBaseUrl", ...POLICY_KEYS]);
-export interface ParsedSync { status: LicenseStatusValue; planType: string | null; tier: string | null; validUntil: Date | null; features: FeatureMap; policy: LicensePolicy; clientKey?: string; shopName?: string; shopApiBaseUrl?: string }
+/** Owner-managed split (locked 17 Dec): a WebCraft push applies ONLY
+ *  status/billing/expiry/renewal/suspend/policy. Feature flags, the monthly
+ *  cap, domain, rate limit and shop identity are OWNER fields (Owner Portal)
+ *  and are never overwritten by a push — they are parsed only so the push
+ *  response/audit can report them as ignored. On a brand-new auto-provisioned
+ *  row (no owner record yet) pushed features seed the row once. */
+export const OWNER_FIELDS = new Set(["domain", "allowedDomains", "rateLimit", "rateLimitPerMin", "monthlyCap", "monthlyMessageCap", "features", "businessType", "name"]);
+const BILLING_KEYS = new Set(["billingStatus", "billingCycle", "amount", "currency", "invoiceId", "invoiceStatus", "paidUntil", "renewalStatus", "nextBillingAt"]);
+export interface ParsedSync { status: LicenseStatusValue; planType: string | null; tier: string | null; validUntil: Date | null; features: FeatureMap; policy: LicensePolicy; clientKey?: string; shopName?: string; shopApiBaseUrl?: string; billing: Record<string, unknown>; ignoredFields: string[]; appliedFields: string[] }
 export function parseSyncBody(body: unknown): ParsedSync {
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw new LicenseSyncError(400, "Body must be a JSON object.");
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new LicenseSyncError(400, "Body must be a JSON object.", "LICENCE_BODY_INVALID");
   const b = body as Record<string, unknown>;
   const status = String(b.status ?? "").toUpperCase();
-  if (!(LICENSE_STATUS_VALUES as readonly string[]).includes(status)) throw new LicenseSyncError(400, `status must be one of ${LICENSE_STATUS_VALUES.join(", ")}.`);
+  if (!(LICENSE_STATUS_VALUES as readonly string[]).includes(status)) throw new LicenseSyncError(400, `status must be one of ${LICENSE_STATUS_VALUES.join(", ")}.`, "LICENCE_STATUS_INVALID");
   let validUntil: Date | null = null;
   if (b.validUntil !== undefined && b.validUntil !== null && b.validUntil !== "") {
     const s = String(b.validUntil); const d = new Date(s);
-    if (!/^\d{4}-\d{2}-\d{2}T/.test(s) || Number.isNaN(d.getTime())) throw new LicenseSyncError(400, "validUntil must be an ISO datetime (e.g. 2027-01-31T23:59:59Z) or null.");
+    if (!/^\d{4}-\d{2}-\d{2}T/.test(s) || Number.isNaN(d.getTime())) throw new LicenseSyncError(400, "validUntil must be an ISO datetime (e.g. 2027-01-31T23:59:59Z) or null.", "LICENCE_VALID_UNTIL_INVALID");
     validUntil = d;
   }
   const str = (v: unknown, max: number, name: string): string | null => { if (v === undefined || v === null || v === "") return null; if (typeof v !== "string" || v.length > max) throw new LicenseSyncError(400, `${name} must be a string up to ${max} characters.`); return v; };
   const features: FeatureMap = {};
+  const billing: Record<string, unknown> = {};
+  const ignoredFields: string[] = [];
   for (const [k, v] of Object.entries(b)) {
-    if (RESERVED.has(k)) continue;
-    if (v === null || ["boolean", "number", "string"].includes(typeof v)) features[k] = v as FeatureValue;
-    else throw new LicenseSyncError(400, `Feature "${k}" has an unsupported value type.`);   // same rule as the store
+    if (RESERVED.has(k)) {
+      if (k === "shopName" || k === "shopApiBaseUrl") ignoredFields.push(k); // owner identity, never push-overwritten on existing clients
+      continue;
+    }
+    if (OWNER_FIELDS.has(k)) { ignoredFields.push(k); continue; }
+    if (BILLING_KEYS.has(k)) {
+      if (v === null || ["boolean", "number", "string"].includes(typeof v)) billing[k] = v;
+      else throw new LicenseSyncError(400, `Billing field "${k}" has an unsupported value type.`, "LICENCE_BILLING_INVALID");
+      continue;
+    }
+    // Flat feature flag: owner-managed, so a push never applies it to an
+    // existing client (seed-only on auto-provision create, see sync).
+    if (v === null || ["boolean", "number", "string"].includes(typeof v)) { features[k] = v as FeatureValue; ignoredFields.push(k); }
+    else throw new LicenseSyncError(400, `Feature "${k}" has an unsupported value type.`, "LICENCE_FEATURE_INVALID");   // same rule as the store
   }
+  const appliedFields = ["status", ...(b.validUntil !== undefined ? ["validUntil"] : []),
+    ...(b.planType !== undefined ? ["planType"] : []), ...(b.tier !== undefined ? ["tier"] : []),
+    ...POLICY_KEYS.filter((k) => b[k] !== undefined), ...Object.keys(billing)];
   for (const k of POLICY_KEYS) { const v = b[k]; if (v !== undefined && v !== null && !["boolean","number","string"].includes(typeof v)) throw new LicenseSyncError(400, `Policy field "${k}" has an unsupported value type.`); }
   return { status: status as LicenseStatusValue, planType: str(b.planType, 40, "planType"), tier: str(b.tier, 60, "tier"), validUntil, features, policy: normalisePolicy(b),
-    clientKey: str(b.clientKey, 120, "clientKey") ?? undefined, shopName: str(b.shopName, 120, "shopName") ?? undefined, shopApiBaseUrl: str(b.shopApiBaseUrl, 300, "shopApiBaseUrl") ?? undefined };
+    clientKey: str(b.clientKey, 120, "clientKey") ?? undefined, shopName: str(b.shopName, 120, "shopName") ?? undefined, shopApiBaseUrl: str(b.shopApiBaseUrl, 300, "shopApiBaseUrl") ?? undefined,
+    billing, ignoredFields: [...new Set(ignoredFields)], appliedFields };
 }

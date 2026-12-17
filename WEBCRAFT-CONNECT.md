@@ -3,7 +3,9 @@
 **WebCraft is optional.** This document covers only WebCraft-commanded clients: embedded (chatbot feature inside a product project licence) and standalone (chatbot as its own WebCraft project). Admin-only clients are managed in the Owner Console with no WebCraft connection.
 WebCraft provisions clients, pushes licence state, suspends/renews, and
 reads reports back. The chatbot never phones home, never invents licence
-state, and its admin console + client portal show the licence **read-only**.
+state. Split of truth (locked): Owner Portal owns create/features/cap/rate/
+domain/channels/memory/settings/secret; WebCraft push owns only
+status/billing/expiry/policy and never overwrites owner fields.
 Every call below is WebCraft → chatbot over HTTPS.
 
 Auth for internal calls: `Authorization: Bearer <licence key>` (raw key and
@@ -74,13 +76,14 @@ an already-active owner is left untouched and no token is returned.
 `NEXT_PUBLIC_CHATBOT_KEY`. Add the shop's domain to `allowedDomains` before
 going live or the widget is refused on unlisted domains.
 
-A first licence push for an unknown `clientKey` also auto-provisions when
-`WEBCRAFT_AUTO_PROVISION=true` (default), but explicit provisioning is the
+Clients are created in the Owner Portal first (domain + licence key
+required); a push for an unknown clientID is 404 `CLIENT_NOT_FOUND` unless
+legacy `WEBCRAFT_AUTO_PROVISION=true` auto-creates. Explicit provisioning is the
 supported path — it sets domains, connector and the owner invite.
 
 ## Push the licence (W-02)
 
-`POST /api/internal/license-sync` with the **flat** full-state payload (no
+`POST /api/internal/license-sync` with the **flat** payload (no
 `features`/`tierKey` wrapper; tier selection in WebCraft is a filter only
 and never auto-applies features). The body names the client: `clientKey`
 in the body (simplest), header `x-chatbot-client-key`, or path
@@ -92,15 +95,15 @@ curl -X POST https://chatbot.example.com/api/internal/license-sync \
   -d '{
     "clientKey": "<clientKey>", "status": "ACTIVE", "planType": "MONTHLY",
     "tier": "PRO", "validUntil": "2027-01-16T23:59:59.000Z",
-    "chatbot": true, "chatbotImageSearch": true, "chatbotShopping": true,
-    "chatbotMessenger": true, "whatsappChannel": true,
-    "chatbotMonthlyMessages": 5000
+    "billingStatus": "PAID" 
   }'
 ```
 
-Success: `{ "synced": true, "syncedAt": "…" }`. **Suspend / renew / change
-package = push again** with the new state; there is no other licence edit
-path (portal and admin console are read-only).
+Success: `{ "synced": true, "syncedAt": "…", "appliedFields": [...],
+"ignoredFields": [...] }`. **Suspend / renew = push again.** A push applies
+ONLY status/billing/expiry/renewal/suspend/policy — feature flags, cap,
+domain and rate in the payload are ignored + reported, never applied;
+those are owner-managed in the Owner Portal.
 
 What a push controls:
 
@@ -148,7 +151,7 @@ server, and never reach a browser. `@webcraft/chatbot-server` provides
 
 ## Break-glass pause (W-04)
 
-Licence read-only has one emergency exception: an operator can pause a
+Status has one emergency exception: an operator can pause a
 client's chat for at most 24 hours from the technical console (Danger
 zone). It is audit-logged, auto-expires, and does **not** change the
 licence — WebCraft's next push does not clear it; resume or expiry does.

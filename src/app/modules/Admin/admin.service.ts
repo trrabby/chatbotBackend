@@ -67,12 +67,15 @@ export function resolveClientConfigFromList(rows: any[], clientKey: string): San
   const row = (rows || []).find(r => r && r.clientKey === clientKey);
   return row ? sanitiseClient(row) : null;
 }
-/** V6 W-04: a client WebCraft manages (licence bookkeeping or project link). */
+/** Owner-managed split: features/cap/domain/rate belong to the Owner Portal,
+ *  status/billing to WebCraft push — the server service key edits neither. */
 export const isWebcraftManaged = (row: any): boolean =>
-  !!(row && ((row.config as any)?.license?.managedBy === "webcraft" || row.webcraftProjectId));
+  !!(row && ((row.config as any)?.ownerManaged || (row.config as any)?.license?.managedBy === "webcraft"
+    || (row.config as any)?.license?.managedBy === "owner" || row.webcraftProjectId
+    || (row.licenceCommander && row.licenceCommander !== "admin-only")));
 export class LicenceReadOnlyError extends Error {
   status = 403; code = "LICENCE_READ_ONLY";
-  constructor() { super("Licence is managed by WebCraft and is read-only in the chatbot. Change it in WebCraft — it arrives by licence push. For an emergency stop use the break-glass pause (max 24h, audited)."); }
+  constructor() { super("Features/cap/rate/domain are managed in the Owner Portal and status/billing arrive by WebCraft push — neither is editable with the server service key. Emergency stop: break-glass pause (max 24h, audited)."); }
 }
 export const clientConfigsMemory: any[] = [];
 let clientSeq = 0;

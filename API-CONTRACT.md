@@ -90,13 +90,33 @@ Legacy single-page: `GET|POST /api/facebook/webhook`, `GET /api/facebook/activit
 `GET|POST /api/connector/config`, `POST /api/connector/test`
 (auth: portal session bound to client, or server service key).
 
+### Owner clients (owner session, locked model)
+`POST /api/dev/clients` wizard `{name, businessType?, mode:"insider"|"outsider",
+licenceKey, domain, features, monthlyCap, rateLimit, ownerEmail?}` → 201
+`{clientId/clientKey, clientSecret (once), installSnippet, inviteUrl, mode,
+domain, monthlyCap, rateLimit, features, licenceKeySet, clientSecretSet/
+Prefix, ownerEditable:true, statusManagedBy}`. Domain + licence key
+mandatory (outsider = new WebCraft issue, insider = parent key; hashed,
+never shown). `PATCH /api/dev/clients/:id` — features/monthlyCap/rateLimit/
+domain/name/businessType always owner-editable, all modes; status/validUntil
+for insider/outsider = 403 `STATUS_MANAGED_BY_WEBCRAFT`.
+`POST /api/dev/clients/:id/secret/rotate|revoke` (aliases `rotate-secret`/
+`revoke-secret`); secret shown once, presented as `x-chatbot-client-secret`.
+Classified errors: `DOMAIN_REQUIRED/INVALID`, `LICENCE_KEY_REQUIRED/INVALID`,
+`MODE_INVALID`, `UNKNOWN_FEATURE`, `MONTHLY_CAP_INVALID`, `RATE_LIMIT_INVALID`,
+`OWNER_EMAIL_INVALID`, `CLIENT_NOT_FOUND` — always `{success:false,code,message}`.
+
 ### WebCraft (licence key)
 `POST /api/internal/provision` (also `/api/platform/provision`) ·
 `POST /api/internal/license-sync[/:clientKey]` ·
 `GET /api/internal/license-sync/:clientKey` ·
 `GET /api/internal/license-status[/:clientKey]` ·
 `GET /api/platform/report/:clientKey` (also `/api/internal/report/:clientKey`).
-Flat licence payload, policy fields first-class — see
+Flat licence payload, policy fields first-class. Push applies ONLY
+status/billing/expiry/renewal/suspend/policy; owner features/cap/domain/rate
+are never overwritten (response `appliedFields`/`ignoredFields`). Unknown
+client = 404 `CLIENT_NOT_FOUND` (create in Owner Portal first) unless
+`WEBCRAFT_AUTO_PROVISION=true`. Wrong key = 401 `INVALID_LICENCE_KEY`. See
 `WEBCRAFT-CONNECT.md` + `docs/WEBCRAFT-LICENSE-SYNC.md`.
 
 ## Deprecated / removed

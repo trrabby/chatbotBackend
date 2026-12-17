@@ -1,7 +1,12 @@
 /**
- * V5.4 — developer-console service: client accounts (create / edit / rotate key / delete), feature + plan assignment,
- * per-client settings overrides, system status, and widget-version tracking. Everything rides the EXISTING
- * client_configs table (features / licenseStatus / validUntil / config JSON) — no migration.
+ * Owner Portal service (locked model 17 Dec 2026): the owner wholly manages
+ * client create / features / monthly cap / rate limit / domain / channels /
+ * memory / settings and the client secret, in EVERY mode. Licence key is
+ * mandatory at create — outsider = new WebCraft issue, insider = parent
+ * project key — stored hashed, never shown. WebCraft pushes only
+ * status/billing/expiry/policy (license.sync split). Rides the EXISTING
+ * client_configs table (features / licenseStatus / validUntil / config JSON,
+ * businessType + allowedDomains columns) — no migration.
  */
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -26,7 +31,8 @@ import { CURRENT_WIDGET_VERSION, compareVersions } from "./widget.version";
 import { developerEnabled, developerUsesPlainPassword } from "./dev.auth";
 import { invalidateLicenseCache } from "../License/license.service";
 import { commanderOf, hashLicenceKey, licenceKeySourceOf } from "../License/license.sync";
-import { invalidateAllowedDomains, normaliseDomain } from "../Platform/public.guard";
+import { hashClientSecret, invalidateAllowedDomains, normaliseDomain } from "../Platform/public.guard";
+import { createInvite, isEmail, normaliseEmail } from "../Portal/portal.auth";
 import { audit } from "../Platform/platform.audit";
 import { classifySettingsClient } from "../Settings/settings.connection";
 import {
@@ -42,10 +48,27 @@ export class DevError extends Error {
   constructor(
     public status: number,
     message: string,
+    public code: string = "VALIDATION_ERROR",
   ) {
     super(message);
   }
 }
+export type ClientMode = "insider" | "outsider" | "admin-only";
+export const modeOfCommander = (c: string): ClientMode =>
+  c === "embedded" ? "insider" : c === "admin-only" ? "admin-only" : "outsider";
+export const commanderOfMode = (m: string): string | null =>
+  m === "insider" || m === "embedded" ? "embedded"
+  : m === "outsider" || m === "standalone" || m === "webcraft-standalone" ? "webcraft-standalone"
+  : m === "admin-only" ? "admin-only" : null;
+export const generateClientSecret = (): string => `cs_${randomBytes(24).toString("base64url")}`;
+const DOMAIN_RE = /^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/;
+export const validateDomain = (raw: unknown): string => {
+  const d = normaliseDomain(raw);
+  if (!d) throw new DevError(400, "Domain is required — the chatbot only answers on this domain.", "DOMAIN_REQUIRED");
+  if (d !== "localhost" && !DOMAIN_RE.test(d))
+    throw new DevError(400, `Domain "${String(raw)}" is not a valid domain (example: shop.example.com).`, "DOMAIN_INVALID");
+  return d;
+};
 export const generateClientKey = (): string =>
   `ck_${randomBytes(18).toString("base64url")}`;
 const isHttpUrl = (v: string): boolean => {
@@ -102,6 +125,21 @@ export interface ClientView {
   monthlyMessageCap: number | null;
   /** V6: WebCraft link, domain allowlist, break-glass pause, licence read-only. */
   webcraftProjectId: string | null;
+  /** Owner-model aliases (frontend wizard): clientId = public clientKey. */
+  clientId: string;
+  name: string;
+  businessType: string | null;
+  mode: ClientMode;
+  domain: string | null;
+  monthlyCap: number | null;
+  rateLimit: number | null;
+  rateLimitPerMin: number | null;
+  licenceKeySet: boolean;
+  clientSecretSet: boolean;
+  clientSecretPrefix: string | null;
+  clientSecretRevokedAt: string | null;
+  ownerEditable: true;
+  statusManagedBy: "webcraft" | "owner";
   licenceCommander: "embedded" | "webcraft-standalone" | "admin-only";
   licenceKeySource: "parent-project" | "own-project" | "none" | "legacy-shared";
   allowedDomains: string[];
@@ -168,11 +206,26 @@ export const viewOf = (row: any, sessions = 0): ClientView => {
         ? null
         : messageCapOf({ ...eff, mode: "LICENSED", features: stored as any }),
     webcraftProjectId: (row as any).webcraftProjectId || null,
+    clientId: String(row.clientKey),
+    name: row.shopName || "",
+    businessType: (row as any).businessType || cfg.businessType || null,
+    mode: modeOfCommander(commanderOf(row)),
+    domain: (Array.isArray((row as any).allowedDomains) && (row as any).allowedDomains[0]) || cfg.domain || null,
+    monthlyCap: stored[MESSAGE_CAP_KEY] === undefined || stored[MESSAGE_CAP_KEY] === null ? null
+      : messageCapOf({ ...eff, mode: "LICENSED", features: stored as any }),
+    rateLimit: Number(cfg.rateLimitPerMin) > 0 ? Math.floor(Number(cfg.rateLimitPerMin)) : null,
+    rateLimitPerMin: Number(cfg.rateLimitPerMin) > 0 ? Math.floor(Number(cfg.rateLimitPerMin)) : null,
+    licenceKeySet: !!bookkeepingOf(row).webcraftKeyHash,
+    clientSecretSet: !!cfg.clientSecret?.hash && !cfg.clientSecret?.revokedAt,
+    clientSecretPrefix: cfg.clientSecret?.prefix || null,
+    clientSecretRevokedAt: cfg.clientSecret?.revokedAt || null,
+    ownerEditable: true,
+    statusManagedBy: commanderOf(row) === "admin-only" ? "owner" : "webcraft",
     licenceCommander: commanderOf(row),
     licenceKeySource: licenceKeySourceOf(row),
     allowedDomains: Array.isArray((row as any).allowedDomains) ? (row as any).allowedDomains : [],
     breakGlassUntil: (row as any).breakGlassUntil ? new Date((row as any).breakGlassUntil).toISOString() : null,
-    licenceReadOnly: commanderOf(row) !== "admin-only",
+    licenceReadOnly: false, // owner edits features/cap/rate/domain in all modes; only status is WebCraft-pushed
     settingsConnection: (() => { const c = classifySettingsClient(row, String(row.clientKey));
       return { master: c.master, masterReason: c.reason, siteBaseUrl: c.siteBaseUrl, editableHere: c.master === "standalone",
         line: c.master === "site" ? "Not logged in to site — read-only here; site Settings → Chatbot is the master." : "Standalone — settings here are the master.",
@@ -220,6 +273,10 @@ const envClientView = (sessions: number): ClientView | null => {
     extraFeatures: {},
     monthlyMessageCap: null,
     webcraftProjectId: null,
+    clientId: config.clientKey, name: "Legacy single-shop client (from .env)", businessType: null,
+    mode: "admin-only", domain: null, monthlyCap: null, rateLimit: null, rateLimitPerMin: null,
+    licenceKeySet: false, clientSecretSet: false, clientSecretPrefix: null, clientSecretRevokedAt: null,
+    ownerEditable: true, statusManagedBy: "owner",
     licenceCommander: "admin-only",
     licenceKeySource: "none",
     allowedDomains: [],
@@ -234,64 +291,84 @@ const envClientView = (sessions: number): ClientView | null => {
 
 const validateInput = (b: any, creating: boolean) => {
   const out: Record<string, any> = {};
-  if (creating || b.shopName !== undefined) {
-    const n = String(b.shopName ?? "").trim();
+  const nameRaw = b.name !== undefined ? b.name : b.shopName;
+  if (creating || nameRaw !== undefined) {
+    const n = String(nameRaw ?? "").trim();
+    if (!n) throw new DevError(400, "Client name is required.", "NAME_REQUIRED");
     if (n.length < 2 || n.length > 120)
-      throw new DevError(400, "Shop name must be 2–120 characters.");
+      throw new DevError(400, "Client name must be 2–120 characters.", "NAME_INVALID");
     out.shopName = n;
   }
+  if (b.businessType !== undefined) {
+    const bt = String(b.businessType || "").trim().slice(0, 60);
+    out.businessType = bt || null;
+  }
   if (b.shopApiBaseUrl !== undefined) {
-    const u = String(b.shopApiBaseUrl || "")
-      .trim()
-      .replace(/\/+$/, "");
+    const u = String(b.shopApiBaseUrl || "").trim().replace(/\/+$/, "");
     if (u && !isHttpUrl(u))
-      throw new DevError(
-        400,
-        "Shop API URL must start with http:// or https://",
-      );
+      throw new DevError(400, "Shop API URL must start with http:// or https://", "SHOP_API_URL_INVALID");
     out.shopApiBaseUrl = u || null;
   }
-  if (b.licenseStatus !== undefined) {
-    const s = String(b.licenseStatus).toUpperCase();
-    if (!(LICENSE_STATUSES as readonly string[]).includes(s))
-      throw new DevError(
-        400,
-        `Licence status must be one of ${LICENSE_STATUSES.join(", ")}.`,
-      );
-    out.licenseStatus = s;
+  const statusRaw = b.licenseStatus !== undefined ? b.licenseStatus : b.status;
+  if (statusRaw !== undefined) {
+    const st = String(statusRaw).toUpperCase();
+    if (!(LICENSE_STATUSES as readonly string[]).includes(st))
+      throw new DevError(400, `Licence status must be one of ${LICENSE_STATUSES.join(", ")}.`, "STATUS_INVALID");
+    out.licenseStatus = st;
   }
   if (b.validUntil !== undefined) {
     if (b.validUntil === null || b.validUntil === "") out.validUntil = null;
     else {
       const d = new Date(b.validUntil);
-      if (Number.isNaN(d.getTime()))
-        throw new DevError(400, "Valid-until is not a valid date.");
+      if (Number.isNaN(d.getTime())) throw new DevError(400, "Valid-until is not a valid date.", "VALID_UNTIL_INVALID");
       out.validUntil = d;
     }
   }
-  // A plan sets every catalogue feature at once; `features` is a PATCH of only the keys sent (a partial edit must never
-  // switch the others off — this exact slip once reset a client's whole feature set).
+  // A plan sets every catalogue feature at once; `features` is a PATCH of only
+  // the keys sent (a partial edit must never switch the others off).
   if (b.plan !== undefined) {
-    if (!PLANS.some((p) => p.key === b.plan))
-      throw new DevError(400, "Unknown plan.");
+    if (!PLANS.some((pl) => pl.key === b.plan)) throw new DevError(400, "Unknown plan.", "PLAN_UNKNOWN");
     out.planFeatures = featuresForPlan(String(b.plan));
   }
-  if (b.features !== undefined) out.featurePatch = sanitiseFeatures(b.features);
-  if (b.monthlyMessageCap !== undefined) {
-    if (b.monthlyMessageCap === null || b.monthlyMessageCap === "")
-      out.cap = null;
+  if (b.features !== undefined) {
+    if (!b.features || typeof b.features !== "object" || Array.isArray(b.features))
+      throw new DevError(400, "features must be an object of feature keys to true/false.", "FEATURES_INVALID");
+    const unknown = Object.keys(b.features).filter((k) => !FEATURE_KEYS.includes(k));
+    if (unknown.length)
+      throw new DevError(400, `Unknown feature key(s): ${unknown.join(", ")}. Known: ${FEATURE_KEYS.join(", ")}.`, "UNKNOWN_FEATURE");
+    out.featurePatch = sanitiseFeatures(b.features);
+  }
+  const capRaw = b.monthlyCap !== undefined ? b.monthlyCap : b.monthlyMessageCap;
+  if (capRaw !== undefined) {
+    if (capRaw === null || capRaw === "") out.cap = null;
     else {
-      const n = Number(b.monthlyMessageCap);
+      const n = Number(capRaw);
       if (!Number.isFinite(n) || n < 0 || n > 1e9)
-        throw new DevError(
-          400,
-          "Monthly message cap must be a number from 0 up (blank = unlimited).",
-        );
+        throw new DevError(400, "Monthly cap must be a number from 0 up (null = unlimited).", "MONTHLY_CAP_INVALID");
       out.cap = Math.floor(n);
     }
   }
+  const rateRaw = b.rateLimit !== undefined ? b.rateLimit : b.rateLimitPerMin;
+  if (rateRaw !== undefined) {
+    if (rateRaw === null || rateRaw === "") out.rateLimitPerMin = null;
+    else {
+      const n = Number(rateRaw);
+      if (!Number.isFinite(n) || n < 1 || n > 100000)
+        throw new DevError(400, "Rate limit must be 1–100000 requests per minute (null = server default).", "RATE_LIMIT_INVALID");
+      out.rateLimitPerMin = Math.floor(n);
+    }
+  }
+  if (b.domain !== undefined) out.domain = b.domain === null || b.domain === "" ? null : validateDomain(b.domain);
+  if (b.allowedDomains !== undefined) {
+    if (!Array.isArray(b.allowedDomains))
+      throw new DevError(400, "allowedDomains must be an array of domains.", "DOMAIN_INVALID");
+    out.allowedDomains = [...new Set(b.allowedDomains.map((d: unknown) => validateDomain(d)))];
+  }
   return out;
 };
+
+const licenceKeyOf = (b: any): string =>
+  String(b.licenceKey || b.licenseKey || b.webcraftLicenceKey || b.parentLicenceKey || "").trim();
 
 export const DevService = {
   async listClients(): Promise<ClientView[]> {
@@ -314,130 +391,217 @@ export const DevService = {
       items.unshift(env);
     return items;
   },
-  async createClient(b: any): Promise<ClientView> {
+  /**
+   * Owner wizard create (locked): {name, businessType?, mode insider|outsider,
+   * licenceKey, domain, features, monthlyCap, rateLimit, ownerEmail?}.
+   * Domain + licence key mandatory; key hashed, never shown. Submission
+   * issues public clientID + client secret (shown once) + install snippet
+   * (controller) + portal invite (when ownerEmail given). Legacy
+   * {shopName, plan, licenseSource} creates keep working for old tooling.
+   */
+  async createClient(b: any): Promise<ClientView & { clientSecret: string; invite: any }> {
+    const wizard = b.mode !== undefined || b.name !== undefined || b.domain !== undefined;
     const v = validateInput(b, true);
+    let commander: string;
+    if (b.mode !== undefined) {
+      const c = commanderOfMode(String(b.mode).toLowerCase());
+      if (!c || c === "admin-only")
+        throw new DevError(400, 'mode must be "insider" (parent project licence key) or "outsider" (new WebCraft licence key).', "MODE_INVALID");
+      commander = c;
+    } else if (["embedded", "webcraft-standalone", "admin-only"].includes(String(b.licenceCommander || ""))) {
+      commander = String(b.licenceCommander);
+    } else {
+      commander = String(b.licenseSource || "manual") === "webcraft" ? "webcraft-standalone" : "admin-only";
+    }
+    const bindKey = licenceKeyOf(b);
+    if (wizard || commander !== "admin-only") {
+      if (!bindKey)
+        throw new DevError(400, commander === "embedded"
+          ? "Licence key is required: insider clients use the parent product project's licence key."
+          : "Licence key is required: outsider clients use the new licence key issued in WebCraft.", "LICENCE_KEY_REQUIRED");
+      if (bindKey.length < 8)
+        throw new DevError(400, "Licence key looks too short — paste the full key issued in WebCraft.", "LICENCE_KEY_INVALID");
+    }
+    let domain: string | null = null;
+    let allowedDomains: string[] = v.allowedDomains || [];
+    if (wizard) {
+      if (!v.domain && !allowedDomains.length)
+        throw new DevError(400, "Domain is required — the chatbot only answers on the client's domain.", "DOMAIN_REQUIRED");
+      domain = (v.domain as string) || allowedDomains[0];
+      if (!allowedDomains.includes(domain)) allowedDomains = [domain, ...allowedDomains];
+    } else if (v.domain) {
+      domain = v.domain as string;
+      if (!allowedDomains.includes(domain)) allowedDomains = [domain, ...allowedDomains];
+    }
+    const ownerEmail = b.ownerEmail ? normaliseEmail(b.ownerEmail) : "";
+    if (ownerEmail && !isEmail(ownerEmail))
+      throw new DevError(400, "ownerEmail is not a valid email address.", "OWNER_EMAIL_INVALID");
     const features: Record<string, FeatureValue> = {
-      ...(v.planFeatures ??
-        featuresForPlan(b.features !== undefined ? "" : "starter")),
+      ...(v.planFeatures ?? featuresForPlan(b.features !== undefined ? "" : "starter")),
       ...(v.featurePatch || {}),
     };
-    if (v.cap !== undefined && v.cap !== null)
-      features[MESSAGE_CAP_KEY] = v.cap;
-    const commander = ["embedded", "webcraft-standalone", "admin-only"].includes(String(b.licenceCommander || ""))
-      ? String(b.licenceCommander) : (String(b.licenseSource || "manual") === "webcraft" ? "webcraft-standalone" : "admin-only");
-    const bindKey = b.webcraftLicenceKey || b.parentLicenceKey || b.licenceKey;
-    if (commander !== "admin-only" && b.requireLicenceKey && !bindKey) throw new DevError(400, commander === "embedded" ? "Embedded client needs the parent product project licence key to bind (hashed)." : "Standalone client needs its own WebCraft project licence key to bind (hashed).");
+    if (v.cap !== undefined) { if (v.cap === null) delete features[MESSAGE_CAP_KEY]; else features[MESSAGE_CAP_KEY] = v.cap; }
+    const clientSecret = generateClientSecret();
+    const now = new Date().toISOString();
     const row = await (prisma.clientConfig as any).create({
       data: {
         clientKey: generateClientKey(),
         shopName: v.shopName,
         shopApiBaseUrl: v.shopApiBaseUrl ?? null,
+        businessType: v.businessType ?? null,
         features,
-        licenseStatus: v.licenseStatus || "TRIAL",
+        // Owner-created with an issued licence key: live at once; WebCraft
+        // push then only moves status/billing (suspend locks, active unlocks).
+        licenseStatus: v.licenseStatus || (wizard ? "ACTIVE" : "TRIAL"),
         validUntil: v.validUntil ?? null,
         licenceCommander: commander,
+        allowedDomains,
         config: {
           active: true,
+          ownerManaged: true,
+          domain,
+          businessType: v.businessType ?? null,
+          rateLimitPerMin: v.rateLimitPerMin ?? null,
           notes: String(b.notes || "").slice(0, 1000),
-          createdBy: "developer",
-          license: { managedBy: commander === "admin-only" ? "manual" : "webcraft",
-            licenceKeySource: commander === "admin-only" ? "none" : bindKey ? (commander === "embedded" ? "parent-project" : "own-project") : "legacy-shared",
-            ...(bindKey && commander !== "admin-only" ? { webcraftKeyHash: hashLicenceKey(String(bindKey)) } : {}) },
+          createdBy: "owner",
+          clientSecret: { hash: hashClientSecret(clientSecret), prefix: clientSecret.slice(0, 11), createdAt: now, revokedAt: null },
+          license: { managedBy: commander === "admin-only" ? "manual" : "owner",
+            licenceKeySource: commander === "admin-only" ? "none" : commander === "embedded" ? "parent-project" : "own-project",
+            ...(bindKey && commander !== "admin-only" ? { webcraftKeyHash: hashLicenceKey(bindKey) } : {}) },
         },
       },
     });
-    invalidateLicenseCache(row.clientKey);
-    return viewOf(row);
+    invalidateLicenseCache(row.clientKey); invalidateAllowedDomains(row.clientKey);
+    let invite: any = null;
+    if (ownerEmail) {
+      const inv = await createInvite(String(row.clientKey), ownerEmail, "owner", b.ownerName ? String(b.ownerName) : undefined);
+      invite = { email: inv.user.email, status: inv.user.status, alreadyActive: inv.alreadyActive,
+        inviteToken: inv.inviteToken, invitePath: inv.inviteToken ? `/portal?invite=${inv.inviteToken}` : null,
+        inviteExpiresAt: (inv as any).inviteExpiresAt || null };
+    }
+    void audit({ clientKey: String(row.clientKey), actorType: "owner", action: "client.create", entity: "ClientConfig",
+      entityId: String(row.id), metadata: { mode: modeOfCommander(commander), domain, businessType: v.businessType ?? null,
+        monthlyCap: v.cap ?? null, rateLimitPerMin: v.rateLimitPerMin ?? null, ownerInvited: !!invite?.inviteToken } });
+    return { ...viewOf(row), clientSecret, invite };
   },
+  /**
+   * Owner PATCH: features / cap / rate / domain / name / businessType are
+   * ALWAYS owner-editable, every mode. Only status/validUntil belong to
+   * WebCraft for insider/outsider (push); admin-only status is owner's.
+   */
   async updateClient(id: string, b: any): Promise<ClientView> {
     const row = await prisma.clientConfig.findUnique({ where: { id } });
-    if (!row) throw new DevError(404, "Client not found.");
+    if (!row) throw new DevError(404, "Client not found.", "CLIENT_NOT_FOUND");
     const v = validateInput(b, false);
     const cfg = cfgOf(row);
     const bk = bookkeepingOf(row);
-    const touchesLicence =
-      v.licenseStatus !== undefined ||
-      v.validUntil !== undefined ||
-      v.planFeatures !== undefined ||
-      v.featurePatch !== undefined ||
-      v.cap !== undefined ||
-      b.active !== undefined; // active toggle flips licence status below
-    // One licence commander per client. A WebCraft-commanded client's
-    // licence (embedded product project or standalone) is READ-ONLY here.
-    // Admin-only clients (no WebCraft) are commanded from this console.
-    if (commanderOf(row) !== "admin-only" && touchesLicence && b.licenceCommander === undefined)
-      throw new DevError(
-        403,
-        `Licence is commanded by ${commanderOf(row) === "embedded" ? "the parent product project" : "its WebCraft chatbot project"} and is read-only here${bk.lastSyncedAt ? ` (last pushed ${bk.lastSyncedAt})` : " (no push received yet)"}. Change it there — it arrives by licence push. Admin-only clients are edited here. Emergency stop: break-glass pause (max 24h, audited).`,
-      );
-    const data: Record<string, any> = { ...v };
-    delete data.cap;
-    delete data.planFeatures;
-    delete data.featurePatch;
-    if (
-      v.planFeatures !== undefined ||
-      v.featurePatch !== undefined ||
-      v.cap !== undefined
-    ) {
-      const merged: Record<string, any> = {
-        ...((row.features ?? {}) as Record<string, any>),
-        ...(v.planFeatures || {}),
-        ...(v.featurePatch || {}),
-      }; // keep flags WebCraft pushed that this console does not list
-      if (v.cap !== undefined) {
-        if (v.cap === null) delete merged[MESSAGE_CAP_KEY];
-        else merged[MESSAGE_CAP_KEY] = v.cap;
-      }
+    const commander = commanderOf(row);
+    if (commander !== "admin-only" && (v.licenseStatus !== undefined || v.validUntil !== undefined) && b.mode === undefined && b.licenceCommander === undefined)
+      throw new DevError(403,
+        `Status and expiry are pushed by WebCraft for ${commander === "embedded" ? "insider (parent project)" : "outsider"} clients — change them in WebCraft. Features, cap, rate and domain are edited here. Emergency stop: break-glass pause (max 24h, audited).`,
+        "STATUS_MANAGED_BY_WEBCRAFT");
+    const data: Record<string, any> = {};
+    if (v.shopName !== undefined) data.shopName = v.shopName;
+    if (v.shopApiBaseUrl !== undefined) data.shopApiBaseUrl = v.shopApiBaseUrl;
+    if (v.businessType !== undefined) data.businessType = v.businessType;
+    if (v.licenseStatus !== undefined) data.licenseStatus = v.licenseStatus;
+    if (v.validUntil !== undefined) data.validUntil = v.validUntil;
+    if (v.planFeatures !== undefined || v.featurePatch !== undefined || v.cap !== undefined) {
+      const merged: Record<string, any> = { ...((row.features ?? {}) as Record<string, any>), ...(v.planFeatures || {}), ...(v.featurePatch || {}) };
+      if (v.cap !== undefined) { if (v.cap === null) delete merged[MESSAGE_CAP_KEY]; else merged[MESSAGE_CAP_KEY] = v.cap; }
       data.features = merged;
     }
-    if (Array.isArray(b.allowedDomains)) {
-      data.allowedDomains = [...new Set(b.allowedDomains.map(normaliseDomain).filter(Boolean))];
-      invalidateAllowedDomains(row.clientKey);
+    let allowedDomains: string[] | undefined = v.allowedDomains;
+    if (v.domain !== undefined) {
+      if (v.domain === null && cfg.ownerManaged)
+        throw new DevError(400, "Domain is required — a client must keep at least one approved domain.", "DOMAIN_REQUIRED");
+      const rest: string[] = (Array.isArray((row as any).allowedDomains) ? (row as any).allowedDomains : []).filter((d: string) => d !== cfg.domain);
+      allowedDomains = v.domain ? [v.domain as string, ...rest.filter((d: string) => d !== v.domain)] : rest;
+    }
+    if (allowedDomains !== undefined) {
+      if (!allowedDomains.length && cfg.ownerManaged)
+        throw new DevError(400, "Domain is required — a client must keep at least one approved domain.", "DOMAIN_REQUIRED");
+      data.allowedDomains = allowedDomains;
     }
     if (b.settingsMaster !== undefined && !["site", "standalone", ""].includes(String(b.settingsMaster).toLowerCase()))
-      throw new DevError(400, 'settingsMaster must be "site", "standalone" or "" (auto).');
-    if (b.active !== undefined || b.notes !== undefined || b.settingsMaster !== undefined)
-      data.config = {
-        ...cfg,
-        ...(b.active !== undefined ? { active: b.active !== false } : {}),
-        ...(b.notes !== undefined
-          ? { notes: String(b.notes).slice(0, 1000) }
-          : {}),
-        ...(b.settingsMaster !== undefined
-          ? { settingsMaster: String(b.settingsMaster).toLowerCase() || undefined }
-          : {}),
-      };
-    if (
-      b.active === false &&
-      !data.licenseStatus &&
-      String(row.licenseStatus).toUpperCase() === "ACTIVE"
-    )
-      data.licenseStatus = "SUSPENDED";
-    if (
-      b.active === true &&
-      String(row.licenseStatus).toUpperCase() === "SUSPENDED" &&
-      !data.licenseStatus
-    )
-      data.licenseStatus = "ACTIVE";
-    if (b.licenceCommander !== undefined) {
-      if (!["embedded", "webcraft-standalone", "admin-only"].includes(String(b.licenceCommander))) throw new DevError(400, "licenceCommander must be embedded, webcraft-standalone or admin-only.");
-      data.licenceCommander = String(b.licenceCommander);
-      const bindKey = b.webcraftLicenceKey || b.parentLicenceKey || b.licenceKey;
-      const lic: Record<string, any> = { ...bk, managedBy: data.licenceCommander === "admin-only" ? "manual" : "webcraft",
-        licenceKeySource: data.licenceCommander === "admin-only" ? "none" : bindKey || bk.webcraftKeyHash ? (data.licenceCommander === "embedded" ? "parent-project" : "own-project") : "legacy-shared" };
-      if (bindKey && data.licenceCommander !== "admin-only") lic.webcraftKeyHash = hashLicenceKey(String(bindKey));
-      if (data.licenceCommander === "admin-only") delete lic.webcraftKeyHash;
-      data.config = { ...(data.config || cfg), license: lic };
-      void audit({ clientKey: String(row.clientKey), actorType: "developer", action: "client.commander.change", entity: "ClientConfig", entityId: String(row.id), metadata: { from: commanderOf(row), to: data.licenceCommander, licenceKeySource: lic.licenceKeySource } });
+      throw new DevError(400, 'settingsMaster must be "site", "standalone" or "" (auto).', "SETTINGS_MASTER_INVALID");
+    const nextCfg: Record<string, any> = { ...cfg, ownerManaged: true };
+    if (v.domain !== undefined) nextCfg.domain = v.domain;
+    else if (allowedDomains !== undefined) nextCfg.domain = allowedDomains[0] || null;
+    if (v.rateLimitPerMin !== undefined) nextCfg.rateLimitPerMin = v.rateLimitPerMin;
+    if (v.businessType !== undefined) nextCfg.businessType = v.businessType;
+    if (b.active !== undefined) nextCfg.active = b.active !== false;
+    if (b.notes !== undefined) nextCfg.notes = String(b.notes).slice(0, 1000);
+    if (b.settingsMaster !== undefined) nextCfg.settingsMaster = String(b.settingsMaster).toLowerCase() || undefined;
+    const modeRaw = b.mode !== undefined ? String(b.mode).toLowerCase() : undefined;
+    const commanderRaw = modeRaw !== undefined ? commanderOfMode(modeRaw)
+      : b.licenceCommander !== undefined ? String(b.licenceCommander) : undefined;
+    if (commanderRaw !== undefined) {
+      if (!commanderRaw || !["embedded", "webcraft-standalone", "admin-only"].includes(commanderRaw))
+        throw new DevError(400, 'mode must be "insider", "outsider" or "admin-only".', "MODE_INVALID");
+      const bindKey = licenceKeyOf(b);
+      if (commanderRaw !== "admin-only" && !bindKey && !bk.webcraftKeyHash)
+        throw new DevError(400, commanderRaw === "embedded"
+          ? "Licence key is required: insider clients use the parent product project's licence key."
+          : "Licence key is required: outsider clients use the new licence key issued in WebCraft.", "LICENCE_KEY_REQUIRED");
+      if (bindKey && bindKey.length < 8)
+        throw new DevError(400, "Licence key looks too short — paste the full key issued in WebCraft.", "LICENCE_KEY_INVALID");
+      data.licenceCommander = commanderRaw;
+      const lic: Record<string, any> = { ...bk, managedBy: commanderRaw === "admin-only" ? "manual" : bk.lastSyncedAt ? "webcraft" : "owner",
+        licenceKeySource: commanderRaw === "admin-only" ? "none" : commanderRaw === "embedded" ? "parent-project" : "own-project" };
+      if (bindKey && commanderRaw !== "admin-only") lic.webcraftKeyHash = hashLicenceKey(bindKey);
+      if (commanderRaw === "admin-only") delete lic.webcraftKeyHash;
+      nextCfg.license = lic;
+      void audit({ clientKey: String(row.clientKey), actorType: "owner", action: "client.mode.change", entity: "ClientConfig",
+        entityId: String(row.id), metadata: { from: modeOfCommander(commander), to: modeOfCommander(commanderRaw), licenceKeySource: lic.licenceKeySource } });
+    } else if (licenceKeyOf(b)) {
+      // Owner rebinds a rotated WebCraft licence key (hashed, never shown).
+      if (commander === "admin-only")
+        throw new DevError(400, "Admin-only clients have no licence key. Set mode insider/outsider with the key instead.", "LICENCE_KEY_NOT_APPLICABLE");
+      const bindKey = licenceKeyOf(b);
+      if (bindKey.length < 8) throw new DevError(400, "Licence key looks too short — paste the full key issued in WebCraft.", "LICENCE_KEY_INVALID");
+      nextCfg.license = { ...bk, webcraftKeyHash: hashLicenceKey(bindKey),
+        licenceKeySource: commander === "embedded" ? "parent-project" : "own-project" };
+      void audit({ clientKey: String(row.clientKey), actorType: "owner", action: "client.licence_key.rebind", entity: "ClientConfig", entityId: String(row.id) });
     }
+    if (b.active === false && commander === "admin-only" && !data.licenseStatus && String(row.licenseStatus).toUpperCase() === "ACTIVE")
+      data.licenseStatus = "SUSPENDED";
+    if (b.active === true && commander === "admin-only" && String(row.licenseStatus).toUpperCase() === "SUSPENDED" && !data.licenseStatus)
+      data.licenseStatus = "ACTIVE";
+    data.config = nextCfg;
     const next = await prisma.clientConfig.update({ where: { id }, data });
     invalidateClientOverrides(row.clientKey);
     invalidateLicenseCache(row.clientKey);
+    invalidateAllowedDomains(row.clientKey);
+    void audit({ clientKey: String(row.clientKey), actorType: "owner", action: "client.update", entity: "ClientConfig",
+      entityId: String(row.id), metadata: { fields: Object.keys(b || {}).filter((k) => !/key|secret/i.test(k)) } });
+    return viewOf(next);
+  },
+  /** Rotate the client secret: new secret shown ONCE, old stops at once. */
+  async rotateSecret(id: string): Promise<ClientView & { clientSecret: string }> {
+    const row = await prisma.clientConfig.findUnique({ where: { id } });
+    if (!row) throw new DevError(404, "Client not found.", "CLIENT_NOT_FOUND");
+    const clientSecret = generateClientSecret();
+    const cfg = cfgOf(row);
+    const next = await prisma.clientConfig.update({ where: { id }, data: { config: { ...cfg,
+      clientSecret: { hash: hashClientSecret(clientSecret), prefix: clientSecret.slice(0, 11), createdAt: new Date().toISOString(), revokedAt: null } } } });
+    invalidateAllowedDomains(String(row.clientKey));
+    void audit({ clientKey: String(row.clientKey), actorType: "owner", action: "client.secret.rotate", entity: "ClientConfig", entityId: String(row.id) });
+    return { ...viewOf(next), clientSecret };
+  },
+  async revokeSecret(id: string): Promise<ClientView> {
+    const row = await prisma.clientConfig.findUnique({ where: { id } });
+    if (!row) throw new DevError(404, "Client not found.", "CLIENT_NOT_FOUND");
+    const cfg = cfgOf(row);
+    const next = await prisma.clientConfig.update({ where: { id }, data: { config: { ...cfg,
+      clientSecret: { hash: null, prefix: cfg.clientSecret?.prefix || null, createdAt: cfg.clientSecret?.createdAt || null, revokedAt: new Date().toISOString() } } } });
+    invalidateAllowedDomains(String(row.clientKey));
+    void audit({ clientKey: String(row.clientKey), actorType: "owner", action: "client.secret.revoke", entity: "ClientConfig", entityId: String(row.id) });
     return viewOf(next);
   },
   async rotateKey(id: string): Promise<ClientView> {
     const row = await prisma.clientConfig.findUnique({ where: { id } });
-    if (!row) throw new DevError(404, "Client not found.");
+    if (!row) throw new DevError(404, "Client not found.", "CLIENT_NOT_FOUND");
     const oldKey = String(row.clientKey); // captured BEFORE the update: the old key must stop working at once, not after the 30 s cache
     const next = await prisma.clientConfig.update({
       where: { id },
@@ -450,7 +614,7 @@ export const DevService = {
   },
   async deleteClient(id: string): Promise<void> {
     const row = await prisma.clientConfig.findUnique({ where: { id } });
-    if (!row) throw new DevError(404, "Client not found.");
+    if (!row) throw new DevError(404, "Client not found.", "CLIENT_NOT_FOUND");
     const key = String(row.clientKey);
     await prisma.clientConfig.delete({ where: { id } });
     void audit({ clientKey: key, actorType: "developer", action: "client.delete", entity: "ClientConfig", entityId: String(id) });
@@ -463,11 +627,11 @@ export const DevService = {
     values: Record<string, unknown>,
   ): Promise<ClientView> {
     const row = await prisma.clientConfig.findUnique({ where: { id } });
-    if (!row) throw new DevError(404, "Client not found.");
+    if (!row) throw new DevError(404, "Client not found.", "CLIENT_NOT_FOUND");
     const cls = classifySettingsClient(row, String(row.clientKey));
     if (cls.master === "site") {
       void audit({ clientKey: String(row.clientKey), actorType: "developer", action: "settings.save.refused.site-master", metadata: { keys: Object.keys(values || {}), masterReason: cls.reason } });
-      throw new DevError(403, "Not logged in to site — read-only here; site Settings → Chatbot is the master. Log in to the site as ADMIN/SUPER_ADMIN and edit there.");
+      throw new DevError(403, "Not logged in to site — read-only here; site Settings → Chatbot is the master. Log in to the site as ADMIN/SUPER_ADMIN and edit there.", "SETTINGS_SITE_MASTER");
     }
     const cfg = cfgOf(row);
     const current = sanitiseClientOverrides(cfg.settings);
@@ -570,8 +734,11 @@ export async function noteWidgetVersion(
     /* best-effort */
   }
 }
+export const installSnippet = (clientKey: string, baseUrl: string): string =>
+  `<script src="${baseUrl}/embed/widget.js" data-client-key="${clientKey}" async></script>`;
 export const embedSnippets = (clientKey: string, baseUrl: string) => ({
   env: `NEXT_PUBLIC_CHATBOT_KEY=${clientKey}`,
   component: `<ChatbotEmbed clientKey="${clientKey}" apiUrl="${baseUrl}/api" />`,
   script: `${baseUrl}/embed/widget.js`,
+  installSnippet: installSnippet(clientKey, baseUrl),
 });

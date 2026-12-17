@@ -247,14 +247,14 @@ process.env.PUBLIC_RATE_LIMIT_PER_MIN="300"; guard.__resetPublicGuard();
 
 // licence read-only: admin + developer
 r = await req("POST","/api/admin/clients",{clientKey:"client-alpha-1",features:{chatbot:true}},{"x-chatbot-admin-key":"adminkey"});
-ok(r.status===403 && r.j.code==="LICENCE_READ_ONLY", "admin licence edit 403 W-04");
+ok(r.status===403 && r.j.code==="LICENCE_READ_ONLY", "admin service-key licence edit 403 (owner portal only)");
 r = await req("POST","/api/dev/login",{username:"dev",password:"devpass123"});
 const D = { authorization:"Bearer "+r.j.data.token };
 const alphaRow = stores.clientConfig.find(c=>c.clientKey==="client-alpha-1");
-r = await req("PATCH","/api/dev/clients/"+alphaRow.id,{features:{chatbotGift:true},force:true},D);
-ok(r.status===403, "developer licence edit 403 even with force");
+r = await req("PATCH","/api/dev/clients/"+alphaRow.id,{features:{chatbotGift:true}},D);
+ok(r.status===200 && r.j.data.features.chatbotGift===true, "owner feature edit always allowed (locked model)");
 r = await req("PATCH","/api/dev/clients/"+alphaRow.id,{shopName:"Alpha Shop Renamed",allowedDomains:["shop.example.com"]},D);
-ok(r.status===200 && r.j.data.licenceReadOnly===true, "developer technical edit allowed");
+ok(r.status===200 && r.j.data.licenceReadOnly===false && r.j.data.ownerEditable===true, "owner technical edit allowed");
 // break-glass
 r = await req("POST","/api/admin/clients/"+alphaRow.id+"/break-glass-pause",{hours:48,reason:"incident"},{"x-chatbot-admin-key":"adminkey"});
 ok(r.status===200 && r.j.data.hours===24 && r.j.data.clampedToMax24h, "break-glass clamped 24h");

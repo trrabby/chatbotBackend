@@ -60,8 +60,9 @@ const call = async (method, path, { body, headers = {} } = {}) => { const r = aw
 const { LicenseService } = await import("../dist/app/modules/License/license.service.js");
 
 /* ── B. the WebCraft endpoint ──────────────────────────────────────────── */
+process.env.WEBCRAFT_AUTO_PROVISION = "true"; // legacy auto-create; locked default = Owner-Portal create first
 let r = await call("POST", "/internal/license-sync", { body: { clientKey: "client-aaaa-1111", status: "ACTIVE" } });
-assert.equal(r.s, 503, "disabled until WEBCRAFT_LICENSE_KEY is configured (like the store)");
+assert.equal(r.s, 401); assert.equal(r.j.code, "LICENCE_KEY_REQUIRED", "no key = classified 401");
 process.env.WEBCRAFT_LICENSE_KEY = "wc-secret-key";
 r = await call("POST", "/internal/license-sync", { body: { clientKey: "client-aaaa-1111", status: "ACTIVE" }, headers: { authorization: "Bearer nope" } }); assert.equal(r.s, 401);
 r = await call("POST", "/internal/license-sync", { body: { clientKey: "client-aaaa-1111", status: "ACTIVE" } }); assert.equal(r.s, 401, "no key at all");
@@ -76,7 +77,7 @@ assert.equal(r.s, 200, JSON.stringify(r.j)); assert.equal(r.j.synced, true); ass
 assert.equal((await LicenseService.isChatbotEnabled(K)).enabled, true, "auto-provisioned and live at once");
 assert.equal((await LicenseService.isFeatureEnabled(K, "chatbotImageSearch")).enabled, true); assert.equal((await LicenseService.isFeatureEnabled(K, "chatbotGift")).enabled, false);
 assert.equal((await LicenseService.isFeatureEnabled(K, "chatbotReturns")).enabled, false, "never pushed = off");
-assert.equal(store.get(K).features.flashSale, true, "flags the chatbot does not know are kept, not dropped"); assert.equal(store.get(K).shopName, "Bella Shop");
+assert.equal(store.get(K).features.flashSale, true, "seed-once: pushed flags seed a brand-new row"); assert.equal(store.get(K).shopName, "Bella Shop");
 assert.equal(store.get(K).config.license.managedBy, "webcraft"); assert.equal(store.get(K).config.license.lastSyncSource, "PUSH");
 // the 30 s cache must NOT delay a push: warm the cache, push a change, read again immediately
 await LicenseService.isChatbotEnabled(K);
@@ -89,23 +90,24 @@ for (const [st, vu, want, why] of [["TRIAL", future, true, "trial"], ["ACTIVE", 
   assert.equal((await push(st, { validUntil: vu })).s, 200); const d = await LicenseService.isChatbotEnabled(K); assert.equal(d.enabled, want, `${why}: ${d.reason}`);
 }
 assert.match((await push("ACTIVE", { validUntil: past }), (await LicenseService.isChatbotEnabled(K)).reason), /expired/);
-// a push REPLACES the feature set (a revoked flag really goes away)
-await push("ACTIVE", { chatbotImageSearch: true }); assert.equal((await LicenseService.isFeatureEnabled(K, "chatbotImageSearch")).enabled, true);
-await push("ACTIVE", { chatbotShopping: true }); assert.equal((await LicenseService.isFeatureEnabled(K, "chatbotImageSearch")).enabled, false, "revoked in WebCraft = revoked here");
+// locked model: a push NEVER overwrites owner features (seed-once only)
+await push("ACTIVE", { chatbotImageSearch: false, chatbotShopping: true });
+assert.equal((await LicenseService.isFeatureEnabled(K, "chatbotImageSearch")).enabled, true, "push cannot switch owner features off");
+assert.equal((await LicenseService.isFeatureEnabled(K, "chatbotShopping")).enabled, false, "push cannot switch owner features on");
 r = await call("GET", `/internal/license-sync/${K}`, { headers: H }); assert.equal(r.s, 200); assert.equal(r.j.data.managedBy, "webcraft");
 r = await push("ACTIVE", { chatbot: { bad: 1 } }); assert.equal(r.s, 400); assert.match(store.get(K).config.license.syncError, /unsupported/, "a rejected push is recorded for the console");
 process.env.WEBCRAFT_AUTO_PROVISION = "false"; r = await call("POST", "/internal/license-sync", { body: { clientKey: "someone-else-99", status: "ACTIVE", chatbot: true }, headers: H }); assert.equal(r.s, 404); delete process.env.WEBCRAFT_AUTO_PROVISION;
 
 /* ── C. the monthly cap, enforced in chat ──────────────────────────────── */
-await push("ACTIVE", { chatbotMonthlyMessages: 0 });
+await push("ACTIVE", {}); store.get(K).features.chatbotMonthlyMessages = 0; LicenseService.invalidateLicenseCache?.(K);
 let chat = await call("POST", "/api/chat/message", { body: { message: "hello", sessionId: "s-cap" }, headers: { "x-chatbot-client-key": K } });
 assert.equal(chat.s, 200); assert.equal(chat.j.data.limitReached, true); assert.equal(chat.j.data.intent, "limit"); assert.match(chat.j.data.reply, /monthly chat limit/);
 const usage = await import("../dist/app/modules/License/license.usage.js");
-await push("ACTIVE", { chatbotMonthlyMessages: 100 }); usedMessages = 100; usage.__resetUsage();   // the real counter is cached 60 s by design
+store.get(K).features.chatbotMonthlyMessages = 100; LicenseService.invalidateLicenseCache?.(K); usedMessages = 100; usage.__resetUsage();   // the real counter is cached 60 s by design
 chat = await call("POST", "/api/chat/message", { body: { message: "hello", sessionId: "s-cap2" }, headers: { "x-chatbot-client-key": K } }); assert.equal(chat.j.data.limitReached, true, "used >= cap → polite limit reply");
 usedMessages = 5; usage.__resetUsage();
 chat = await call("POST", "/api/chat/message", { body: { message: "hello", sessionId: "s-cap3" }, headers: { "x-chatbot-client-key": K } }); assert.equal(chat.j.success, true); assert.ok(!chat.j.data.limitReached, "under the cap the chat answers normally");
-await push("ACTIVE", {}); chat = await call("POST", "/api/chat/message", { body: { message: "hello", sessionId: "s-cap4" }, headers: { "x-chatbot-client-key": K } }); assert.ok(!chat.j.data.limitReached, "no cap key = unlimited");
+delete store.get(K).features.chatbotMonthlyMessages; LicenseService.invalidateLicenseCache?.(K); chat = await call("POST", "/api/chat/message", { body: { message: "hello", sessionId: "s-cap4" }, headers: { "x-chatbot-client-key": K } }); assert.ok(!chat.j.data.limitReached, "no cap key = unlimited");
 
 /* ── D. developer login ────────────────────────────────────────────────── */
 devAuth.__resetLoginGuard();
@@ -131,14 +133,18 @@ r = await call("PATCH", `/api/dev/clients/${M.id}`, { headers: T, body: { monthl
 r = await call("PATCH", `/api/dev/clients/${M.id}`, { headers: T, body: { licenseStatus: "PAST_DUE" } }); assert.equal((await LicenseService.isChatbotEnabled(M.clientKey)).enabled, true, "PAST_DUE = grace in the console too: " + JSON.stringify([r.s, r.j, await LicenseService.isChatbotEnabled(M.clientKey)]));
 r = await call("PATCH", `/api/dev/clients/${M.id}`, { headers: T, body: { licenseStatus: "SUSPENDED" } }); assert.equal((await LicenseService.isChatbotEnabled(M.clientKey)).enabled, false);
 r = await call("PATCH", `/api/dev/clients/${M.id}`, { headers: T, body: { licenseStatus: "BOGUS" } }); assert.equal(r.s, 400);
-// WebCraft-managed: edits are refused unless forced
+// locked model: owner edits features/cap/rate/domain in EVERY mode; status is WebCraft-pushed
 const wcRow = [...store.values()].find((x) => x.clientKey === K);
-r = await call("PATCH", `/api/dev/clients/${wcRow.id}`, { headers: T, body: { features: { chatbotGift: true } } }); assert.equal(r.s, 403); assert.match(r.j.message, /managed by WebCraft|read-only|WebCraft/i);
-r = await call("PATCH", `/api/dev/clients/${wcRow.id}`, { headers: T, body: { features: { chatbotGift: true }, force: true } }); assert.equal(r.s, 403); // V6 W-04 licence read-only, force no longer works
-// a client created "awaiting WebCraft" is locked until the first push
-r = await call("POST", "/api/dev/clients", { headers: T, body: { shopName: "Awaiting Shop", licenseSource: "webcraft", plan: "pro", licenseStatus: "ACTIVE" } }); const W = r.j.data;
-assert.equal((await LicenseService.isChatbotEnabled(W.clientKey)).enabled, false); assert.match((await LicenseService.isChatbotEnabled(W.clientKey)).reason, /unsynced/);
-await call("POST", `/internal/license-sync/${W.clientKey}`, { body: { status: "ACTIVE", chatbot: true }, headers: H }); assert.equal((await LicenseService.isChatbotEnabled(W.clientKey)).enabled, true, "first push unlocks it");
+r = await call("PATCH", `/api/dev/clients/${wcRow.id}`, { headers: T, body: { features: { chatbotGift: true } } });
+assert.equal(r.s, 200); assert.equal(r.j.data.features.chatbotGift, true, "owner feature edit always allowed");
+r = await call("PATCH", `/api/dev/clients/${wcRow.id}`, { headers: T, body: { licenseStatus: "SUSPENDED" } });
+assert.equal(r.s, 403); assert.equal(r.j.code, "STATUS_MANAGED_BY_WEBCRAFT", "status belongs to WebCraft push");
+// owner-created client is live at once; WebCraft push then only moves status
+r = await call("POST", "/api/dev/clients", { headers: T, body: { name: "Awaiting Shop", mode: "outsider", licenceKey: "wc-awaiting-key-1", domain: "awaiting.example.com", features: { chatbot: true } } }); const W = r.j.data;
+assert.equal(r.s, 201, JSON.stringify(r.j));
+assert.equal((await LicenseService.isChatbotEnabled(W.clientKey)).enabled, true, "owner-created live before first push");
+await call("POST", `/internal/license-sync/${W.clientKey}`, { body: { status: "SUSPENDED", chatbot: true }, headers: { authorization: "Bearer wc-awaiting-key-1" } });
+assert.equal((await LicenseService.isChatbotEnabled(W.clientKey)).enabled, false, "push suspend locks");
 // per-client settings overrides reach the widget config; secrets cannot be overridden
 r = await call("PUT", `/api/dev/clients/${M.id}/settings`, { headers: T, body: { values: { chatbot_title: "Manual Shop Assistant", chatbot_primary_color: "#0a7d4f", chatbot_ai_api_key: "sk-evil", chatbot_backend_url: "http://evil" } } });
 assert.equal(r.s, 200); assert.deepEqual(Object.keys(r.j.data.settings).sort(), ["chatbot_primary_color", "chatbot_title"], "secrets and the backend URL are never per-client");

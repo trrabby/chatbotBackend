@@ -9,7 +9,7 @@ const graph = http.createServer((req, res) => { let b=""; req.on("data",c=>b+=c)
 await new Promise(r=>graph.listen(0,"127.0.0.1",r));
 const gport = graph.address().port;
 Object.assign(process.env, { SHOP_API_BASE_URL:"http://127.0.0.1:1/api", SETTINGS_CACHE_TTL_MS:"0",
-  CHATBOT_CLIENT_KEY:"client-v55-1", LICENSE_MODE:"enforce", WEBCRAFT_LICENSE_KEY:"shared-key",
+  CHATBOT_CLIENT_KEY:"client-v55-1", LICENSE_MODE:"enforce", WEBCRAFT_LICENSE_KEY:"shared-key", WEBCRAFT_AUTO_PROVISION:"true", // legacy auto-create; locked default is Owner-Portal create first
   FB_PAGE_ID:"111", FB_PAGE_ACCESS_TOKEN:"tok", FB_APP_SECRET:"appsecret", FB_WEBHOOK_VERIFY_TOKEN:"verifytok",
   FB_GRAPH_BASE_URL:`http://127.0.0.1:${gport}`, FB_AUTO_REPLY_ENABLED:"true", CHATBOT_FB_ENABLED:"true", CHATBOT_SHOW:"true" });
 delete process.env.CHATBOT_ADMIN_KEY; delete process.env.DATABASE_URL; delete process.env.CHATBOT_ALLOW_INSECURE_ADMIN;

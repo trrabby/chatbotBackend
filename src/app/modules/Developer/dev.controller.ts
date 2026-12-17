@@ -2,7 +2,7 @@ import { config } from "../../../config";
 import { Request, Response } from "express";
 import { SETTINGS_CATALOG, FEATURE_CATALOG, PLANS, LICENSE_STATUSES, webcraftImportJson } from "./dev.catalog";
 import { diagnoseCredentials, developerEnabled, developerTokenOf, isDeveloperRequest, loginLockedFor, noteLoginFailure, noteLoginSuccess, signDeveloperToken, verifyDeveloperToken } from "./dev.auth";
-import { DevError, DevService, embedSnippets } from "./dev.service";
+import { DevError, DevService, embedSnippets, installSnippet } from "./dev.service";
 import { clearBreakGlassPause, setBreakGlassPause } from "../Platform/platform.service";
 import { bootstrapOwnerFromEnv } from "../Platform/platform.v7";
 import { audit } from "../Platform/platform.audit";
@@ -10,11 +10,11 @@ import { audit } from "../Platform/platform.audit";
 const baseUrlOf = (req: Request): string => (config.backendPublicUrl || `${String(req.header("x-forwarded-proto") || req.protocol).split(",")[0]}://${req.get("host")}`).replace(/\/+$/, "");
 const wrap = (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
   try { await fn(req, res); }
-  catch (e) { const s = e instanceof DevError ? e.status : typeof (e as any)?.status === "number" ? (e as any).status : 500; if (s >= 500) console.error("[dev] error:", (e as Error)?.stack || e); res.status(s).json({ success: false, message: s >= 500 ? "Something went wrong on the server. Please try again; the error has been logged." : (e as Error).message }); }
+  catch (e) { const s = e instanceof DevError ? e.status : typeof (e as any)?.status === "number" ? (e as any).status : 500; if (s >= 500) console.error("[dev] error:", (e as Error)?.stack || e); res.status(s).json({ success: false, code: (e as any)?.code || (s >= 500 ? "INTERNAL_ERROR" : "VALIDATION_ERROR"), message: s >= 500 ? "Something went wrong on the server. Please try again; the error has been logged." : (e as Error).message }); }
 };
 export const requireDeveloper = (req: Request, res: Response, next: () => void) => {
-  if (!developerEnabled()) { res.status(503).json({ success: false, message: "Developer login is not configured. Set DEV_USERNAME and DEV_PASSWORD_HASH in .env." }); return; }
-  if (!isDeveloperRequest(req)) { res.status(401).json({ success: false, message: "Developer sign-in required." }); return; }
+  if (!developerEnabled()) { res.status(503).json({ success: false, code: "DEV_LOGIN_NOT_CONFIGURED", message: "Owner Console login is not configured. Set DEV_USERNAME and DEV_PASSWORD_HASH in .env." }); return; }
+  if (!isDeveloperRequest(req)) { res.status(401).json({ success: false, code: "OWNER_SIGN_IN_REQUIRED", message: "Owner sign-in required." }); return; }
   next();
 };
 export const DevController = {
@@ -48,7 +48,17 @@ export const DevController = {
   me: wrap(async (req, res) => { const t = verifyDeveloperToken(developerTokenOf(req)); res.json({ success: true, data: { user: { name: t?.sub }, expiresAt: t?.exp } }); }),
   catalog: wrap(async (_req, res) => { res.json({ success: true, data: { features: FEATURE_CATALOG, plans: PLANS, statuses: LICENSE_STATUSES, settings: SETTINGS_CATALOG, webcraftImportJson: webcraftImportJson() } }); }),
   listClients: wrap(async (req, res) => { const base = baseUrlOf(req); const data = (await DevService.listClients()).map((c) => ({ ...c, embed: embedSnippets(c.clientKey, base) })); res.json({ success: true, data }); }),
-  createClient: wrap(async (req, res) => { const c = await DevService.createClient(req.body || {}); res.status(201).json({ success: true, data: { ...c, embed: embedSnippets(c.clientKey, baseUrlOf(req)) } }); }),
+  createClient: wrap(async (req, res) => {
+    const c = await DevService.createClient(req.body || {});
+    const base = baseUrlOf(req);
+    const frontend = (config.frontendUrl || "").replace(/\/+$/, "");
+    const inviteUrl = c.invite?.invitePath ? (frontend ? `${frontend}${c.invite.invitePath}` : c.invite.invitePath) : null;
+    // clientSecret + invite token are shown ONCE here; views never repeat them.
+    res.status(201).json({ success: true, data: { ...c, client: { ...c, installSnippet: installSnippet(c.clientKey, base), inviteUrl },
+      installSnippet: installSnippet(c.clientKey, base), inviteUrl, embed: embedSnippets(c.clientKey, base) } });
+  }),
+  rotateSecret: wrap(async (req, res) => { const c = await DevService.rotateSecret(String(req.params.id)); res.json({ success: true, data: { ...c, installSnippet: installSnippet(c.clientKey, baseUrlOf(req)) } }); }),
+  revokeSecret: wrap(async (req, res) => { res.json({ success: true, data: await DevService.revokeSecret(String(req.params.id)) }); }),
   updateClient: wrap(async (req, res) => { res.json({ success: true, data: await DevService.updateClient(String(req.params.id), req.body || {}) }); }),
   rotateKey: wrap(async (req, res) => { const c = await DevService.rotateKey(String(req.params.id)); res.json({ success: true, data: { ...c, embed: embedSnippets(c.clientKey, baseUrlOf(req)) } }); }),
   deleteClient: wrap(async (req, res) => { await DevService.deleteClient(String(req.params.id)); res.json({ success: true, data: { id: String(req.params.id) } }); }),

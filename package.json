@@ -26,7 +26,8 @@
     "hash-password": "node scripts/hash-password.mjs",
     "test:dev-login": "node tests/dev-login-diagnostics.mjs",
     "test:urls": "node tests/url-naming.mjs",
-    "test:licence-keys": "node tests/licence-key-modes.mjs"
+    "test:licence-keys": "node tests/licence-key-modes.mjs",
+    "test:owner-model": "node tests/owner-model.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",

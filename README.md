@@ -27,7 +27,20 @@ client. The chatbot enforces each client's licence identically in all modes.
 > licence keys added (or explicitly "none"), and deploy notes. A change
 > that makes this file untrue is not done.
 
-**Licence keys added in the 17 Dec 2026 optional-WebCraft/startup-diagnostics round: none.**
+**Licence keys added in the 17 Dec 2026 owner-managed model round: none.**
+- **Owner-managed model (locked):** the Owner Portal wholly manages client
+  create / features / monthly cap / rate limit / domain / channels / memory /
+  settings + client secret (issue/rotate/revoke, hashed, shown once), in
+  every mode. Create wizard `POST /api/dev/clients`
+  `{name, businessType?, mode: insider|outsider, licenceKey, domain,
+  features, monthlyCap, rateLimit, ownerEmail?}` — domain + licence key
+  mandatory (outsider = new WebCraft issue, insider = parent project key;
+  hashed, never shown); submission issues public clientID + install snippet
+  + portal invite. WebCraft push applies ONLY status/billing/expiry/
+  renewal/suspend/policy and **never overwrites** owner features/cap/domain/
+  rate (reported as `ignoredFields`). Copied clientID on a wrong domain =
+  403 `DOMAIN_NOT_ALLOWED`; per-client rate = 429 `RATE_LIMIT_EXCEEDED`;
+  errors are classified `{success:false, code, message}` throughout.
 
 **Licence keys added in V6: `whatsappChannel` (NEW — add it in the WebCraft
 catalog as BOOLEAN).** `chatbotMessenger` already existed.
@@ -100,9 +113,10 @@ a domain allowlist and rate limiting.
   base. Nothing about a client is hardcoded — endpoints and connection
   details are config/env driven.
 - **WebCraft control:** idempotent provisioning + owner invite, flat
-  full-state licence push (status lifecycle, feature flags, INT message
-  cap, 15 policy fields + provisional), drift endpoint, usage/health/
-  leads/conversations/channels reporting, break-glass pause with audit.
+  licence push applying ONLY status/billing/expiry/policy + provisional
+  (owner features/cap/domain/rate never overwritten), drift endpoint,
+  usage/health/leads/conversations/channels reporting, break-glass pause
+  with audit.
 - **Generic backend root:** `GET /` and `GET /api` answer plain text `Chatbot backend server is running at port 5500` — no HTML from the backend. The separate frontend (`chatbotFrontend`, port 3500) shows everything.
 - **Public home** (frontend `/`): Bengali-first marketing site (EN toggle) expressing the
   chatbot, with live aggregate stats from `GET /api/public/stats` (real DB
@@ -411,7 +425,10 @@ verified site admin login).
 
 ## WebCraft connection (one-way)
 
-When a client's commander is WebCraft (embedded product project or standalone chatbot project), WebCraft is the source of truth for that client. Admin-only clients are commanded from the Owner Console instead. The
+Split of truth (locked): the **Owner Portal** owns client create, features,
+monthly cap, rate limit, domain, channels, memory, settings and the client
+secret — in every mode. **WebCraft** owns only status/billing/expiry/renewal/
+suspend/policy, delivered by push. The
 chatbot never initiates contact with WebCraft; every call below is
 WebCraft → chatbot, authenticated with the per-project **licence key**
 (`Authorization: Bearer <key>`), and the chatbot stores + enforces the
@@ -420,7 +437,7 @@ result per client. Full step-by-step: **`WEBCRAFT-CONNECT.md`**.
 | Call | Purpose |
 |---|---|
 | `POST /api/internal/provision` | Create/ensure a client + owner invite (idempotent). |
-| `POST /api/internal/license-sync` | Push the full flat licence state (status, features, cap, policy, provisional). Suspend/renew = push again. |
+| `POST /api/internal/license-sync` | Push status/billing/expiry/policy/provisional ONLY. Feature/cap/domain/rate keys in the payload are ignored + reported, never applied. Suspend/renew = push again. |
 | `GET /api/internal/license-status?clientKey=…` | Drift check: what the chatbot currently enforces. |
 | `GET /api/internal/report/:clientKey` | Usage, health, leads, conversations, channels for WebCraft dashboards. |
 | `GET /api/health` | Service + database health (unauthenticated). |
@@ -671,11 +688,11 @@ failures:
 | Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
 |---|---|---|---|---|---|---|---|
 | `WEBCRAFT_LICENSE_KEY` | Deprecated legacy fallback — leave unset | Chatbot server .env | Operator | Per-client bound key is primary: embedded = parent project key, standalone = own project key, admin-only = none | Secret | `(blank)` | Unset is correct: per-client hashed keys authenticate provision/push/report/drift. Set only as temporary fallback for unbound legacy clients; never overrides a bound key. |
-| `WEBCRAFT_AUTO_PROVISION` | Optional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `true` | Default true: first push for an unknown clientKey creates the client. False = client must be created first or pushes are refused. |
+| `WEBCRAFT_AUTO_PROVISION` | Optional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `false` | Default false (locked owner model): create clients in the Owner Portal first; unknown-client push = 404 CLIENT_NOT_FOUND. True = legacy auto-create on first push, pushed features seed once. |
 | `WEBCRAFT_CONTACT_URL` | Optional | Chatbot server .env | Operator | — | Public | `https://webcraft.com.bd/contact` | Blank/invalid (non-http) = default https://webcraft.com.bd/contact used for the public-home CTA. Owner: verify exact WebCraft contact path. |
 | `CHATBOT_LOCK_UNTIL_FIRST_SYNC` | Optional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `true` | Default true: WebCraft-managed client stays locked until first push. False = may serve before WebCraft grants anything. |
 | `LICENSE_MODE` | Required | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `enforce` | **Missing = `open` in code (chatbot always on) — dangerous.** Production must be `enforce`. |
-| `LICENSE_FEATURES` | Conditional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `chatbot,chatbotImageSearch,chatbotReturns,chatbotStockAlerts,chatbotShopping,chatbotGift,chatbotMessenger,whatsappChannel` | Single-client .env licence: features not listed are off (incl. master `chatbot`). Managed clients get features from the WebCraft push instead. |
+| `LICENSE_FEATURES` | Conditional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `chatbot,chatbotImageSearch,chatbotReturns,chatbotStockAlerts,chatbotShopping,chatbotGift,chatbotMessenger,whatsappChannel` | Single-client .env licence: features not listed are off (incl. master `chatbot`). Managed clients get features from the Owner Portal instead. |
 | `LICENSE_STATUS` | Conditional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `ACTIVE` | Single-client .env licence status. Not ACTIVE/TRIAL/PAST_DUE = locked. |
 | `LICENSE_VALID_UNTIL` | Optional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `(blank)` | Single-client .env expiry. Past date = locked (PAST_DUE grace excepted). Blank = no expiry. |
 | `LICENSE_CACHE_TTL_MS` | Optional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `30000` | Default 30000. Licence rows cached this long; a WebCraft push clears the cache instantly. |

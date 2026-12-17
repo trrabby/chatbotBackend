@@ -127,7 +127,7 @@ export function corsOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): CorsOp
     allowedHeaders: [
       "Authorization", "Content-Type",
       "x-admin-key", "x-chatbot-admin-key", "x-chatbot-client-key",
-      "x-dev-token", "x-portal-token", "x-shop-jwt",
+      "x-dev-token", "x-portal-token", "x-shop-jwt", "x-chatbot-client-secret",
       "x-webcraft-licence-key", "x-webcraft-license-key",
     ],
     exposedHeaders: ["Content-Disposition"],

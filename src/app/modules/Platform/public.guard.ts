@@ -19,6 +19,7 @@
  * Fail-open on DB errors for the allowlist lookup (a DB blip must not take
  * every widget down; the licence check behind this still applies).
  */
+import { createHash, timingSafeEqual } from "node:crypto";
 import { NextFunction, Request, Response } from "express";
 import { prisma } from "../../../shared/prisma";
 
@@ -64,25 +65,43 @@ export function rateLimitHit(key: string, now = Date.now(), limit = rateLimitPer
     ? { allowed: true, remaining: limit - b.n, retryAfterSec: 0 }
     : { allowed: false, remaining: 0, retryAfterSec: Math.max(1, Math.ceil((b.resetAt - now) / 1000)) };
 }
-export const __resetPublicGuard = (): void => { buckets.clear(); domainCache.clear(); };
+export const __resetPublicGuard = (): void => { buckets.clear(); guardCache.clear(); };
 
-/* ── allowed-domains lookup (30 s cache) ────────────────────────────────── */
-const domainCache = new Map<string, { at: number; domains: string[] }>();
+/* ── per-client guard lookup (30 s cache): domains + rate + secret ──────── */
+export interface ClientGuardInfo { domains: string[]; rateLimitPerMin: number | null; secretHash: string | null; secretRevoked: boolean }
+const guardCache = new Map<string, { at: number; info: ClientGuardInfo }>();
 export const invalidateAllowedDomains = (clientKey?: string): void => {
-  if (clientKey) domainCache.delete(clientKey); else domainCache.clear();
+  if (clientKey) guardCache.delete(clientKey); else guardCache.clear();
 };
-async function allowedDomainsFor(clientKey: string): Promise<string[]> {
-  if (!clientKey) return [];
-  const hit = domainCache.get(clientKey);
-  if (hit && Date.now() - hit.at < 30_000) return hit.domains;
-  let domains: string[] = [];
+export const invalidateClientGuard = invalidateAllowedDomains;
+async function guardInfoFor(clientKey: string): Promise<ClientGuardInfo> {
+  const empty: ClientGuardInfo = { domains: [], rateLimitPerMin: null, secretHash: null, secretRevoked: false };
+  if (!clientKey) return empty;
+  const hit = guardCache.get(clientKey);
+  if (hit && Date.now() - hit.at < 30_000) return hit.info;
+  let info = empty;
   try {
     const row: any = await prisma.clientConfig.findUnique({ where: { clientKey } });
     const raw = row?.allowedDomains ?? row?.config?.allowedDomains ?? [];
-    domains = (Array.isArray(raw) ? raw : []).map(normaliseDomain).filter(Boolean);
-  } catch { domains = []; /* fail open, see header */ }
-  domainCache.set(clientKey, { at: Date.now(), domains });
-  return domains;
+    const rate = Number(row?.config?.rateLimitPerMin);
+    info = {
+      domains: (Array.isArray(raw) ? raw : []).map(normaliseDomain).filter(Boolean),
+      rateLimitPerMin: Number.isFinite(rate) && rate > 0 ? Math.floor(rate) : null,
+      secretHash: row?.config?.clientSecret?.hash || null,
+      secretRevoked: !!row?.config?.clientSecret?.revokedAt,
+    };
+  } catch { info = empty; /* fail open, see header */ }
+  guardCache.set(clientKey, { at: Date.now(), info });
+  return info;
+}
+export const hashClientSecret = (secret: string): string =>
+  createHash("sha256").update(String(secret || "")).digest("hex");
+/** Server-to-server secret check. The public clientID alone only works from
+ *  the approved domain; a presented secret must match the hashed secret. */
+export function clientSecretOk(info: ClientGuardInfo, presented: string): "ok" | "invalid" | "revoked" | "unset" {
+  if (!info.secretHash) return info.secretRevoked ? "revoked" : "unset";
+  const a = Buffer.from(hashClientSecret(presented)), b = Buffer.from(String(info.secretHash));
+  return a.length === b.length && timingSafeEqual(a, b) ? "ok" : "invalid";
 }
 
 export const clientKeyOfRequest = (req: Request): string =>
@@ -90,28 +109,38 @@ export const clientKeyOfRequest = (req: Request): string =>
 
 export const publicClientGuard = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   const clientKey = clientKeyOfRequest(req);
+  const info = await guardInfoFor(clientKey);
+  // Presented client secret (server SDK / connector calls) must be valid.
+  const presentedSecret = String(req.header("x-chatbot-client-secret") || "");
+  if (presentedSecret && clientKey) {
+    const verdict = clientSecretOk(info, presentedSecret);
+    if (verdict !== "ok") {
+      res.status(401).json({ success: false, code: verdict === "revoked" ? "CLIENT_SECRET_REVOKED" : "CLIENT_SECRET_INVALID",
+        message: verdict === "revoked" ? "This client secret has been revoked. Rotate it in the Owner Portal." : "Client secret does not match this clientID." });
+      return;
+    }
+  }
   const ip = String(req.header("x-forwarded-for") || req.ip || "unknown").split(",")[0].trim();
-  const rl = rateLimitHit(`${clientKey || "-"}|${ip}`);
-  res.setHeader("X-RateLimit-Limit", String(rateLimitPerMin()));
+  const limit = info.rateLimitPerMin ?? rateLimitPerMin(); // owner per-client rate wins over env default
+  const rl = rateLimitHit(`${clientKey || "-"}|${ip}`, Date.now(), limit);
+  res.setHeader("X-RateLimit-Limit", String(limit));
   res.setHeader("X-RateLimit-Remaining", String(rl.remaining));
   if (!rl.allowed) {
     res.setHeader("Retry-After", String(rl.retryAfterSec));
-    res.status(429).json({ success: false, message: "Too many requests. Please slow down and try again shortly.", retryAfterSec: rl.retryAfterSec });
+    res.status(429).json({ success: false, code: "RATE_LIMIT_EXCEEDED", message: "Too many requests. Please slow down and try again shortly.", retryAfterSec: rl.retryAfterSec, rateLimitPerMin: limit });
     return;
   }
-  if (clientKey) {
-    const domains = await allowedDomainsFor(clientKey);
-    if (domains.length) {
-      const originHost = hostOf(req.header("origin") || req.header("referer") || "");
-      if (!originHost) {
-        if (process.env.DOMAIN_ALLOWLIST_STRICT === "true") {
-          res.status(403).json({ success: false, message: "This chatbot only answers from its approved website domains." });
-          return;
-        }
-      } else if (!domainAllowed(originHost, domains)) {
-        res.status(403).json({ success: false, message: "This chatbot is not approved for this website domain.", domain: originHost });
+  if (clientKey && info.domains.length) {
+    const originHost = hostOf(req.header("origin") || req.header("referer") || "");
+    if (!originHost) {
+      if (process.env.DOMAIN_ALLOWLIST_STRICT === "true") {
+        res.status(403).json({ success: false, code: "DOMAIN_NOT_ALLOWED", message: "This chatbot only answers from its approved website domains." });
         return;
       }
+    } else if (!domainAllowed(originHost, info.domains)) {
+      // Copied clientID on another site: rejected even though the ID is public.
+      res.status(403).json({ success: false, code: "DOMAIN_NOT_ALLOWED", message: "This chatbot is not approved for this website domain.", domain: originHost });
+      return;
     }
   }
   next();

@@ -33,7 +33,7 @@ export async function licenceSummary(clientKey: string) {
     })),
     breakGlassUntil: row?.breakGlassUntil ? new Date(row.breakGlassUntil).toISOString() : null,
     readOnly: true,
-    note: "Licence is managed by WebCraft and cannot be changed from the portal.",
+    note: "Status/billing are pushed by WebCraft; features, cap, rate and domain are managed by the owner in the Owner Portal.",
   };
 }
 

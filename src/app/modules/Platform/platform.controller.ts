@@ -7,7 +7,7 @@ const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => async (r
   try { await fn(req, res); }
   catch (e) {
     const s = e instanceof PlatformError || e instanceof LicenseSyncError ? e.status : typeof (e as any)?.status === "number" ? (e as any).status : 500;
-    if (s >= 500) console.error("[platform] error:", (e as Error)?.stack || e); res.status(s).json({ success: false, message: s >= 500 ? "Something went wrong on the server. Please try again; the error has been logged." : (e as Error).message });
+    if (s >= 500) console.error("[platform] error:", (e as Error)?.stack || e); res.status(s).json({ success: false, code: (e as any)?.code || (s >= 500 ? "INTERNAL_ERROR" : "VALIDATION_ERROR"), message: s >= 500 ? "Something went wrong on the server. Please try again; the error has been logged." : (e as Error).message });
   }
 };
 

@@ -102,3 +102,24 @@ Licence keys added: none.
 |U-01|Primary BACKEND_PUBLIC_URL (API, chatbotapi.*) + FRONTEND_URL (interface, chatbot.*); PUBLIC_BASE_URL/CHATBOT_FRONTEND_URL legacy aliases; frontend-looking PUBLIC_BASE_URL treated as frontend + startup warn with exact pair, never embed origin|url-naming+startup-diagnostics|Done|
 
 |O-04|Licence key model corrected: embedded parent-project key, standalone own-project key, admin-only none; WEBCRAFT_LICENSE_KEY legacy fallback only; commander+key-source in Owner Console view; wrong key 401, admin-only push 403|tests/licence-key-modes.mjs|Done|
+
+## Owner-managed model (locked 17 Dec 2026 evening, no licence keys)
+Owner Portal wholly manages create/features/cap/rate/domain/channels/memory/
+settings + client secret. Licence key mandatory: outsider = new WebCraft
+issue, insider = parent project key; hashed, never shown. WebCraft push ONLY
+status/billing/expiry/renewal/suspend/policy — never overwrites owner
+features/cap/domain/rate. Domain required at create; submission issues public
+clientID + install snippet + portal invite. Errors classified (code+message).
+| # | Feature | Test | Status |
+|---|---|---|---|
+|OM-01|POST /api/dev/clients wizard {name,businessType?,mode insider\|outsider,licenceKey,domain,features,monthlyCap,rateLimit,ownerEmail?} -> client{clientId/clientKey,installSnippet,inviteUrl,clientSecret once}|owner-model|Done|
+|OM-02|PATCH features/cap/rate/domain always owner-editable, all modes; status/validUntil WebCraft-only for insider/outsider (403 STATUS_MANAGED_BY_WEBCRAFT)|owner-model|Done|
+|OM-03|Client secret issue/rotate/revoke, hashed, shown once, prefix only in views; wrong/revoked secret header rejected|owner-model|Done|
+|OM-04|Push split fields: status/billing/expiry/policy applied, features/cap/domain/rate/shop ignored+reported, never overwritten|owner-model|Done|
+|OM-05|Status lock/unlock enforcement (suspend locks, active unlocks, owner-created live before first push)|owner-model|Done|
+|OM-06|Domain allowlist: copied clientID on wrong domain rejected 403 DOMAIN_NOT_ALLOWED; per-client rate limit 429 RATE_LIMIT_EXCEEDED|owner-model|Done|
+|OM-07|Insider/outsider/wrong-key: parent vs own key bound hashed, wrong key 401 INVALID_LICENCE_KEY, missing key/domain classified 400s|owner-model|Done|
+|OM-08|Audit create/update/secret/push; README/API-CONTRACT/env sync; existing suites+tsc+smoke|run|Done|
+Licence keys added in owner-model round: none.
+
+Owner-model tests: owner-model 51 + v54 + v55-contract 29 + v6-platform 77 + v6-settings 26 + v6-memory 74 + cors 36 + licence-keys + smoke; tsc clean. Licence keys added: none.
