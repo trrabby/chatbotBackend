@@ -45,8 +45,39 @@ export { DISABLED_MODULES, ELITE_CATALOG } from "./connector.catalog";
 const db = prisma as any;
 /** Catalog keys (Elite-verified) + legacy categoryProducts for old configs. */
 export const ROUTE_KEYS = [...ELITE_CATALOG.map((c) => c.key), "categoryProducts"] as const;
-/** Frontend route-key aliases (c799b4fe) → canonical keys. */
-export const ROUTE_KEY_ALIASES: Record<string, string> = { categories: "categoryList" };
+/**
+ * Frontend editor route keys (chatbotFrontend lib/ops-logic.ts ROUTE_DEFS,
+ * 71 keys) that differ from the backend catalog keys → canonical backend
+ * key. The other frontend keys are already canonical (productList,
+ * categoryTree, cartGet, homepageSections, siteBanners, delivery, …) and
+ * pagePatterns is handled separately (top-level array, not a route).
+ * Storage/engine stay canonical; aliases are accepted on save/test-route
+ * and exposed back in the view so the editor round-trips unchanged.
+ */
+export const FRONTEND_ROUTE_KEY_ALIASES: Record<string, string> = {
+  productDetailSlug: "productDetail",
+  productDetailPublicId: "productByPublicId",
+  productDetailId: "productById",
+  categoryDetail: "categoryBySlug",
+  brandDetail: "brandBySlug",
+  vendorDetail: "vendorBySlug",
+  flashSaleDetail: "flashSaleBySlug",
+  unifiedSearch: "productSearch",
+  trendingSearch: "searchTrending",
+  cartAdd: "cartAddItems",
+  carriers: "shipmentCarriers",
+  productReviews: "reviewsByProduct",
+  vendorReviews: "reviewsByVendor",
+  notifications: "notificationList",
+  notificationUnread: "notificationUnreadCount",
+  siteSettingsPublic: "siteSettings",
+  chatbotConfig: "siteChatbotConfig",
+};
+/** All accepted alias keys → canonical (frontend editor + legacy). */
+export const ROUTE_KEY_ALIASES: Record<string, string> = {
+  ...FRONTEND_ROUTE_KEY_ALIASES,
+  categories: "categoryList", // legacy pre-catalog key, input/test only
+};
 export const canonicalRouteKey = (k: string): string => ROUTE_KEY_ALIASES[String(k || "")] || String(k || "");
 export type RouteKey = (typeof ROUTE_KEYS)[number];
 export const CONNECTOR_PRESETS = ["elite-store", "generic-rest", "knowledge-only", "custom"] as const;
@@ -134,8 +165,20 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
   const routes: Partial<Record<RouteKey, RouteDef>> = {};
   const rawRoutesIn = raw.routes && typeof raw.routes === "object" ? raw.routes : {};
   const rawRoutes: Record<string, unknown> = { ...rawRoutesIn };
-  for (const [alias, canonical] of Object.entries(ROUTE_KEY_ALIASES))
-    if (rawRoutes[canonical] === undefined && rawRoutesIn[alias] !== undefined) rawRoutes[canonical] = rawRoutesIn[alias];
+  // Alias (frontend editor) keys canonicalise onto the backend key. When a
+  // payload carries both (e.g. a view sent back after editing the alias
+  // entry), the alias wins; a canonical-only enabled flag is carried over
+  // when the alias omits it, so toggles are never silently reset.
+  for (const [alias, canonical] of Object.entries(ROUTE_KEY_ALIASES)) {
+    const a = rawRoutesIn[alias];
+    if (a === undefined || a === null || a === "") continue;
+    const c = rawRoutesIn[canonical];
+    rawRoutes[canonical] = c && typeof c === "object" && a && typeof a === "object"
+      ? { ...(c as any), ...(a as any),
+          ...((a as any).enabled === undefined && (c as any).enabled !== undefined
+            ? { enabled: (c as any).enabled } : {}) }
+      : a;
+  }
   for (const key of ROUTE_KEYS) {
     const v = rawRoutes[key];
     if (v === undefined || v === null || v === "") continue;
@@ -155,7 +198,8 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
   const pagePatterns = [
     ...(Array.isArray(raw.pagePatterns) ? raw.pagePatterns : []),
     ...(pagePatternRoute ? [typeof pagePatternRoute === "string" ? pagePatternRoute : pagePatternRoute.path] : []),
-  ].map((p: unknown) => cleanPath(p, "pagePatterns")).filter(Boolean).slice(0, 50);
+  ].map((p: unknown) => cleanPath(p, "pagePatterns")).filter(Boolean)
+    .filter((p, i, arr) => arr.indexOf(p) === i).slice(0, 50);
   const fm = raw.fieldMapping && typeof raw.fieldMapping === "object" ? raw.fieldMapping
     : { listPath: raw.listPath, itemPath: raw.itemPath, fields: raw.fieldMap };
   const fields: Record<string, string> = {};
@@ -194,10 +238,35 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
   };
 }
 
+/**
+ * View routes: canonical backend keys PLUS the frontend editor alias keys
+ * (same def object, enabled included) so the editor reads its own 71 keys
+ * back unchanged. Order matters for the editor's legacy-key remap
+ * (productSearch→productList, categoryProducts→categoryDetail): aliases
+ * come after canonical keys and productList is re-asserted last, so a
+ * canonical legacy-mapped entry can never overwrite the editor's entry.
+ * The legacy `categories` input alias is deliberately NOT exposed — the
+ * editor remaps it onto categoryTree and would corrupt that route.
+ */
+const viewRoutes = (cfg: ConnectorRoutesConfig): Record<string, RouteDef> => {
+  const aliases: Record<string, RouteDef> = {};
+  for (const [alias, canonical] of Object.entries(FRONTEND_ROUTE_KEY_ALIASES)) {
+    const def = cfg.routes[canonical as RouteKey];
+    if (def) aliases[alias] = def;
+  }
+  const out = { ...cfg.routes, ...aliases } as Record<string, RouteDef>;
+  if (cfg.pagePatterns.length)
+    out.pagePatterns = { path: cfg.pagePatterns[0], method: "GET", enabled: true };
+  // Re-asserting via spread would keep the original key position; delete +
+  // set moves productList after the legacy-mapped productSearch entry.
+  if (cfg.routes.productList) { delete out.productList; out.productList = cfg.routes.productList; }
+  return out;
+};
+
 /** Public view — the auth secret is NEVER included, only secretSet. */
 export const connectorRoutesView = (cfg: ConnectorRoutesConfig | null) => cfg ? {
   preset: cfg.preset, backendBaseUrl: cfg.backendBaseUrl, websiteUrl: cfg.websiteUrl,
-  routes: { ...cfg.routes, ...(cfg.routes.categoryList ? { categories: cfg.routes.categoryList } : {}) },
+  routes: viewRoutes(cfg),
   pagePatterns: cfg.pagePatterns, fieldMapping: cfg.fieldMapping,
   auth: { headerName: cfg.auth.headerName, secretSet: !!cfg.auth.secretSet, envName: cfg.auth.envName || null },
   timeoutMs: cfg.timeoutMs, updatedAt: cfg.updatedAt || null,

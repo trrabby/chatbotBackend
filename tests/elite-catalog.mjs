@@ -119,6 +119,76 @@ const b2 = hits.length;
 r = await cfg.testConnectorRoute("elite1", { routeKey: "productList" }, { allowPrivate: true });
 ok(r.dryRun === true && hits.length === b2, "disabled GET dry-runs, not executed");
 
+/* frontend editor alias keys (71-key ROUTE_DEFS) ↔ canonical backend keys */
+const aliasExpect = {
+  productDetailSlug: "productDetail", productDetailPublicId: "productByPublicId",
+  productDetailId: "productById", categoryDetail: "categoryBySlug",
+  brandDetail: "brandBySlug", vendorDetail: "vendorBySlug",
+  flashSaleDetail: "flashSaleBySlug", unifiedSearch: "productSearch",
+  trendingSearch: "searchTrending", cartAdd: "cartAddItems",
+  carriers: "shipmentCarriers", productReviews: "reviewsByProduct",
+  vendorReviews: "reviewsByVendor", notifications: "notificationList",
+  notificationUnread: "notificationUnreadCount", siteSettingsPublic: "siteSettings",
+  chatbotConfig: "siteChatbotConfig",
+};
+ok(Object.entries(aliasExpect).every(([a, c]) => cfg.ROUTE_KEY_ALIASES[a] === c && cfg.canonicalRouteKey(a) === c),
+  "all 17 frontend alias keys canonicalise");
+ok(cfg.canonicalRouteKey("categories") === "categoryList" && cfg.canonicalRouteKey("productList") === "productList",
+  "legacy categories alias + canonical passthrough");
+/* save with frontend keys only (editor payload shape) → stored canonical */
+await cfg.applyConnectorPreset("elite1", "elite-store", { backendBaseUrl: ORIGIN, websiteUrl: ORIGIN });
+const aliasSaved = await cfg.saveConnectorRoutes("elite1", { preset: "elite", baseUrl: ORIGIN, routes: {
+  productList: { path: "/api/products", method: "GET", enabled: true },
+  productDetailSlug: { path: "/api/products/slug/{slug}", method: "GET", enabled: false },
+  unifiedSearch: { path: "/api/search?q={query}&log=0", method: "GET", enabled: true },
+  cartAdd: { path: "/api/cart/addItems", method: "POST", enabled: false },
+  notifications: { path: "/api/notifications", method: "GET", enabled: true },
+  notificationUnread: { path: "/api/notifications/unread-count", method: "GET", enabled: true },
+  siteSettingsPublic: { path: "/api/site-settings", method: "GET", enabled: true },
+  homepageSections: { path: "/api/homepage-sections", method: "GET", enabled: false },
+  siteBanners: { path: "/api/site-banners", method: "GET", enabled: true },
+  pagePatterns: { path: "/product/{slug}", method: "GET", enabled: true },
+} });
+ok(aliasSaved.routes.productDetail?.enabled === false && aliasSaved.routes.productSearch?.path.includes("log=0")
+  && aliasSaved.routes.cartAddItems?.enabled === false && aliasSaved.routes.notificationList?.enabled === true
+  && aliasSaved.routes.notificationUnreadCount?.enabled === true && aliasSaved.routes.siteSettings?.enabled === true
+  && aliasSaved.routes.homepageSections?.enabled === false && !("productDetailSlug" in aliasSaved.routes),
+  "alias save stored under canonical keys, enabled preserved");
+ok(aliasSaved.pagePatterns.includes("/product/{slug}"), "pagePatterns route key → pagePatterns array");
+/* view exposes frontend alias keys (same def/enabled) for editor round-trip */
+const aliasView = cfg.connectorRoutesView(aliasSaved);
+ok(aliasView.routes.productDetailSlug?.enabled === false && aliasView.routes.unifiedSearch?.path.includes("log=0")
+  && aliasView.routes.cartAdd?.method === "POST" && aliasView.routes.notifications?.enabled === true
+  && aliasView.routes.siteSettingsPublic?.path === "/api/site-settings"
+  && aliasView.routes.productDetail?.enabled === false && aliasView.routes.pagePatterns?.path === "/product/{slug}",
+  "view routes expose frontend alias keys + canonical");
+ok(!("categories" in aliasView.routes), "legacy categories not exposed in view (editor remap trap)");
+const viewKeys = Object.keys(aliasView.routes);
+ok(viewKeys.indexOf("productList") > viewKeys.indexOf("productSearch"),
+  "view order: productList re-asserted after legacy-mapped productSearch");
+/* round-trip: saving the view routes back keeps canonical + enabled */
+const roundTrip = await cfg.saveConnectorRoutes("elite1", { preset: "elite-store", backendBaseUrl: ORIGIN,
+  routes: aliasView.routes, pagePatterns: aliasView.pagePatterns });
+ok(roundTrip.routes.productDetail?.enabled === false && roundTrip.routes.cartAddItems?.enabled === false
+  && roundTrip.routes.productSearch?.path.includes("log=0") && roundTrip.pagePatterns.length === aliasSaved.pagePatterns.length,
+  "view round-trip save preserves routes/enabled, no duplicate pagePatterns");
+/* alias re-save without enabled keeps stored toggle */
+const aliasResave = await cfg.saveConnectorRoutes("elite1", { preset: "elite-store", backendBaseUrl: ORIGIN,
+  routes: { productDetailSlug: { path: "/api/products/slug/{slug}", method: "GET" } } });
+ok(aliasResave.routes.productDetail?.enabled === false, "alias save without enabled preserves stored enabled:false");
+/* test-route by alias key: GET executes canonical, destructive dry-runs */
+await cfg.applyConnectorPreset("elite1", "elite-store", { backendBaseUrl: ORIGIN, websiteUrl: ORIGIN });
+r = await cfg.testConnectorRoute("elite1", { routeKey: "productDetailSlug", vars: { slug: "silk-saree" } }, { allowPrivate: true });
+ok(r.ok && r.routeKey === "productDetail" && r.url.endsWith("/api/products/slug/silk-saree"), "test-route alias productDetailSlug executes canonical");
+r = await cfg.testConnectorRoute("elite1", { routeKey: "unifiedSearch", vars: { query: "saree" } }, { allowPrivate: true });
+ok(r.ok && r.routeKey === "productSearch" && r.count === 1, "test-route alias unifiedSearch executes canonical");
+const b3 = hits.length;
+r = await cfg.testConnectorRoute("elite1", { routeKey: "cartAdd" }, { allowPrivate: true });
+ok(r.ok && r.dryRun === true && r.executed === false && r.routeKey === "cartAddItems" && hits.length === b3,
+  "test-route alias cartAdd dry-runs, not executed");
+r = await cfg.testConnectorRoute("elite1", { routeKey: "carriers" }, { allowPrivate: true });
+ok(r.ok && r.dryRun === true && r.routeKey === "shipmentCarriers", "test-route alias carriers (disabled) dry-runs");
+
 mock.close();
 console.log(`\nelite-catalog: ${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);
