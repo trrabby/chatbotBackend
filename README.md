@@ -523,22 +523,34 @@ Owner Console (or portal) → client → Connector routes:
 
 ### Step 13 — This platform's own chatbot (no licence key)
 
-`chatbot.webcraft.com.bd` runs its own chatbot like any client — same
-widget, memory, lead capture and Owner Console settings — as an
-**admin-only** client with **no licence key** (WebCraft's own site; nobody
-to bill). It seeds itself idempotently at backend startup
+`chatbot.webcraft.com.bd` **and the WebCraft website itself**
+(`webcraft.com.bd` + `www.webcraft.com.bd`) run the **same** chatbot —
+same widget, memory, presets, settings and lead capture, one purpose:
+answering visitors about WebCraft — as an **admin-only** client with
+**no licence key** (WebCraft's own sites; nobody to bill). It seeds itself idempotently at backend startup
 (`CHATBOT_OWN_CLIENT_SEED=false` disables; owner can re-run
 `POST /api/dev/own-client/seed`):
 
 - Stable public clientID: **`webcraft-chatbot`**
   (`CHATBOT_OWN_CLIENT_KEY` overrides only before first seed).
-- Domains: `chatbot.webcraft.com.bd` + `localhost` / `127.0.0.1` for dev
-  (extra via `CHATBOT_OWN_CLIENT_DOMAINS`).
-- Seeded knowledge about the chatbot product/process/FAQ (README truth
-  only, no invented pricing), knowledge-only connector, lead capture on,
-  Bengali-first greeting/colour defaults — all editable afterwards in the
-  Owner Console like any client; re-seeding never overwrites owner edits.
-- Frontend embed: script snippet with `data-client-key="webcraft-chatbot"`
+- Domains: `webcraft.com.bd`, `www.webcraft.com.bd`,
+  `chatbot.webcraft.com.bd` + `localhost` / `127.0.0.1` for dev
+  (extra via `CHATBOT_OWN_CLIENT_DOMAINS`); the domain guard refuses the
+  public clientID on any other site.
+- Seeded **WebCraft master data** (seed v2, 14 BN+EN entries: About,
+  Expertise, Products — Elite Store, School, Apartment Owner OS, Chatbot,
+  WebCraft platform — Elite Store pricing, implementation process, FAQ,
+  Contact), mirrored verbatim in
+  [`docs/WEBCRAFT-MASTER-DATA.md`](docs/WEBCRAFT-MASTER-DATA.md) with the
+  unknowns the owner still has to fill (office address/phone/email,
+  non-Elite pricing). Knowledge-only connector, lead capture on,
+  Bengali-first greeting, informative preset lines — all editable in the
+  Owner Console like any client. Re-seeding is version-aware: seeded
+  entries update only on a newer seed version and never overwrite owner
+  edits (`metadata.ownerEdited`); manual entries are untouched.
+- Embed on the **WebCraft frontend** (same snippet as the chatbot site,
+  add once in the layout):
+  `<script src="https://chatbotapi.webcraft.com.bd/embed/widget.js" data-client-key="webcraft-chatbot" async></script>`
   (or `NEXT_PUBLIC_CHATBOT_KEY=webcraft-chatbot`).
 
 Every **other** client still requires a licence key at create — the wizard
@@ -901,9 +913,11 @@ overrides. `GET /api/dev/settings-registry/email-status` shows SMTP
 configured/missing + routing, never the password.
 
 **Platform's own chatbot client.** Admin-only, **no licence key**, stable
-public clientID **`webcraft-chatbot`**, domains
-`chatbot.webcraft.com.bd` + localhost dev, seeded README-truth knowledge
-(product/process/FAQ, no invented pricing), knowledge-only connector,
+public clientID **`webcraft-chatbot`**, domains `webcraft.com.bd` +
+`www.webcraft.com.bd` + `chatbot.webcraft.com.bd` + localhost dev (same
+bot/memory/presets/settings/lead capture on all three), seeded WebCraft
+master data v2 (`docs/WEBCRAFT-MASTER-DATA.md`; version-aware re-seed,
+owner edits preserved), knowledge-only connector,
 lead capture on; idempotent startup seed + `GET /api/dev/own-client`,
 `POST /api/dev/own-client/seed` (owner). Managed in the Owner Console like
 any client. Other clients unchanged: licence key mandatory, wizard

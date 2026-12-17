@@ -353,6 +353,16 @@ export const KnowledgeBaseService = {
     const data = sanitiseKnowledgeInput(input, false);
     if (data.category !== undefined && data.metadata === undefined)
       data.metadata = { ...((row.metadata && typeof row.metadata === "object") ? row.metadata : {}), category: data.category };
+    // Seeded-entry owner-edit guard: a human edit to a seeded entry marks
+    // metadata.ownerEdited so version-aware re-seeding never overwrites it.
+    // The seeder itself passes metadata.ownerEdited=false explicitly.
+    const prevMeta = (row.metadata && typeof row.metadata === "object") ? row.metadata : {};
+    if (prevMeta.seedKey && (input as any)?.metadata?.ownerEdited === undefined &&
+        ((data.title !== undefined && data.title !== row.title) ||
+         (data.body !== undefined && data.body !== row.body) ||
+         (data.category !== undefined && data.category !== row.category))) {
+      data.metadata = { ...prevMeta, ...((data.metadata as any) || {}), ownerEdited: true };
+    }
     if (data.body !== undefined) data.contentHash = contentHashOf(data.body);
     if (data.status === "published" && row.status !== "published") data.publishedAt = new Date();
     let next = await db.knowledgeEntry.update({ where: { id: row.id }, data });
