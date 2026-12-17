@@ -1,7 +1,7 @@
 import { config } from "../../../config";
 import { Request, Response } from "express";
 import { SETTINGS_CATALOG, FEATURE_CATALOG, PLANS, LICENSE_STATUSES, webcraftImportJson } from "./dev.catalog";
-import { diagnoseCredentials, developerEnabled, developerTokenOf, isDeveloperRequest, loginLockedFor, noteLoginFailure, noteLoginSuccess, signDeveloperToken, verifyDeveloperToken } from "./dev.auth";
+import { diagnoseCredentials, developerEnabled, developerTokenOf, isDeveloperRequest, loginLockedFor, noteLoginFailure, noteLoginSuccess, signDeveloperToken, verifyDeveloperToken, revokeDeveloperToken } from "./dev.auth";
 import { DevError, DevService, embedSnippets, installSnippet } from "./dev.service";
 import { clearBreakGlassPause, setBreakGlassPause } from "../Platform/platform.service";
 import { bootstrapOwnerFromEnv } from "../Platform/platform.v7";
@@ -10,7 +10,7 @@ import { audit, listAudit } from "../Platform/platform.audit";
 const baseUrlOf = (req: Request): string => (config.backendPublicUrl || `${String(req.header("x-forwarded-proto") || req.protocol).split(",")[0]}://${req.get("host")}`).replace(/\/+$/, "");
 const wrap = (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
   try { await fn(req, res); }
-  catch (e) { const s = e instanceof DevError ? e.status : typeof (e as any)?.status === "number" ? (e as any).status : 500; if (s >= 500) console.error("[dev] error:", (e as Error)?.stack || e); res.status(s).json({ success: false, code: (e as any)?.code || (s >= 500 ? "INTERNAL_ERROR" : "VALIDATION_ERROR"), message: s >= 500 ? "Something went wrong on the server. Please try again; the error has been logged." : (e as Error).message }); }
+  catch (e) { const s = e instanceof DevError ? e.status : typeof (e as any)?.status === "number" ? (e as any).status : 500; if (s >= 500) console.error("[dev] error:", (e as Error)?.stack || e); res.status(s).json({ success: false, code: (e as any)?.code || (s >= 500 ? "INTERNAL_ERROR" : "VALIDATION_ERROR"), message: s >= 500 ? "Something went wrong on the server. Please try again; the error has been logged." : (e as Error).message, messageBn: (e as any)?.messageBn }); }
 };
 export const requireDeveloper = (req: Request, res: Response, next: () => void) => {
   if (!developerEnabled()) { res.status(503).json({ success: false, code: "DEV_LOGIN_NOT_CONFIGURED", message: "Owner Console login is not configured. Set DEV_USERNAME and DEV_PASSWORD_HASH in .env." }); return; }
@@ -44,6 +44,11 @@ export const DevController = {
     const owner = await bootstrapOwnerFromEnv();
     void audit({ actorType: "owner", actorId: owner?.id || null, action: "owner.login", entity: "ownerUser", entityId: owner?.id || null, ip });
     res.json({ success: true, data: { token, expiresAt, user: { name: String(process.env.DEV_USERNAME || "developer"), id: owner?.id || null, role: "owner" } } });
+  }),
+  logout: wrap(async (req, res) => {
+    const revoked = revokeDeveloperToken(developerTokenOf(req));
+    void audit({ actorType: "owner", action: "owner.logout", metadata: { revoked } });
+    res.json({ success: true, data: { loggedOut: true, revoked } });
   }),
   me: wrap(async (req, res) => { const t = verifyDeveloperToken(developerTokenOf(req)); res.json({ success: true, data: { user: { name: t?.sub }, expiresAt: t?.exp } }); }),
   catalog: wrap(async (_req, res) => { res.json({ success: true, data: { features: FEATURE_CATALOG, plans: PLANS, statuses: LICENSE_STATUSES, settings: SETTINGS_CATALOG, webcraftImportJson: webcraftImportJson() } }); }),

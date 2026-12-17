@@ -12,15 +12,16 @@ import { NextFunction, Request, Response, Router } from "express";
 import { developerEnabled, isDeveloperRequest } from "../Developer/dev.auth";
 import { audit, ipOf } from "../Platform/platform.audit";
 import { principalOf, requirePortalRole } from "../Portal/portal.auth";
-import { KbError } from "./knowledgebase.service";
-import { clientMemory, listAllMemory, memoryAudit, memoryClientsSummary, testRetrieval } from "./memory.service";
+import { KbError, KnowledgeBaseService } from "./knowledgebase.service";
+import { errorBody } from "../../../shared/errors";
+import { clientMemory, listAllMemory, memoryAudit, memoryClientsSummary, memoryStorage, testRetrieval } from "./memory.service";
 import { MemorySourceService, refreshSource, runDueSources, runWebsiteImport } from "./website.crawl";
 
 const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response) => {
   try { await fn(req, res); }
   catch (e) {
-    const s = e instanceof KbError ? e.status : 500;
-    if (!(e instanceof KbError)) console.error("[memory] error:", (e as Error)?.stack || e); res.status(s).json({ success: false, message: e instanceof KbError ? e.message : "Something went wrong on the server. Please try again; the error has been logged." });
+    if (!(e instanceof KbError) && !((e as any)?.status < 500)) console.error("[memory] error:", (e as Error)?.stack || e);
+    const { status, body } = errorBody(e); res.status(status).json(body);
   }
 };
 export const requireDeveloperOnly = (req: Request, res: Response, next: NextFunction): void => {
@@ -82,6 +83,9 @@ export const PortalMemoryController = {
     void audit({ clientKey: p.clientKey, actorType: "portal", actorId: p.userId, action: "memory.website.delete-entries", metadata: { domain, runId, deletedEntries }, ip: ipOf(req) });
     res.json({ success: true, data: { domain: domain || null, runId: runId || null, deletedEntries } });
   }),
+  storage: wrap(async (req, res) => {
+    res.json({ success: true, data: await memoryStorage(principalOf(req).clientKey) });
+  }),
   testRetrieval: wrap(async (req, res) => {
     const p = principalOf(req);
     const query = String((req.body as any)?.query || (req.body as any)?.message || "").trim();
@@ -92,6 +96,7 @@ export const PortalMemoryController = {
 
 /** Register portal memory routes on the knowledge router (before /:id). */
 export function mountPortalMemoryRoutes(router: Router): void {
+  router.get("/storage", PortalMemoryController.storage);
   router.get("/website/sources", PortalMemoryController.sources);
   router.get("/website/runs", PortalMemoryController.runs);
   router.get("/website/due", PortalMemoryController.due);
@@ -157,6 +162,43 @@ dev.delete("/clients/:clientKey/website/sources/:id", wrap(async (req, res) => {
   if (!out) { res.status(404).json({ success: false, message: "Website source not found for this client." }); return; }
   void audit({ clientKey, actorType: "developer", action: "memory.website.delete-source", entity: "MemorySource", entityId: String(req.params.id), metadata: out, ip: ipOf(req) });
   res.json({ success: true, data: { id: String(req.params.id), ...out } });
+}));
+dev.get("/clients/:clientKey/storage", wrap(async (req, res) => {
+  res.json({ success: true, data: await memoryStorage(String(req.params.clientKey)) });
+}));
+/* Owner manual-memory CRUD (same service as portal, any client). */
+dev.get("/clients/:clientKey/entries", wrap(async (req, res) => {
+  res.json({ success: true, data: await KnowledgeBaseService.list(String(req.params.clientKey), {
+    status: String(req.query.status || "") || undefined, search: String(req.query.search || "") || undefined,
+    sourceType: String(req.query.sourceType || req.query.source || "") || undefined,
+    category: String(req.query.category || "") || undefined, limit: Number(req.query.limit) || undefined }) });
+}));
+dev.post("/clients/:clientKey/entries", wrap(async (req, res) => {
+  const clientKey = String(req.params.clientKey);
+  const out = await KnowledgeBaseService.create(clientKey, { ...(req.body || {}), sourceType: (req.body as any)?.sourceType || "manual" }, "owner");
+  void audit({ clientKey, actorType: "owner", action: "knowledge.create", entity: "KnowledgeEntry", entityId: out.entry.id, ip: ipOf(req) });
+  res.status(201).json({ success: true, data: out });
+}));
+dev.get("/clients/:clientKey/entries/:id", wrap(async (req, res) => {
+  const entry = await KnowledgeBaseService.get(String(req.params.clientKey), String(req.params.id));
+  if (!entry) throw new KbError(404, "Memory entry not found for this client.", "MEMORY_ENTRY_NOT_FOUND");
+  res.json({ success: true, data: entry });
+}));
+const ownerEntryUpdate = wrap(async (req, res) => {
+  const clientKey = String(req.params.clientKey);
+  const out = await KnowledgeBaseService.update(clientKey, String(req.params.id), req.body || {});
+  if (!out) throw new KbError(404, "Memory entry not found for this client.", "MEMORY_ENTRY_NOT_FOUND");
+  void audit({ clientKey, actorType: "owner", action: "knowledge.update", entity: "KnowledgeEntry", entityId: out.entry.id, metadata: { status: out.entry.status, category: out.entry.category }, ip: ipOf(req) });
+  res.json({ success: true, data: out });
+});
+dev.put("/clients/:clientKey/entries/:id", ownerEntryUpdate);
+dev.patch("/clients/:clientKey/entries/:id", ownerEntryUpdate);
+dev.delete("/clients/:clientKey/entries/:id", wrap(async (req, res) => {
+  const clientKey = String(req.params.clientKey);
+  const ok = await KnowledgeBaseService.remove(clientKey, String(req.params.id));
+  if (!ok) throw new KbError(404, "Memory entry not found for this client.", "MEMORY_ENTRY_NOT_FOUND");
+  void audit({ clientKey, actorType: "owner", action: "knowledge.delete", entity: "KnowledgeEntry", entityId: String(req.params.id), ip: ipOf(req) });
+  res.json({ success: true, data: { id: String(req.params.id), deleted: true } });
 }));
 dev.post("/clients/:clientKey/test-retrieval", wrap(async (req, res) => {
   const query = String((req.body as any)?.query || "").trim();

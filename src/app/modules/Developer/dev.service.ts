@@ -32,7 +32,8 @@ import { developerEnabled, developerUsesPlainPassword } from "./dev.auth";
 import { invalidateLicenseCache } from "../License/license.service";
 import { commanderOf, hashLicenceKey, licenceKeySourceOf } from "../License/license.sync";
 import { hashClientSecret, invalidateAllowedDomains, normaliseDomain } from "../Platform/public.guard";
-import { createInvite, isEmail, normaliseEmail } from "../Portal/portal.auth";
+import { createInvite, createPortalUserWithPreset, isEmail, isUsername, normaliseEmail, normaliseUsername } from "../Portal/portal.auth";
+import { platformDefaults } from "../Settings/settings.registry";
 import { audit } from "../Platform/platform.audit";
 import { classifySettingsClient } from "../Settings/settings.connection";
 import {
@@ -436,8 +437,16 @@ export const DevService = {
     const ownerEmail = b.ownerEmail ? normaliseEmail(b.ownerEmail) : "";
     if (ownerEmail && !isEmail(ownerEmail))
       throw new DevError(400, "ownerEmail is not a valid email address.", "OWNER_EMAIL_INVALID");
+    const ownerUsername = b.ownerUsername ? normaliseUsername(b.ownerUsername) : "";
+    if (ownerUsername && !isUsername(ownerUsername))
+      throw new DevError(400, "ownerUsername must be 3–40 chars: lowercase letters, digits, . _ -.", "PORTAL_USERNAME_INVALID");
+    const ownerPreset = b.ownerDefaultPassword ?? b.ownerPassword ?? b.defaultPassword;
+    // Platform registry defaults fill wizard blanks (cap/rate/features).
+    const defaults = await platformDefaults().catch(() => ({ monthlyCap: null, rateLimit: null, features: null }));
+    if (v.cap === undefined && defaults.monthlyCap !== null) v.cap = defaults.monthlyCap;
+    if (v.rateLimitPerMin === undefined && defaults.rateLimit !== null) v.rateLimitPerMin = defaults.rateLimit;
     const features: Record<string, FeatureValue> = {
-      ...(v.planFeatures ?? featuresForPlan(b.features !== undefined ? "" : "starter")),
+      ...(v.planFeatures ?? (b.features !== undefined ? {} : defaults.features ?? featuresForPlan("starter"))),
       ...(v.featurePatch || {}),
     };
     if (v.cap !== undefined) { if (v.cap === null) delete features[MESSAGE_CAP_KEY]; else features[MESSAGE_CAP_KEY] = v.cap; }
@@ -473,7 +482,17 @@ export const DevService = {
     });
     invalidateLicenseCache(row.clientKey); invalidateAllowedDomains(row.clientKey);
     let invite: any = null;
-    if (ownerEmail) {
+    let portalUser: any = null;
+    if ((ownerEmail || ownerUsername) && ownerPreset) {
+      const created = await createPortalUserWithPreset(String(row.clientKey), {
+        email: ownerEmail || undefined, username: ownerUsername || undefined,
+        name: b.ownerName ? String(b.ownerName) : undefined, role: "owner",
+        defaultPassword: String(ownerPreset), invite: b.ownerInvite === true,
+      }, { actorType: "owner", actorId: "owner" });
+      portalUser = created.user;
+      if (created.inviteToken) invite = { email: created.user.email, status: created.user.status, alreadyActive: false,
+        inviteToken: created.inviteToken, invitePath: created.invitePath, inviteExpiresAt: created.inviteExpiresAt };
+    } else if (ownerEmail) {
       const inv = await createInvite(String(row.clientKey), ownerEmail, "owner", b.ownerName ? String(b.ownerName) : undefined);
       invite = { email: inv.user.email, status: inv.user.status, alreadyActive: inv.alreadyActive,
         inviteToken: inv.inviteToken, invitePath: inv.inviteToken ? `/portal?invite=${inv.inviteToken}` : null,
@@ -482,7 +501,7 @@ export const DevService = {
     void audit({ clientKey: String(row.clientKey), actorType: "owner", action: "client.create", entity: "ClientConfig",
       entityId: String(row.id), metadata: { mode: modeOfCommander(commander), domain, businessType: v.businessType ?? null,
         monthlyCap: v.cap ?? null, rateLimitPerMin: v.rateLimitPerMin ?? null, ownerInvited: !!invite?.inviteToken } });
-    return { ...viewOf(row), clientSecret, invite };
+    return { ...viewOf(row), clientSecret, invite, portalUser } as any;
   },
   /**
    * Owner PATCH: features / cap / rate / domain / name / businessType are

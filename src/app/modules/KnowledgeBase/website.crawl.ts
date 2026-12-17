@@ -42,6 +42,10 @@ import { isIP } from "node:net";
 import { prisma } from "../../../shared/prisma";
 import { normaliseDomain } from "../Platform/public.guard";
 import { contentHashOf, entryView, KbError, KnowledgeBaseService } from "./knowledgebase.service";
+import {
+  authHeadersFor, getPathValue, loadConnectorRoutes, resolveRouteUrl,
+  type ConnectorRoutesConfig,
+} from "../Connector/connector.routes-config";
 
 const db = prisma as any;
 
@@ -142,7 +146,8 @@ export function clientSiteDomains(client: any): ClientSiteDomains {
   const allowedDomains = (Array.isArray(client?.allowedDomains) ? client.allowedDomains : Array.isArray(cfg.allowedDomains) ? cfg.allowedDomains : [])
     .map(normaliseDomain).filter(Boolean);
   const connector = client?.connector ?? cfg.connector ?? {};
-  const siteUrls = [client?.shopApiBaseUrl, connector?.baseUrl, cfg.shopUrl, cfg.siteUrl, cfg.websiteUrl, cfg.shopApiBaseUrl];
+  const siteUrls = [client?.shopApiBaseUrl, connector?.baseUrl, cfg.shopUrl, cfg.siteUrl, cfg.websiteUrl, cfg.shopApiBaseUrl,
+    cfg.connectorRoutes?.websiteUrl, cfg.connectorRoutes?.backendBaseUrl];
   const siteDomains = [...new Set(siteUrls.map((v: any) => {
     try { return v ? new URL(String(v)).hostname.toLowerCase() : ""; } catch { return normaliseDomain(v).replace(/^\*\./, ""); }
   }).filter(Boolean))];
@@ -371,7 +376,7 @@ export function parseSitemap(xml: string): { urls: string[]; sitemaps: string[] 
 
 /* ── fetcher (injectable) ───────────────────────────────────────────────── */
 export interface FetchResult { status: number; contentType: string; body: string; finalUrl: string }
-export type Fetcher = (url: string, opts: { timeoutMs: number; maxBytes: number; userAgent: string }) => Promise<FetchResult>;
+export type Fetcher = (url: string, opts: { timeoutMs: number; maxBytes: number; userAgent: string; headers?: Record<string, string> }) => Promise<FetchResult>;
 
 /** Default fetcher: manual redirects (each hop SSRF + same-domain
  *  re-validated), streamed size cap, timeout, HTML/XML/text only. */
@@ -388,7 +393,7 @@ export const defaultFetcher: Fetcher = async (url, opts) => {
     try {
       const res = await fetch(u.toString(), {
         redirect: "manual", signal: ctrl.signal,
-        headers: { "user-agent": opts.userAgent, accept: "text/html,application/xhtml+xml,application/xml,text/xml,text/plain;q=0.8" },
+        headers: { "user-agent": opts.userAgent, accept: "application/json,text/html,application/xhtml+xml,application/xml,text/xml,text/plain;q=0.8", ...(opts.headers || {}) },
       });
       if ([301, 302, 303, 307, 308].includes(res.status)) {
         const loc = res.headers.get("location");
@@ -397,7 +402,7 @@ export const defaultFetcher: Fetcher = async (url, opts) => {
         continue;
       }
       const contentType = String(res.headers.get("content-type") || "").toLowerCase();
-      if (res.ok && contentType && !/(text\/html|application\/xhtml|application\/xml|text\/xml|text\/plain)/.test(contentType))
+      if (res.ok && contentType && !/(application\/json|text\/html|application\/xhtml|application\/xml|text\/xml|text\/plain)/.test(contentType))
         throw new KbError(415, `Skipping non-page content (${contentType}) at ${current}.`);
       let body = "";
       if (res.body) {
@@ -549,16 +554,29 @@ async function deleteWebsiteEntries(clientKey: string, match: (metadata: any) =>
 
 /* ── the run ────────────────────────────────────────────────────────────── */
 export interface WebsiteRunInput {
-  url: string; maxPages?: number; status?: string; scheduleHours?: number | null;
-  createdBy?: string; actorType?: string;
+  url?: string; maxPages?: number; status?: string; scheduleHours?: number | null;
+  createdBy?: string; actorType?: string; useConnectorRoutes?: boolean;
 }
 export interface WebsiteRunDeps { fetcher?: Fetcher; resolver?: Resolver; allowPrivate?: boolean }
 export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput, deps: WebsiteRunDeps = {}) {
   const limits = websiteLimits();
   const client: any = await db.clientConfig.findUnique({ where: { clientKey } }).catch(() => null);
   if (!client) throw new KbError(404, "Client not found.");
+  // Owner update: defined connector routes can drive the fetch with no URL
+  // typed at all. No routes + no URL = classified explanation, never a
+  // silent assumption about another site's structure.
+  const routesCfg: ConnectorRoutesConfig | null = input.useConnectorRoutes === false
+    ? null : await loadConnectorRoutes(clientKey).catch(() => null);
+  let startRaw = String(input.url || "").trim();
+  if (!startRaw) {
+    if (routesCfg?.preset === "knowledge-only")
+      throw new KbError(422, "This client is in knowledge-only mode: add manual memory entries, or define connector routes / a website URL first.", "MEMORY_KNOWLEDGE_ONLY");
+    startRaw = routesCfg?.websiteUrl || routesCfg?.backendBaseUrl || "";
+    if (!startRaw)
+      throw new KbError(422, "No connector routes or website URL are defined for this client yet. Define connector routes (preset elite-store / generic-rest / custom) or give the website URL, then run memory fetch again. Manual memory entries work without either.", "MEMORY_ROUTES_NOT_DEFINED");
+  }
   let parsed: URL;
-  try { parsed = new URL(String(input.url || "")); } catch { throw new KbError(400, `Not a valid URL: ${input.url}`); }
+  try { parsed = new URL(startRaw); } catch { throw new KbError(400, `Not a valid URL: ${startRaw}`, "CONNECTOR_ROUTES_INVALID"); }
   assertApprovedDomain(parsed, client); // before any DNS/fetch of an unapproved host
   const start = await assertUrlSafe(parsed.toString(), { resolver: deps.resolver, allowPrivate: deps.allowPrivate });
   const domain = start.hostname.toLowerCase();
@@ -598,7 +616,8 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
         if (!seen.has(c)) { seen.add(c); queue.push(c); }
       } catch { /* skip */ }
     };
-    const sitemapUrls = [...new Set([...robots.sitemaps, new URL("/sitemap.xml", start).toString()])]
+    const definedSitemap = routesCfg ? resolveRouteUrl(routesCfg, "sitemap") : null;
+    const sitemapUrls = [...new Set([...robots.sitemaps, ...(definedSitemap ? [definedSitemap] : []), new URL("/sitemap.xml", start).toString()])]
       .filter((s) => { try { return sameSiteHost(domain, new URL(s).hostname); } catch { return false; } }).slice(0, 5);
     for (const sm of sitemapUrls) {
       if (Date.now() > deadline) break;
@@ -614,6 +633,17 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
         }
       } catch (e: any) { errors.push({ url: sm, error: String(e?.message || e).slice(0, 300) }); }
     }
+    // Owner update: seed from defined page routes + concrete page patterns.
+    if (routesCfg) {
+      for (const key of ["delivery", "policy", "faq", "about", "contact"] as const) {
+        const u = resolveRouteUrl(routesCfg, key);
+        if (u) enqueue(u);
+      }
+      for (const pattern of routesCfg.pagePatterns) {
+        if (pattern.includes("{")) continue; // template only: classify hint, not fetchable
+        try { enqueue(new URL(pattern, start).toString()); } catch { /* skip */ }
+      }
+    }
     queue.sort((a, b) => ROUTE_PRIORITY[classifyRoute(a)] - ROUTE_PRIORITY[classifyRoute(b)]);
 
     // dedupe index: canonical URL + product slug, per client
@@ -624,6 +654,72 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
       const m = r.metadata || {};
       if (m.canonicalUrl) byCanonical.set(m.canonicalUrl, r);
       if (m.slug) bySlug.set(m.slug, r);
+    }
+
+    // Owner update: API routes (productList/categoryList) become memory via
+    // the client's OWN field mapping. Price/stock: stale snapshot metadata
+    // only, never in the body (same rule as crawled product pages).
+    if (routesCfg && routesCfg.preset !== "knowledge-only") {
+      for (const key of ["productList", "categoryList"] as const) {
+        const routeUrl = resolveRouteUrl(routesCfg, key, { query: "" });
+        if (!routeUrl) continue;
+        try {
+          await assertUrlSafe(routeUrl, { resolver: deps.resolver, allowPrivate: deps.allowPrivate });
+          const r = await fetcher(routeUrl, { ...fetchOpts, headers: authHeadersFor(routesCfg) });
+          if (r.status !== 200) { errors.push({ url: routeUrl, error: `Connector route ${key}: HTTP ${r.status}` }); continue; }
+          const json = JSON.parse(r.body);
+          const list = getPathValue(json, routesCfg.fieldMapping.listPath) ?? json?.data ?? json;
+          const arr = Array.isArray(list) ? list : Array.isArray(list?.items) ? list.items : [];
+          fetched++;
+          for (const item of arr.slice(0, 500)) {
+            const f = (field: string) => getPathValue(item, routesCfg.fieldMapping.fields[field] || field);
+            const name = String(f("name") ?? item?.name ?? item?.title ?? "").trim();
+            if (!name) continue;
+            const itemId = String(f("id") ?? item?.slug ?? name);
+            const canonicalUrl = `${routeUrl.split("?")[0]}#${key}:${itemId}`;
+            const fetchedAt = nowIso();
+            const lines = [key === "productList" ? `Product: ${name}` : `Category: ${name}`];
+            const desc = String(f("description") ?? "").trim(); if (desc) lines.push(`Description: ${desc}`);
+            const cat = f("category"); const catName = typeof cat === "object" ? cat?.name : cat;
+            if (catName && key === "productList") lines.push(`Category: ${catName}`);
+            const brand = f("brand"); const brandName = typeof brand === "object" ? brand?.name : brand;
+            if (brandName) lines.push(`Brand: ${brandName}`);
+            if (f("sku")) lines.push(`SKU: ${f("sku")}`);
+            lines.push(`Source: client backend route "${key}" fetched at ${fetchedAt}. Live price/stock always come from the shop API, never from this memory.`);
+            const body = lines.join("\n\n").slice(0, 60_000);
+            const websiteHash = contentHashOf(`${name}\n${body.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, "<fetched-at>")}`);
+            const metadata: Record<string, unknown> = {
+              sourceUrl: routeUrl, canonicalUrl, sourceDomain: domain,
+              routeType: key === "productList" ? "product" : "category", connectorRoute: key,
+              fetchedAt, slug: String(item?.slug || itemId), websiteHash,
+              sourceId: String(source.id), runId: String(run.id),
+              ...(f("price") !== undefined || f("stock") !== undefined ? {
+                priceSnapshot: { price: f("price") !== undefined ? String(f("price")) : undefined,
+                  stock: f("stock") !== undefined ? String(f("stock")) : undefined, fetchedAt,
+                  label: "stale snapshot from connector route fetch — NOT live; live price/stock come from the shop API" },
+              } : {}),
+            };
+            const existing = byCanonical.get(canonicalUrl);
+            try {
+              if (existing && existing.metadata?.websiteHash === websiteHash) { unchanged++; continue; }
+              if (existing) {
+                await KnowledgeBaseService.update(clientKey, existing.id, { title: name.slice(0, 200), body,
+                  sourceType: key === "productList" ? "website-product" : "website", sourceName: domain,
+                  metadata: { ...(existing.metadata || {}), ...metadata } });
+                updated++;
+              } else {
+                const out = await KnowledgeBaseService.create(clientKey, { title: name.slice(0, 200), body,
+                  sourceType: key === "productList" ? "website-product" : "website", sourceName: domain,
+                  status: publishStatus, metadata }, input.createdBy);
+                byCanonical.set(canonicalUrl, { id: out.entry.id, metadata: out.entry.metadata });
+                created++;
+              }
+            } catch (e: any) { skipped++; errors.push({ url: canonicalUrl, error: `Entry save/index failed: ${String(e?.message || e).slice(0, 300)}` }); }
+          }
+        } catch (e: any) {
+          errors.push({ url: routeUrl, error: `Connector route ${key} failed: ${String(e?.message || e).slice(0, 300)}` });
+        }
+      }
     }
 
     while (queue.length && fetched < maxPages) {
@@ -695,7 +791,9 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
       lastRunAt: new Date(), status: failed ? "error" : "active",
       nextRunAt: scheduleHours ? new Date(Date.now() + scheduleHours * 3600_000) : null,
     });
-    return { run: runView(run), source: sourceView(source), limits: { maxPages, maxBytesPerPage: limits.maxBytesPerPage, timeoutMs: limits.timeoutMs } };
+    return { run: runView(run), source: sourceView(source),
+      connectorRoutes: routesCfg ? { preset: routesCfg.preset, definedRoutes: Object.keys(routesCfg.routes) } : null,
+      limits: { maxPages, maxBytesPerPage: limits.maxBytesPerPage, timeoutMs: limits.timeoutMs } };
   } catch (e: any) {
     run = await patchRun(run, {
       status: "failed", pagesFetched: fetched, skipped, createdCount: created,

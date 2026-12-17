@@ -135,3 +135,48 @@ client = 404 `CLIENT_NOT_FOUND` (create in Owner Portal first) unless
 | V3.x–V5.4 `*-CHANGES.md`, `INTEGRATION-TEST-CHECKLIST.md` | **Removed in V7** (history superseded by README/V5.5/V6/V7 changes). |
 
 **Licence keys added in V7: none.**
+
+## Owner update 17 Dec 2026 (backend, no licence keys)
+Errors: `{success:false, code, message, messageBn}` (Bangla + English).
+- Portal preset users: wizard `ownerEmail|ownerUsername + defaultPassword`;
+  `POST /api/admin/clients/:id/portal-invite {email,role,defaultPassword}`
+  and `POST /api/portal/users/invite {email,role:staff,defaultPassword}`
+  create sign-in-ready users (`mustChangePassword:true`); invite link optional.
+  `GET|POST /api/dev/clients/:id/portal-users`,
+  `POST /api/admin/clients/:id/portal-users/:userId/reset-password {defaultPassword}`,
+  `POST /api/dev/portal-password-suggestion {domain|name}` → `{suggestedPassword}`.
+  Login `{email|username,password}` + `GET /api/portal/me` return
+  `mustChangePassword`; portal APIs 403 `MUST_CHANGE_PASSWORD` except
+  me/change-password/logout. `POST /api/portal/change-password
+  {currentPassword,newPassword}` clears flag, revokes other sessions.
+  `POST /api/dev/logout` revokes the owner token.
+- Connector routes: `GET|PUT /api/dev/clients/:id/connector-routes`,
+  `POST …/connector-routes/preset {preset,backendBaseUrl,websiteUrl}`,
+  `POST …/connector-routes/test {routeKey}`; portal mirrors under
+  `/api/portal/connector-routes[/preset|/test]`; `GET|PUT /api/connector/routes`,
+  `POST /api/connector/routes/preset|test`, and exact frontend
+  `POST /api/connector/test-route {clientKey,route,connector,query,sampleId}`
+  → `{ok,routeKey,url,status,ms,count,sampleKeys,sample,error{code,message,messageBn}}`.
+  `GET|POST /api/connector/config` preserves `preset`+`routes` and the
+  `endpoints` mirror (aliases: preset `elite|generic`, route `categories`).
+  Config shape: `{preset,backendBaseUrl,websiteUrl,routes{productList,
+  productDetail,productSearch,categoryList,categoryProducts,orderCreate,
+  orderTrack,delivery,policy,faq,about,contact,sitemap},pagePatterns[],
+  fieldMapping{listPath,itemPath,fields},auth{headerName,secret|envName,secretSet}}`
+  (secret write-only, encrypted, never returned).
+- Memory: `GET /api/portal/memory/storage` (+`/knowledge/storage`),
+  `GET /api/dev/clients/:id/memory/storage`,
+  `GET /api/dev/memory/clients/:clientKey/storage` → `{totals{entries,
+  documents,manualEntries,websiteEntries,websiteSources,chunks,published,
+  draft,approxBytes},bySource,byStatus,byCategory,byLanguage,sources,lastFetchRun}`.
+  Owner manual CRUD `GET|POST /api/dev/memory/clients/:clientKey/entries`,
+  `GET|PUT|PATCH|DELETE …/entries/:id` (title/body/category/language/publish);
+  portal CRUD `/api/portal/knowledge[/:id]` same fields. Website run with no
+  URL uses defined routes; none = 422 `MEMORY_ROUTES_NOT_DEFINED`,
+  knowledge-only = 422 `MEMORY_KNOWLEDGE_ONLY`.
+- Settings registry: `GET|PUT|PATCH /api/dev/settings-registry?scope=platform|client&clientKey=`,
+  `GET|PUT|PATCH /api/dev/clients/:id/settings-registry`,
+  `GET|PUT|PATCH /api/portal/settings-registry` (non-secret),
+  drafts `…/settings-registry/draft` (secrets stripped). Entries
+  `{key,label,group,type,scope,secret,isSet,value?,source,editable,help}`.
+  `GET /api/portal/settings` includes `catalog`.

@@ -6,12 +6,13 @@ import { audit, ipOf } from "../Platform/platform.audit";
 import { principalOf, requirePortal, requirePortalRole } from "../Portal/portal.auth";
 import { extractUploadText, KbError, KnowledgeBaseService } from "./knowledgebase.service";
 import { mountPortalMemoryRoutes } from "./memory.controller";
+import { errorBody } from "../../../shared/errors";
 
 const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response) => {
   try { await fn(req, res); }
   catch (e) {
-    const s = e instanceof KbError ? e.status : 500;
-    if (!(e instanceof KbError)) console.error("[knowledge-base] error:", (e as Error)?.stack || e); res.status(s).json({ success: false, message: e instanceof KbError ? e.message : "Something went wrong on the server. Please try again; the error has been logged." });
+    if (!(e instanceof KbError) && !((e as any)?.status < 500)) console.error("[knowledge-base] error:", (e as Error)?.stack || e);
+    const { status, body } = errorBody(e); res.status(status).json(body);
   }
 };
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
@@ -26,6 +27,7 @@ export const KnowledgeBaseController = {
       sourceType: String(req.query.sourceType || req.query.source || "") || undefined,
       routeType: String(req.query.routeType || "") || undefined,
       conversionStatus: String(req.query.conversionStatus || "") || undefined,
+      category: String(req.query.category || "") || undefined,
       limit: Number(req.query.limit) || undefined,
     }) });
   }),

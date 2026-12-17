@@ -5,6 +5,7 @@ import { prisma } from "../../../shared/prisma";
 import { shopContext } from "../ShopConnector/shopcontext";
 import { PUBLIC_SETTING_KEYS, SECRET_SETTING_KEYS, SETTING_KEYS, SETTING_KEY_SET } from "./settings.keys";
 import { config } from "../../../config";
+import { decryptSecret, encryptSecret, isEncrypted } from "../Platform/platform.crypto";
 
 /** V6 T-01: the settings scope for a request. An explicit clientKey wins;
  *  otherwise this deployment's own client (CHATBOT_CLIENT_KEY); otherwise
@@ -51,7 +52,7 @@ export interface ResolvedSettings {
   // V4.3: Settings → Chatbot gift-ordering switch (defaults FALSE — see
   // the special case in resolveSettings below).
   giftOrderEnabled: boolean;
-  menuEnabled: boolean; fbEnabled: boolean; leadCaptureEnabled: boolean;
+  menuEnabled: boolean; fbEnabled: boolean; whatsappEnabled: boolean; leadCaptureEnabled: boolean;
   // V4.6: human-contact channel overrides (blank = fall back to the shop's
   // generic public contact keys, then .env — see Contact module).
   supportEmail: string; supportPhone: string; supportWhatsapp: string; supportMessengerUrl: string;
@@ -92,6 +93,7 @@ export const resolveSettings = (sources: SettingSources, envFallbacks: Record<st
   // fallback explicitly turns it on. If no level set it, force false.
   if (src["chatbot_gift_order_enabled"] === "default") out["giftOrderEnabled"] = false;
   if (src["chatbot_fb_enabled"] === "default") out["fbEnabled"] = false; // V5.5: Facebook channel off until explicitly enabled
+  if (src["chatbot_whatsapp_enabled"] === "default") out["whatsappEnabled"] = false; // owner update: WhatsApp channel toggle, off until enabled
   return { ...(out as unknown as ResolvedSettings), sources: src };
 };
 
@@ -182,11 +184,19 @@ const loadSources = async (clientKey?: string): Promise<SettingSources> => {
         // T-01: this client's rows over the shared "default" rows. A legacy
         // row without clientKey (pre-migration mock/DB) counts as default.
         const rows: any[] = await (prisma as any).chatbotSetting.findMany({
-          where: { clientKey: { in: [...new Set([DEFAULT_SETTINGS_CLIENT, scope])] } },
+          where: { clientKey: { in: [...new Set([DEFAULT_SETTINGS_CLIENT, "platform", scope])] } },
         });
         const out: Record<string, unknown> = {};
-        for (const r of rows) if ((r.clientKey || DEFAULT_SETTINGS_CLIENT) === DEFAULT_SETTINGS_CLIENT) out[r.key] = r.value;
-        for (const r of rows) if (r.clientKey === scope && scope !== DEFAULT_SETTINGS_CLIENT) out[r.key] = r.value;
+        const put = (r: any) => {
+          // Owner update: secret values are encrypted at rest; decrypt here
+          // (server-side only — APIs only ever show set/not-set).
+          let v = r.value;
+          if (isEncrypted(v)) { try { v = decryptSecret(v); } catch { v = ""; } }
+          out[r.key] = v;
+        };
+        for (const r of rows) if ((r.clientKey || DEFAULT_SETTINGS_CLIENT) === DEFAULT_SETTINGS_CLIENT) put(r);
+        for (const r of rows) if (r.clientKey === "platform") put(r); // platform registry defaults
+        for (const r of rows) if (r.clientKey === scope && scope !== DEFAULT_SETTINGS_CLIENT && scope !== "platform") put(r);
         return out;
       } catch {
         try { // pre-V6 schema (no clientKey column yet): old global behaviour
@@ -253,8 +263,10 @@ export const saveDbOverrides = async (values: Record<string, unknown>, clientKey
   const scope = settingsClientKey(clientKey);
   for (const [key, value] of Object.entries(values)) {
     if (!SETTING_KEY_SET.has(key)) continue;
-    const v = value === null || value === undefined ? "" : String(value);
-    if (v === "") { await (prisma as any).chatbotSetting.deleteMany({ where: { clientKey: scope, key } }); continue; }
+    const rawV = value === null || value === undefined ? "" : String(value);
+    if (rawV === "") { await (prisma as any).chatbotSetting.deleteMany({ where: { clientKey: scope, key } }); continue; }
+    const def = SETTING_KEYS.find((d) => d.key === key);
+    const v = def?.secret && !isEncrypted(rawV) ? encryptSecret(rawV) : rawV;
     await (prisma as any).chatbotSetting.upsert({
       where: { clientKey_key: { clientKey: scope, key } },
       create: { clientKey: scope, key, value: v }, update: { value: v },
@@ -297,12 +309,12 @@ export const SettingsService = {
   /** Resolved AI config for the Ai client. V4.4: the vision model is
    *  resolved like everything else (shop settings > DB overrides > .env
    *  AI_VISION_MODEL); blank means "derive from provider/model" downstream. */
-  async getAiConfig() {
-    const r = await this.getResolved();
+  async getAiConfig(clientKey?: string) {
+    const r = await this.getResolved(clientKey);
     return { provider: (r.aiProvider || "openai-compatible").toLowerCase(), model: r.aiModel || "gpt-4o-mini", apiKey: r.aiApiKey || "", baseUrl: (r.aiBaseUrl || "https://api.openai.com/v1").replace(/\/$/, ""), visionModel: r.aiVisionModel || "", embeddingModel: r.embeddingModel || "" };
   },
-  async getWebSearchConfig() {
-    const r = await this.getResolved();
+  async getWebSearchConfig(clientKey?: string) {
+    const r = await this.getResolved(clientKey);
     return { provider: (r.webSearchProvider || "none").toLowerCase(), apiKey: r.webSearchApiKey || "" };
   },
   verifyShopUser, isShopAdmin, writeThroughToShop, saveDbOverrides, sanitiseIncomingValues,

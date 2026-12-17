@@ -313,8 +313,11 @@ model PortalUser {
   id              String          @id @default(cuid())
   clientKey       String
   email           String
+  username        String? // owner-update: login without email (unique per client)
   name            String?
   passwordHash    String?
+  mustChangePassword Boolean @default(false) // preset/default password: change on first login
+  passwordChangedAt DateTime?
   role            String          @default("viewer") // owner | staff | viewer
   status          String          @default("invited") // invited | active | disabled
   inviteTokenHash String?
@@ -326,7 +329,9 @@ model PortalUser {
   sessions        PortalSession[]
 
   @@unique([clientKey, email])
+  @@unique([clientKey, username])
   @@index([clientKey, status])
+  @@index([username])
   @@index([email])
   @@index([inviteTokenHash])
   @@map("portal_users")
@@ -370,6 +375,7 @@ model KnowledgeEntry {
   body        String           @default("")
   sourceType  String           @default("manual") // manual | upload | unanswered
   sourceName  String?
+  category    String? // owner-update: manual memory category (also mirrored in metadata)
   language    String           @default("auto") // auto | en | bn
   visibility  String           @default("public") // public | private (private = verified users only)
   status      String           @default("draft") // draft | published | archived

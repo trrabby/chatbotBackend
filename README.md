@@ -525,6 +525,67 @@ website source removes its entries and their chunks. API:
 `POST …/test-retrieval`; developer-only all-clients API under
 `/api/dev/memory` (alias `/api/admin/memory`, still developer-only).
 
+## Owner update 17 Dec 2026 (backend)
+
+**Portal users without email dependency.** Owner (or portal owner) creates a
+portal user with email and/or username + name + a preset `defaultPassword`
+(editable suggestion, e.g. `Elite@17Dec26` from domain slug + date — never
+derived from the licence key; `GET/POST /api/dev/portal-password-suggestion`,
+`GET /api/dev/clients/:id/portal-users/password-suggestion`). The preset is
+scrypt-hashed, `mustChangePassword=true`; login (email or username) returns
+`mustChangePassword`, and every portal API except `GET /me`,
+`POST /change-password`, `POST /logout` answers 403 `MUST_CHANGE_PASSWORD`
+until changed. Change validates the current password, clears the flag and
+revokes other sessions. Owner reset:
+`POST /api/admin/clients/:id/portal-users/:userId/reset-password`
+(alias under `/api/dev/clients/…`) sets a new preset. Invite links remain an
+optional alternative (`invite:true`). The client wizard accepts
+`ownerEmail`/`ownerUsername` + `defaultPassword`. `POST /api/dev/logout`
+revokes the owner session token. Errors are classified
+`{success:false, code, message, messageBn}`.
+
+**Connector routes per client.** Route definitions are stored per client
+(`backendBaseUrl`, `websiteUrl`, routes `productList/productDetail/
+productSearch/categoryList/categoryProducts/orderCreate/orderTrack/delivery/
+policy/faq/about/contact/sitemap`, `pagePatterns`, method, auth header name
++ secret set-not-shown/encrypted or `authEnv`, field mapping JSON paths).
+Presets `elite-store` / `generic-rest` / `knowledge-only` / `custom`
+(frontend aliases `elite`/`generic`, route alias `categories`) apply via
+`POST …/connector-routes/preset`; read/write at
+`/api/dev/clients/:id/connector-routes`, `/api/portal/connector-routes`,
+`/api/connector/routes`, and the legacy `/api/connector/config` preserves
+`preset`+`routes` with the `endpoints` mirror. Test one route:
+`POST /api/connector/test-route {clientKey, route, connector, query,
+sampleId}` (SSRF-guarded, timeout, status/count/sampleKeys/sample,
+classified Bangla/English errors). Memory website fetch uses the defined
+routes (API product/category entries via the field mapping; price/stock
+stale-snapshot metadata only) plus crawl seeded from page routes/patterns;
+no routes and no URL = 422 `MEMORY_ROUTES_NOT_DEFINED`, knowledge-only =
+422 `MEMORY_KNOWLEDGE_ONLY`; manual memory always works.
+
+**Memory storage + manual CRUD.** `GET /api/portal/memory/storage`,
+`GET /api/portal/knowledge/storage`, `GET /api/dev/clients/:id/memory/storage`,
+`GET /api/dev/memory/clients/:clientKey/storage` return real totals
+(entries/documents/manual/website entries/website sources/chunks/approx
+bytes), by source/status/category/language and the last fetch run. Manual
+entries (title/body/category/language/`publish`) CRUD for portal
+(`/api/portal/knowledge`) and owner
+(`/api/dev/memory/clients/:clientKey/entries[/:id]`), plus test retrieval.
+
+**Settings registry.** `GET|PUT /api/dev/settings-registry?scope=platform|client`
+(platform owner-only), `GET|PUT /api/dev/clients/:id/settings-registry`,
+`GET|PUT /api/portal/settings-registry` (non-secret only): AI
+provider/model/key, greeting/title/colour/language, support, gift fees,
+cap/rate defaults, channel toggles, connector routes, feature defaults.
+Secrets are encrypted at rest and returned only as `isSet`; platform
+cap/rate/feature defaults apply to new wizard clients. Settings-master rule
+preserved (site client read-only unless verified site ADMIN writes through;
+owner cap/rate/routes stay editable). Draft autosave
+(`…/settings-registry/draft`) stores non-secret values only.
+`GET /api/portal/settings` also returns `catalog`. Migration
+`20261220000000_owner_update_portal_routes` is additive.
+**Licence keys added: none.**
+
 ## Install (website widget)
 
 Any one method; the widget itself is always served by the chatbot, so
@@ -839,6 +900,7 @@ failures:
 |---|---|---|---|---|---|---|---|
 | `PORTAL_SESSION_TTL_HOURS` | Optional | Chatbot server .env + host app server env | Operator / WebCraft | Host app (WebCraft-built site) server | Public | `168` | Portal login session lifetime (default 24h). Shorter = owners log in more often; longer = stolen-token window grows. |
 | `PORTAL_INVITE_TTL_HOURS` | Optional | Chatbot server .env + host app server env | Operator / WebCraft | Host app (WebCraft-built site) server | Public | `72` | Owner/staff invite link lifetime (default 168h = 7 days). Expired invite = re-provision/re-invite to get a fresh link. |
+| `PORTAL_PASSWORD_MIN_LENGTH` | Optional | Chatbot server .env | Operator | — | Public | `8` | Minimum length for preset/default and changed portal passwords (clamped 6–64). |
 | `PORTAL_SSO_SECRET` | Conditional | Chatbot server .env + host app server env | Operator / WebCraft | **Pair: host app server `PORTAL_SSO_SECRET` must be identical** (signs HS256 tokens; never in browser) | Secret | `<long-random-secret>` | Portal SSO from the host app cannot be verified = SSO login refused (email/password portal login still works). Wrong value = every SSO token rejected. |
 
 ### Storage / media

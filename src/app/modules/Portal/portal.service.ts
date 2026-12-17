@@ -13,7 +13,7 @@ import { getSettingsConnection } from "../Settings/settings.connection";
 import { audit } from "../Platform/platform.audit";
 import { CLIENT_SCOPED_KEYS, invalidateClientOverrides, sanitiseClientOverrides } from "../Settings/client.overrides";
 import { SETTING_KEYS } from "../Settings/settings.keys";
-import { FEATURE_CATALOG } from "../Developer/dev.catalog";
+import { FEATURE_CATALOG, SETTINGS_CATALOG } from "../Developer/dev.catalog";
 import { KnowledgeBaseService } from "../KnowledgeBase/knowledgebase.service";
 import { PortalError } from "./portal.auth";
 
@@ -163,6 +163,7 @@ export async function portalSettings(clientKey: string, shopJwt?: string) {
     }),
     licence,
     connection,
+    catalog: SETTINGS_CATALOG.filter((c) => CLIENT_SCOPED_KEYS.some((d) => d.key === c.key)),
     note: "Secret/AI keys and licence features are not editable from the portal.",
   };
 }

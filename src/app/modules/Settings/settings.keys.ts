@@ -63,6 +63,7 @@ export const SETTING_KEYS: SettingKeyDef[] = [
   { key: "chatbot_gift_wrap_premium_fee", secret: false, kind: "string", field: "giftWrapPremiumFee" },
   { key: "chatbot_menu_enabled", secret: false, kind: "boolean", field: "menuEnabled" },
   { key: "chatbot_fb_enabled", secret: false, kind: "boolean", field: "fbEnabled" },
+  { key: "chatbot_whatsapp_enabled", secret: false, kind: "boolean", field: "whatsappEnabled" },
   { key: "chatbot_lead_capture_enabled", secret: false, kind: "boolean", field: "leadCaptureEnabled" },
   // V4.6 — public, non-secret: the shop's human-contact channels, quoted to
   // customers who ask to talk to a person. OPTIONAL overrides: when a shop

@@ -23,12 +23,18 @@ import { createHash } from "node:crypto";
 import zlib from "node:zlib";
 import { prisma } from "../../../shared/prisma";
 import { tokeniseForIndex } from "../Embeddings/embeddings";
+import { messageBnFor } from "../../../shared/errors";
 
 const db = prisma as any;
 export const KB_EMBEDDING_ID = "local:tf-hash-v1";
 const DIMS = 256;
 
-export class KbError extends Error { constructor(public status: number, message: string) { super(message); } }
+export class KbError extends Error {
+  public messageBn: string;
+  constructor(public status: number, message: string, public code: string = "VALIDATION_ERROR", messageBn?: string) {
+    super(message); this.messageBn = messageBn || messageBnFor(code);
+  }
+}
 
 export const contentHashOf = (text: string): string =>
   createHash("sha256").update(String(text || "")).digest("hex");
@@ -190,7 +196,8 @@ export function extractUploadText(filename: string, buf: Buffer): ExtractResult 
 /* ── entry CRUD + indexing ──────────────────────────────────────────────── */
 export interface KnowledgeInput {
   title?: string; body?: string; content?: string; language?: string;
-  visibility?: string; status?: string; expiresAt?: string | null;
+  visibility?: string; status?: string; publish?: boolean; published?: boolean;
+  category?: string | null; expiresAt?: string | null;
   sourceType?: string; sourceName?: string; metadata?: Record<string, unknown>;
 }
 const LANGS = ["auto", "en", "bn"];
@@ -212,6 +219,9 @@ export function sanitiseKnowledgeInput(b: KnowledgeInput, creating: boolean): Re
   if (b.language !== undefined) { if (!LANGS.includes(String(b.language))) throw new KbError(400, `language must be one of ${LANGS.join(", ")}.`); out.language = String(b.language); }
   if (b.visibility !== undefined) { if (!VIS.includes(String(b.visibility))) throw new KbError(400, "visibility must be public or private."); out.visibility = String(b.visibility); }
   if (b.status !== undefined) { if (!STATUSES.includes(String(b.status))) throw new KbError(400, `status must be one of ${STATUSES.join(", ")}.`); out.status = String(b.status); }
+  const publish = b.publish !== undefined ? b.publish : b.published;
+  if (publish !== undefined && b.status === undefined) out.status = publish ? "published" : "draft";
+  if (b.category !== undefined) out.category = b.category ? String(b.category).trim().slice(0, 80) || null : null;
   if (b.expiresAt !== undefined) {
     if (b.expiresAt === null || b.expiresAt === "") out.expiresAt = null;
     else { const d = new Date(b.expiresAt); if (Number.isNaN(d.getTime())) throw new KbError(400, "expiresAt is not a valid date."); out.expiresAt = d; }
@@ -241,7 +251,8 @@ export const entryView = (row: any, chunkCount?: number) => {
   const conversionStatus = deriveConversionStatus(row, chunks);
   return {
     id: String(row.id), clientKey: String(row.clientKey), title: row.title, body: row.body,
-    sourceType: row.sourceType, sourceName: row.sourceName || null, language: row.language,
+    sourceType: row.sourceType, sourceName: row.sourceName || null,
+    category: row.category || metadata.category || null, language: row.language,
     visibility: row.visibility, status: row.status, contentHash: row.contentHash,
     metadata, publishedAt: row.publishedAt ? new Date(row.publishedAt).toISOString() : null,
     expiresAt: row.expiresAt ? new Date(row.expiresAt).toISOString() : null,
@@ -295,7 +306,7 @@ export async function indexEntry(entry: any): Promise<{ chunks: number; reembedd
 }
 
 export const KnowledgeBaseService = {
-  async list(clientKey: string, q: { status?: string; visibility?: string; search?: string; limit?: number; sourceType?: string; source?: string; routeType?: string; conversionStatus?: string } = {}) {
+  async list(clientKey: string, q: { status?: string; visibility?: string; search?: string; limit?: number; sourceType?: string; source?: string; routeType?: string; conversionStatus?: string; category?: string } = {}) {
     const where: any = { clientKey };
     if (q.status && STATUSES.includes(q.status)) where.status = q.status;
     if (q.visibility && VIS.includes(q.visibility)) where.visibility = q.visibility;
@@ -309,6 +320,7 @@ export const KnowledgeBaseService = {
     let views = rows.map((r: any) => entryView(r));
     if (q.routeType) views = views.filter((v: any) => v.routeType === q.routeType);
     if (q.conversionStatus) views = views.filter((v: any) => v.conversionStatus === q.conversionStatus);
+    if (q.category) views = views.filter((v: any) => String(v.category || "").toLowerCase() === String(q.category).toLowerCase());
     return views.slice(0, Math.min(500, Math.max(1, q.limit || 100)));
   },
   async get(clientKey: string, id: string) {
@@ -320,7 +332,7 @@ export const KnowledgeBaseService = {
     let row = await db.knowledgeEntry.create({
       data: {
         clientKey, language: "auto", visibility: "public", status: "draft", sourceType: "manual",
-        ...data, metadata: { ...((data.metadata as any) || {}), conversionStatus: "queued" },
+        ...data, metadata: { ...((data.metadata as any) || {}), ...(data.category ? { category: data.category } : {}), conversionStatus: "queued" },
         contentHash: contentHashOf(data.body || ""), createdBy: createdBy || null,
         publishedAt: data.status === "published" ? new Date() : null,
       },
@@ -339,6 +351,8 @@ export const KnowledgeBaseService = {
     const row = await db.knowledgeEntry.findFirst({ where: { id, clientKey } });
     if (!row) return null;
     const data = sanitiseKnowledgeInput(input, false);
+    if (data.category !== undefined && data.metadata === undefined)
+      data.metadata = { ...((row.metadata && typeof row.metadata === "object") ? row.metadata : {}), category: data.category };
     if (data.body !== undefined) data.contentHash = contentHashOf(data.body);
     if (data.status === "published" && row.status !== "published") data.publishedAt = new Date();
     let next = await db.knowledgeEntry.update({ where: { id: row.id }, data });

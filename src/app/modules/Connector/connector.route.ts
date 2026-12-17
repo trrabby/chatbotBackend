@@ -12,16 +12,36 @@ import { Router, type Request, type Response } from "express";
 import { AppError } from "../../../shared/AppError";
 import { boundChannelClientKey, requireChannelAuth } from "../Channels/auth";
 import { ConnectorService } from "./connector.service";
+import {
+  applyConnectorPreset, connectorRoutesView, loadConnectorRoutes,
+  saveConnectorRoutes, testConnectorRoute,
+} from "./connector.routes-config";
+import { errorBody } from "../../../shared/errors";
 
 const router = Router();
 const wrap = (fn: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response) => {
   void fn(req, res).catch((e: any) => {
     const status = e instanceof AppError ? e.statusCode : 500;
     if (status >= 500 && !(e instanceof AppError)) console.error("[connector] error:", e?.stack || e);
-    res.status(status).json({ success: false, message: e?.message || "Something went wrong." });
+    const { body } = errorBody(e, status); res.status(status).json(body);
   });
 };
 
+/* Frontend exact contract: POST /api/connector/test-route
+   {clientKey, route, connector, query, sampleId} */
+router.post("/test-route", wrap(async (req, res) => {
+  const auth = await requireChannelAuth(req, res);
+  if (!auth) return;
+  const clientKey = boundChannelClientKey(req, res, req.body?.clientKey);
+  if (!clientKey) return;
+  const sampleId = String(req.body?.sampleId || "1");
+  const out = await testConnectorRoute(clientKey, {
+    routeKey: String(req.body?.route || req.body?.routeKey || "productList"),
+    config: req.body?.connector,
+    vars: { query: String(req.body?.query || ""), id: sampleId, slug: sampleId, orderId: sampleId },
+  });
+  res.json({ success: true, data: { ...out, message: out.ok ? "Route works." : out.error?.message } });
+}));
 router.post("/test", wrap(async (req, res) => {
   const auth = await requireChannelAuth(req, res);
   if (!auth) return;
@@ -50,4 +70,30 @@ router.post("/config", wrap(async (req, res) => {
   res.json({ success: true, data: { configured: true, connector: cfg } });
 }));
 
+/* Owner update: per-client route definitions on the connector surface. */
+router.get("/routes", wrap(async (req, res) => {
+  const auth = await requireChannelAuth(req, res); if (!auth) return;
+  const clientKey = boundChannelClientKey(req, res, req.query.clientKey); if (!clientKey) return;
+  const cfg = await loadConnectorRoutes(clientKey);
+  res.json({ success: true, data: { clientKey, configured: !!cfg, connectorRoutes: connectorRoutesView(cfg) } });
+}));
+router.put("/routes", wrap(async (req, res) => {
+  const auth = await requireChannelAuth(req, res); if (!auth) return;
+  const clientKey = boundChannelClientKey(req, res, req.body?.clientKey); if (!clientKey) return;
+  const cfg = await saveConnectorRoutes(clientKey, req.body?.connectorRoutes ?? req.body);
+  res.json({ success: true, data: { clientKey, configured: true, connectorRoutes: connectorRoutesView(cfg) } });
+}));
+router.post("/routes/preset", wrap(async (req, res) => {
+  const auth = await requireChannelAuth(req, res); if (!auth) return;
+  const clientKey = boundChannelClientKey(req, res, req.body?.clientKey); if (!clientKey) return;
+  const cfg = await applyConnectorPreset(clientKey, String(req.body?.preset || ""), {
+    backendBaseUrl: req.body?.backendBaseUrl, websiteUrl: req.body?.websiteUrl });
+  res.json({ success: true, data: { clientKey, configured: true, connectorRoutes: connectorRoutesView(cfg) } });
+}));
+router.post("/routes/test", wrap(async (req, res) => {
+  const auth = await requireChannelAuth(req, res); if (!auth) return;
+  const clientKey = boundChannelClientKey(req, res, req.body?.clientKey); if (!clientKey) return;
+  const out = await testConnectorRoute(clientKey, { routeKey: req.body?.routeKey, config: req.body?.connectorRoutes ?? req.body?.config, vars: req.body?.vars });
+  res.json({ success: true, data: out });
+}));
 export const ConnectorRoutes = router;

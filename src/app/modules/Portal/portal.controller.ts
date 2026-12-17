@@ -7,17 +7,28 @@ import { aiChat } from "../Ai/ai.client";
 import { knowledgeFacts, retrieveKnowledge } from "../KnowledgeBase/knowledgebase.service";
 import { audit, ipOf } from "../Platform/platform.audit";
 import {
-  PortalError, acceptInvite, createInvite, normaliseEmail, portalLogin, portalSso,
-  principalOf, setPortalCookie, userView, PORTAL_ROLES,
+  PortalError, acceptInvite, changePortalPassword, createInvite, createPortalUserWithPreset,
+  normaliseEmail, portalLogin, portalSso, principalOf, resetPortalUserPassword,
+  setPortalCookie, suggestPresetPassword, userView, PORTAL_ROLES,
 } from "./portal.auth";
+import { errorBody } from "../../../shared/errors";
 import * as svc from "./portal.service";
+import {
+  applyConnectorPreset, connectorRoutesView, loadConnectorRoutes,
+  saveConnectorRoutes, testConnectorRoute,
+} from "../Connector/connector.routes-config";
+import {
+  clearRegistryDraft, getRegistryDraft, getSettingsRegistry,
+  saveRegistryDraft, updateSettingsRegistry,
+} from "../Settings/settings.registry";
+import { memoryStorage } from "../KnowledgeBase/memory.service";
 
 const db = prisma as any;
 const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response) => {
   try { await fn(req, res); }
   catch (e) {
-    const s = e instanceof PortalError ? e.status : 500;
-    if (!(e instanceof PortalError)) console.error("[portal] error:", (e as Error)?.stack || e); res.status(s).json({ success: false, message: e instanceof PortalError ? e.message : "Something went wrong on the server. Please try again; the error has been logged." });
+    if (!(e instanceof PortalError) && !((e as any)?.status < 500)) console.error("[portal] error:", (e as Error)?.stack || e);
+    const { status, body } = errorBody(e); res.status(status).json(body);
   }
 };
 const baseUrlOf = (req: Request): string =>
@@ -26,7 +37,7 @@ const baseUrlOf = (req: Request): string =>
 export const PortalController = {
   login: wrap(async (req, res) => {
     const b = (req.body || {}) as any;
-    const out: any = await portalLogin(String(b.email || ""), String(b.password || ""), req, b.clientKey ? String(b.clientKey) : undefined);
+    const out: any = await portalLogin(String(b.email || b.username || b.identifier || ""), String(b.password || ""), req, b.clientKey ? String(b.clientKey) : undefined);
     if (out.token) setPortalCookie(res, out.token);
     res.json({ success: true, data: out });
   }),
@@ -50,7 +61,18 @@ export const PortalController = {
   }),
   me: wrap(async (req, res) => {
     const p = principalOf(req);
-    res.json({ success: true, data: { user: { id: p.userId, clientKey: p.clientKey, email: p.email, name: p.name, role: p.role }, licence: await svc.licenceSummary(p.clientKey) } });
+    res.json({ success: true, data: { user: { id: p.userId, clientKey: p.clientKey, email: p.email?.endsWith("@portal.local") ? null : p.email, username: p.username, name: p.name, role: p.role, mustChangePassword: p.mustChangePassword }, mustChangePassword: p.mustChangePassword, licence: await svc.licenceSummary(p.clientKey) } });
+  }),
+  changePassword: wrap(async (req, res) => {
+    const p = principalOf(req); const b = (req.body || {}) as any;
+    const out = await changePortalPassword(p.userId, String(b.currentPassword || b.current || ""), String(b.newPassword || b.password || ""), (req as any).portalSessionId, req);
+    res.json({ success: true, data: out });
+  }),
+  passwordSuggestion: wrap(async (req, res) => {
+    const p = principalOf(req);
+    const row: any = await db.clientConfig.findUnique({ where: { clientKey: p.clientKey } }).catch(() => null);
+    const domain = String(req.query.domain || (Array.isArray(row?.allowedDomains) ? row.allowedDomains[0] : "") || "");
+    res.json({ success: true, data: { suggestedPassword: suggestPresetPassword({ domain, name: row?.shopName || String(req.query.name || "") }), note: "Suggestion only — edit it before saving; never derived from the licence key." } });
   }),
   dashboard: wrap(async (req, res) => res.json({ success: true, data: await svc.dashboard(principalOf(req).clientKey) })),
   usage: wrap(async (req, res) => res.json({ success: true, data: await svc.usage(principalOf(req).clientKey) })),
@@ -88,6 +110,52 @@ export const PortalController = {
     res.json({ success: true, data: out });
   }),
   channels: wrap(async (req, res) => res.json({ success: true, data: await svc.channelsStatus(principalOf(req).clientKey) })),
+  /* owner update: connector routes + settings registry + memory storage */
+  connectorRoutes: wrap(async (req, res) => {
+    const cfg = await loadConnectorRoutes(principalOf(req).clientKey);
+    res.json({ success: true, data: { configured: !!cfg, connectorRoutes: connectorRoutesView(cfg) } });
+  }),
+  saveConnectorRoutes: wrap(async (req, res) => {
+    const p = principalOf(req);
+    const cfg = await saveConnectorRoutes(p.clientKey, (req.body as any)?.connectorRoutes ?? req.body);
+    void audit({ clientKey: p.clientKey, actorType: "portal", actorId: p.userId, action: "connector.routes.update", metadata: { preset: cfg.preset, routes: Object.keys(cfg.routes) }, ip: ipOf(req) });
+    res.json({ success: true, data: { configured: true, connectorRoutes: connectorRoutesView(cfg) } });
+  }),
+  connectorPreset: wrap(async (req, res) => {
+    const p = principalOf(req); const b = (req.body || {}) as any;
+    const cfg = await applyConnectorPreset(p.clientKey, String(b.preset || ""), { backendBaseUrl: b.backendBaseUrl, websiteUrl: b.websiteUrl });
+    void audit({ clientKey: p.clientKey, actorType: "portal", actorId: p.userId, action: "connector.routes.preset", metadata: { preset: cfg.preset }, ip: ipOf(req) });
+    res.json({ success: true, data: { configured: true, connectorRoutes: connectorRoutesView(cfg) } });
+  }),
+  connectorRouteTest: wrap(async (req, res) => {
+    const p = principalOf(req); const b = (req.body || {}) as any;
+    const out = await testConnectorRoute(p.clientKey, { routeKey: b.routeKey, config: b.connectorRoutes ?? b.config, vars: b.vars });
+    res.json({ success: true, data: out });
+  }),
+  settingsRegistry: wrap(async (req, res) => {
+    const p = principalOf(req);
+    res.json({ success: true, data: await getSettingsRegistry("client", p.clientKey,
+      { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || "") || undefined, ip: ipOf(req) }) });
+  }),
+  updateSettingsRegistry: wrap(async (req, res) => {
+    const p = principalOf(req);
+    res.json({ success: true, data: await updateSettingsRegistry("client", p.clientKey, (req.body as any)?.values || {},
+      { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || (req.body as any)?.shopJwt || "") || undefined, ip: ipOf(req) }) });
+  }),
+  registryDraft: wrap(async (req, res) => {
+    res.json({ success: true, data: await getRegistryDraft("client", principalOf(req).clientKey) });
+  }),
+  saveRegistryDraft: wrap(async (req, res) => {
+    const p = principalOf(req);
+    res.json({ success: true, data: await saveRegistryDraft("client", p.clientKey, (req.body as any)?.values || {},
+      { actorType: "portal", actorId: p.userId, ip: ipOf(req) }) });
+  }),
+  clearRegistryDraft: wrap(async (req, res) => {
+    res.json({ success: true, data: await clearRegistryDraft("client", principalOf(req).clientKey) });
+  }),
+  memoryStorage: wrap(async (req, res) => {
+    res.json({ success: true, data: await memoryStorage(principalOf(req).clientKey) });
+  }),
   installSnippet: wrap(async (req, res) => res.json({ success: true, data: svc.installSnippet(principalOf(req).clientKey, baseUrlOf(req)) })),
 
   /** P-05 test simulator: shows exactly which chunks ground the answer.
@@ -126,9 +194,30 @@ export const PortalController = {
   inviteUser: wrap(async (req, res) => {
     const p = principalOf(req);
     const b = (req.body || {}) as any;
+    // Owner update: with a preset defaultPassword (and/or username) the user
+    // can sign in at once — no email/invite dependency. Without one, the
+    // classic invite-link flow is unchanged.
+    if (b.defaultPassword || b.password || b.username) {
+      const out = await createPortalUserWithPreset(p.clientKey, { ...b, role: b.role || "staff", invite: b.invite === true },
+        { actorType: "portal", actorId: p.userId, req });
+      res.status(201).json({ success: true, data: out });
+      return;
+    }
     const out = await createInvite(p.clientKey, String(b.email || ""), String(b.role || "staff"), b.name ? String(b.name) : undefined);
     void audit({ clientKey: p.clientKey, actorType: "portal", actorId: p.userId, action: "portal.user.invite", metadata: { email: normaliseEmail(b.email), role: b.role || "staff" }, ip: ipOf(req) });
     res.status(201).json({ success: true, data: { ...out, invitePath: out.inviteToken ? `/portal?invite=${out.inviteToken}` : null } });
+  }),
+  createUser: wrap(async (req, res) => {
+    const p = principalOf(req); const b = (req.body || {}) as any;
+    const out = await createPortalUserWithPreset(p.clientKey, { ...b, role: b.role || "staff" },
+      { actorType: "portal", actorId: p.userId, req });
+    res.status(201).json({ success: true, data: out });
+  }),
+  resetUserPassword: wrap(async (req, res) => {
+    const p = principalOf(req); const b = (req.body || {}) as any;
+    const out = await resetPortalUserPassword(p.clientKey, String(req.params.id), b.defaultPassword ?? b.password ?? b.newPassword,
+      { actorType: "portal", actorId: p.userId, req });
+    res.json({ success: true, data: out });
   }),
   updateUser: wrap(async (req, res) => {
     const p = principalOf(req);

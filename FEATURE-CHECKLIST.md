@@ -132,3 +132,22 @@ Gap (from frontend F-19 live test): Owner Portal audit read `GET /api/dev/memory
 |OA-02|GET /api/dev/memory/audit unchanged knowledge/memory-only (+clientKey)|owner-audit + v6-memory-website 74|Done|
 |OA-03|Frontend Owner audit (global + per-client) reads /api/dev/audit; no memory/audit reads left in frontend|grep + frontend tsc/lint/test:api 38|Done|
 Licence keys added in owner-audit fix: none. Tests: tsc clean; owner-audit 25; owner-model 51; v6-memory-website 74.
+
+## Owner update 17 Dec evening — backend half (no licence keys)
+Locked model preserved: Owner Portal wholly manages clients/features/cap/rate/domains; licence key mandatory at create (outsider new, insider parent), hashed; WebCraft push only status/billing/expiry/suspend, never features; domain required, clientID public. Errors classified `{success:false,code,message,messageBn}`.
+| # | Feature | Test | Status |
+|---|---|---|---|
+|OU-01|Portal user create without email-invite dependency: email and/or username + name + preset defaultPassword (editable, min length, scrypt-hashed), mustChangePassword=true; owner + portal-owner endpoints; client wizard owner preset; invite link remains optional|owner-update-17dec|Done|
+|OU-02|Suggested preset password (domain/client slug + date, e.g. Elite@17Dec26), suggestion only, never from licence key; owner + portal endpoints|owner-update-17dec|Done|
+|OU-03|Portal login (email or username) returns mustChangePassword; portal APIs blocked 403 MUST_CHANGE_PASSWORD except me/change-password/logout; change-password validates current, clears flag, revokes other sessions; owner reset to new preset; audit|owner-update-17dec|Done|
+|OU-04|Per-client connector route definitions stored: backendBaseUrl/websiteUrl, routes productList/productDetail/productSearch/categoryList/orderTrack/delivery/policy/faq/about/contact/sitemap + pagePatterns, method, auth header name + secret set-not-shown (encrypted), field mapping JSON paths; presets elite-store/generic-rest/knowledge-only/custom via API (owner+portal)|owner-update-17dec|Done|
+|OU-05|Test-route endpoint: SSRF guard, timeout, status/sampleKeys/count/sample, classified Bangla/English errors|owner-update-17dec|Done|
+|OU-06|Memory website fetch uses defined routes (API product/category entries via field mapping, price/stock stale-snapshot metadata only) + crawl seeded from page routes/patterns; no routes/no URL = classified explanation; knowledge-only/manual still works|owner-update-17dec|Done|
+|OU-07|Memory storage real view API (owner+portal): totals entries/documents/website sources/chunks/approx bytes, by source/status/category/language, last fetch run|owner-update-17dec|Done|
+|OU-08|Manual memory CRUD owner+portal: title/body/category/language/publish edit/delete + test retrieval (gaps filled: owner entries CRUD, category, publish alias)|owner-update-17dec|Done|
+|OU-09|Settings registry editable: platform (owner only) + per-client — AI provider/model/key secret, greeting/title/colour/language, support, gift fees, rate/cap defaults, channel toggles, connector routes, feature defaults; secrets set-not-shown + encrypted at rest, audit|owner-update-17dec|Done|
+|OU-10|Settings-master preserved in registry (site client read-only unless verified site ADMIN, write-through then); draft autosave server-side with secrets stripped|owner-update-17dec|Done|
+|OU-11|Additive migration (portal username/mustChangePassword/passwordChangedAt, knowledge category), README + API-CONTRACT + .env.example sync, tsc + new/existing suites + boot smoke, push chatbotBackend main + read-back SHA|run|Done|
+Licence keys added in owner update: none.
+
+Owner-update counts: 11 rows — 11 Done, 0 Partial, 0 Pending. Tests: owner-update-17dec 62 + smoke + cors 36 + v55 29 + v6-platform 77 + v6-settings 26 + v6-memory 74 + owner-model 51 + owner-audit 25 + licence-keys + v7 85; tsc clean; fresh Postgres all migrations incl 20261220000000 + production boot/health/owner-login smoke; env sync 175 keys README=.env.example. Frontend c799b4fe contract aligned exactly (defaultPassword, mustChangePassword, change-password, admin reset-password, connector test-route, config preset/routes/endpoints preserve, owner memory entries, portal settings catalog, dev logout revoke). Licence keys added: none.

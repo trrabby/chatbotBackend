@@ -106,3 +106,42 @@ export async function testRetrieval(clientKey: string, query: string, opts: { in
   });
   return { query, clientKey, grounded: chunks.length > 0, chunks };
 }
+
+/** Owner update: real storage view for one client — totals, breakdowns,
+ *  approximate bytes (entry bodies + chunk text actually stored), last run. */
+export async function memoryStorage(clientKey: string) {
+  const [entries, chunks, sources, runs] = await Promise.all([
+    db.knowledgeEntry.findMany({ where: { clientKey }, take: 5000, include: { _count: { select: { chunks: true } } } }).catch(() => []),
+    db.knowledgeChunk.findMany({ where: { clientKey }, take: 20000, select: { text: true } }).catch(() => []),
+    MemorySourceService.listSources(clientKey).catch(() => []),
+    MemorySourceService.listRuns(clientKey, 1).catch(() => []),
+  ]);
+  const bySource: Record<string, number> = {}; const byStatus: Record<string, number> = {};
+  const byCategory: Record<string, number> = {}; const byLanguage: Record<string, number> = {};
+  let bodyBytes = 0, documents = 0, websiteEntries = 0, manualEntries = 0;
+  for (const r of entries) {
+    const v = entryView(r);
+    bySource[r.sourceType || "manual"] = (bySource[r.sourceType || "manual"] || 0) + 1;
+    byStatus[r.status] = (byStatus[r.status] || 0) + 1;
+    byCategory[v.category || "uncategorised"] = (byCategory[v.category || "uncategorised"] || 0) + 1;
+    byLanguage[r.language || "auto"] = (byLanguage[r.language || "auto"] || 0) + 1;
+    bodyBytes += Buffer.byteLength(String(r.title || "") + String(r.body || ""), "utf8");
+    if (r.sourceType === "upload") documents++;
+    if (String(r.sourceType || "").startsWith("website")) websiteEntries++;
+    if (!r.sourceType || r.sourceType === "manual") manualEntries++;
+  }
+  const chunkBytes = chunks.reduce((a: number, c: any) => a + Buffer.byteLength(String(c.text || ""), "utf8"), 0);
+  return {
+    clientKey,
+    totals: {
+      entries: entries.length, documents, manualEntries, websiteEntries,
+      websiteSources: sources.length, chunks: chunks.length,
+      published: byStatus.published || 0, draft: byStatus.draft || 0, archived: byStatus.archived || 0,
+      approxBytes: bodyBytes + chunkBytes, bodyBytes, chunkBytes,
+      approxKb: Math.round((bodyBytes + chunkBytes) / 102.4) / 10,
+    },
+    bySource, byStatus, byCategory, byLanguage,
+    sources, lastFetchRun: runs[0] || null,
+    note: "approxBytes = stored entry title/body + chunk text bytes (embeddings/metadata excluded).",
+  };
+}

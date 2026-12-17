@@ -50,6 +50,13 @@ export interface ConnectorConfig {
   itemPath?: string;
   fieldMap?: Record<string, string>;
   timeoutMs?: number;
+  // Owner update (frontend c799b4fe): preset + full route editor state are
+  // preserved verbatim alongside the engine endpoints mirror.
+  preset?: string;
+  routes?: Record<string, { method?: string; path?: string }>;
+  backendBaseUrl?: string;
+  websiteUrl?: string;
+  pagePatterns?: string[];
 }
 
 const DEFAULTS: Record<Exclude<ConnectorType, "knowledge-only">, Required<Pick<ConnectorConfig, "endpoints" | "fieldMap">> & { listPath: string }> = {
@@ -79,6 +86,11 @@ export function normaliseConnectorConfig(raw: any): ConnectorConfig | null {
     itemPath: raw.itemPath ? String(raw.itemPath) : undefined,
     fieldMap: raw.fieldMap && typeof raw.fieldMap === "object" ? raw.fieldMap : undefined,
     timeoutMs: Number(raw.timeoutMs) > 0 ? Number(raw.timeoutMs) : undefined,
+    preset: raw.preset ? String(raw.preset) : undefined,
+    routes: raw.routes && typeof raw.routes === "object" ? raw.routes : undefined,
+    backendBaseUrl: raw.backendBaseUrl ? String(raw.backendBaseUrl).replace(/\/+$/, "") : undefined,
+    websiteUrl: raw.websiteUrl ? String(raw.websiteUrl).replace(/\/+$/, "") : undefined,
+    pagePatterns: Array.isArray(raw.pagePatterns) ? raw.pagePatterns.map(String) : undefined,
   };
 }
 
@@ -190,7 +202,16 @@ function resolved(cfg: ConnectorConfig) {
 
 export const ConnectorService = {
   async getConfig(clientKey: string): Promise<ConnectorConfig | null> {
-    return storedConnectorConfig(clientKey);
+    const legacy = await storedConnectorConfig(clientKey);
+    try {
+      const { loadConnectorRoutes, connectorRoutesView } = await import("./connector.routes-config");
+      const view: any = connectorRoutesView(await loadConnectorRoutes(clientKey));
+      if (view) return { ...(legacy || {}), ...view,
+        type: (legacy?.type || view.type) as ConnectorType,
+        baseUrl: legacy?.baseUrl || view.baseUrl,
+        endpoints: { ...(view.endpoints || {}), ...(legacy?.endpoints || {}) } } as ConnectorConfig;
+    } catch { /* legacy only */ }
+    return legacy;
   },
 
   /** Persist into ClientConfig.config.connector (merge — other config keys survive). */
@@ -205,6 +226,22 @@ export const ConnectorService = {
     if (!row) throw new AppError(404, `Unknown clientKey "${clientKey}". Provision the client first.`);
     const config = { ...((row.config && typeof row.config === "object" ? row.config : {}) as object), connector: cfg };
     await prisma.clientConfig.update({ where: { clientKey }, data: { config: config as any } });
+    // Keep the canonical route definitions in sync when the payload carries
+    // preset/routes (frontend editor) — memory fetch reads those.
+    if (cfg.preset || cfg.routes) {
+      try {
+        const { saveConnectorRoutes, connectorRoutesView } = await import("./connector.routes-config");
+        const saved = await saveConnectorRoutes(clientKey, {
+          preset: cfg.preset || "custom", backendBaseUrl: cfg.backendBaseUrl || cfg.baseUrl,
+          websiteUrl: cfg.websiteUrl, routes: cfg.routes || {}, pagePatterns: cfg.pagePatterns,
+          fieldMapping: { listPath: cfg.listPath, itemPath: cfg.itemPath, fields: cfg.fieldMap },
+          auth: { headerName: cfg.authHeader, envName: cfg.authEnv }, timeoutMs: cfg.timeoutMs,
+        });
+        return { ...cfg, ...(connectorRoutesView(saved) as any), type: cfg.type } as ConnectorConfig;
+      } catch (e: any) {
+        if (e?.status && e.status < 500) throw e;
+      }
+    }
     return cfg;
   },
 

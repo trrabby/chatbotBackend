@@ -119,13 +119,23 @@ export const __resetLoginGuard = (): void => attempts.clear();
 const secretKey = (): string => { const e = env(); return e.secret || createHash("sha256").update(`chatbot-dev|${e.user}|${e.hash || e.plain}`).digest("hex"); };
 const b64 = (s: string) => Buffer.from(s).toString("base64url");
 const sign = (body: string) => createHmac("sha256", secretKey()).update(body).digest("base64url");
+const revokedTokenHashes = new Set<string>();
+const tokenHash = (t: string): string => createHash("sha256").update(String(t)).digest("hex");
+/** Owner update: POST /api/dev/logout revokes the presented session token
+ *  (in-memory denylist; tokens are short-lived and single-operator). */
+export const revokeDeveloperToken = (token: string): boolean => {
+  if (!token || !verifyDeveloperToken(token)) return false;
+  revokedTokenHashes.add(tokenHash(token));
+  if (revokedTokenHashes.size > 5000) revokedTokenHashes.clear();
+  return true;
+};
 export const signDeveloperToken = (now = Date.now()): { token: string; expiresAt: number } => {
   const e = env(); const expiresAt = now + e.ttlMs;
-  const body = b64(JSON.stringify({ sub: e.user, iat: now, exp: expiresAt, v: 1 }));
+  const body = b64(JSON.stringify({ sub: e.user, iat: now, exp: expiresAt, v: 1, jti: randomBytes(12).toString("base64url") }));
   return { token: `${body}.${sign(body)}`, expiresAt };
 };
 export const verifyDeveloperToken = (token: string, now = Date.now()): { sub: string; exp: number } | null => {
-  if (!developerEnabled() || !token) return null;
+  if (!developerEnabled() || !token || revokedTokenHashes.has(tokenHash(token))) return null;
   const [body, sig] = String(token).split(".");
   if (!body || !sig) return null;
   const want = sign(body);
