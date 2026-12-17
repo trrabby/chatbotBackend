@@ -205,3 +205,26 @@ v55 29 + v6-platform 77 + v6-settings 26 + v6-memory 74 + v7 85 +
 v54-license + startup-diagnostics + url-naming 11 + dev-login 26; tsc clean;
 widget 6.1.0 rebuilt (orbit classes in bundle); env sync 192 keys.
 Licence keys added: none.
+
+## Answering process — backend (17 Dec 2026, no licence keys)
+Owner-locked: human problem → AI core words/entities + core product/search
+queries → saved quick index (memory+product+FAQ) → ALL matched saved data →
+AI unified answer. NO hardcoded/preset answer wording; stored answer only on
+matched stored FAQ; learning into FAQ after accuracy/time thresholds.
+Additions: clarifying-question confidence gate, expired-FAQ refresh,
+approval default ON, thumbs feedback → accuracy, Banglish synonym memory.
+| # | Feature | Test | Status |
+|---|---|---|---|
+|AP-01|Pipeline module: FAQ exact/semantic high-confidence match first (freshness/expiry; live price/stock/order facts re-fetched via routes/connector or downgraded to pipeline, never stale)|answering-process|Done|
+|AP-02|AI query extraction: core words, entities, multiple BN/EN/Banglish search queries, synonym suggestions; keyword fallback on no-AI/failure|answering-process|Done|
+|AP-03|Multi-query saved-index search: memory chunks + product index + FAQ merged/deduped/ranked, context items+chars capped; live route facts + live product revalidation|answering-process|Done|
+|AP-04|AI unified grounded answer (no invented facts, internal citations stored, cards/actions preserved); template-first informational/problem/product paths replaced; deterministic only money/order/security steps|answering-process+smoke+v49|Done|
+|AP-05|Learning log Q/A/sources/queries/confidence/feedback; candidate FAQ promotion by repeats+age+confidence+accuracy thresholds; approval required default ON (auto only when OFF)|answering-process|Done|
+|AP-06|FAQ CRUD owner+portal: list/get/create/edit/delete/disable/enable/approve/reject, expiry+revalidation fields, stale/expired refresh with new timestamp|answering-process|Done|
+|AP-07|Confidence gate: low match confidence → AI asks ONE clarifying question instead of guessing (answering_clarify_enabled/threshold)|answering-process|Done|
+|AP-08|Thumbs up/down POST /api/chat/feedback (answerLogId from chat reply) feeding accuracy used in promotion; synonym suggestion can ride feedback|answering-process|Done|
+|AP-09|Banglish synonym memory per client: seeded dam=price/ase=available/…, editable owner+portal API, applied in extraction/search/FAQ matching; learned suggestions candidate until approved|answering-process|Done|
+|AP-10|Settings answering_* (20 keys) in registry section "answering", platform+client, defaults+validation, platform inheritance|answering-process+settings-email-own|Done|
+|AP-11|Prisma FaqEntry+AnswerLearningLog+SynonymEntry, additive migration 20261221000000, in-memory fallback when DB/tables unavailable|prisma validate+answering-process|Done|
+|AP-12|README answering diagram (easy words) + API-CONTRACT; chat reply answerLogId/feedbackId/faqEntryId/answering meta (message+stream)|inspect|Done|
+Licence keys added in answering-process round: none.

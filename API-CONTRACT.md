@@ -263,3 +263,40 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   lead sends `query` with chat action `{type:"lead",presetId}` — server
   asks name+phone/email (optional, never blocks) and the existing
   value-first capture saves the lead with source `preset:<id>`.
+
+## Answering process / FAQ / learning / synonyms (17 Dec 2026, no licence keys)
+
+Chat reply additions (message + stream meta/done): `answerLogId` and
+`feedbackId` (same id, for thumbs), `faqEntryId`, and
+`answering: { kind: "faq"|"answer"|"clarify", confidence, faqEntryId?, staleFaqRefreshed? }`.
+`kind:"clarify"` = one clarifying question, no product cards.
+
+- `POST /api/chat/feedback` (public guard; `clientKey` header/body):
+  `{ sessionId?, logId?, faqEntryId?, rating: "up"|"down",
+     synonymSuggestion?: {term, canonical} }` →
+  `{ log, faq, accuracy, promotion, synonymSuggestions }`.
+- Owner (`/api/dev/clients/:id/...`, developer auth) and Portal
+  (`/api/portal/...`, portal auth, staff writes):
+  `GET answering` (summary + effective settings + settingDefs),
+  `GET/POST faq`, `GET/PATCH/PUT/DELETE faq/:faqId`,
+  `POST faq/:faqId/approve|reject|disable|enable`,
+  `GET learning-logs`, `GET/POST synonyms`,
+  `PATCH/PUT/DELETE synonyms/:synId`,
+  `POST synonyms/:synId/approve|reject|disable`.
+  FAQ body: `{question, answer, language?, status?, expiresAt?,
+  revalidateAt?, sources?, liveFacts?}`; list filters `?status&search&limit`.
+  FAQ view adds `expired`, `staleReason`, `promotionReady`,
+  `promotionReasons`, feedback counts, `useCount`.
+  Synonym body: `{term, canonical, language?, status?}`.
+- Settings registry section `answering` (platform + client):
+  `answering_enabled`, `answering_faq_enabled`,
+  `answering_faq_semantic_enabled`, `answering_faq_match_threshold`,
+  `answering_ai_extraction_enabled`, `answering_max_queries`,
+  `answering_max_context_items`, `answering_max_context_chars`,
+  `answering_live_revalidation_enabled`, `answering_faq_revalidate_hours`,
+  `answering_faq_ttl_days`, `answering_learning_enabled`,
+  `answering_learning_min_repeats`, `answering_learning_min_age_hours`,
+  `answering_learning_min_confidence`, `answering_learning_min_accuracy`,
+  `answering_clarify_enabled`, `answering_clarify_threshold`,
+  `answering_synonym_learning_enabled`,
+  `answering_learning_approval_required` (default ON).

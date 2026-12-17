@@ -33,6 +33,9 @@ import { FEATURE_CATALOG, SETTINGS_CATALOG } from "../Developer/dev.catalog";
 import { MESSAGE_CAP_KEY } from "../License/license.effective";
 import { invalidateLicenseCache } from "../License/license.service";
 import {
+  ANSWERING_DEFAULTS, ANSWERING_SETTING_DEFS, answeringValueError, invalidateAnsweringSettings,
+} from "../Answering/answering.settings";
+import {
   PRESET_LINES_KEY, defaultPresetLines,
   parseStoredPresetLines, validatePresetLines,
 } from "../Presets/preset-lines";
@@ -79,8 +82,15 @@ const CHATBOT_ENTRIES: RegistryEntryDef[] = SETTING_KEYS.map((d) => {
     help: m?.help || "", options: m?.options,
   };
 });
+const ANSWERING_ENTRIES: RegistryEntryDef[] = ANSWERING_SETTING_DEFS.map((d) => ({
+  key: d.key, label: d.label, labelBn: d.labelBn, group: "Answering & learning",
+  type: d.type, scopes: ["platform", "client"] as RegistryScope[], secret: false,
+  help: d.help,
+  defaultValue: ANSWERING_DEFAULTS[d.field],
+}));
 export const REGISTRY_ENTRIES: RegistryEntryDef[] = [
   ...CHATBOT_ENTRIES,
+  ...ANSWERING_ENTRIES,
   { key: "chatbot_whatsapp_enabled", label: "WhatsApp replies", group: "Channels", type: "boolean", scopes: ["platform", "client"], secret: false, help: "Answer WhatsApp messages (also needs the whatsappChannel licence feature)." },
   { key: "platform_default_monthly_cap", label: "Default monthly message cap", group: "Defaults", type: "number", scopes: ["platform"], secret: false, help: "Applied to new clients when the wizard cap is left blank. Blank = unlimited." },
   { key: "platform_default_rate_limit", label: "Default rate limit (per minute)", group: "Defaults", type: "number", scopes: ["platform"], secret: false, help: "Applied to new clients when the wizard rate is left blank." },
@@ -128,6 +138,7 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   { id: "limits", label: "Limits & defaults", labelBn: "সীমা ও ডিফল্ট", descriptionBn: "মাসিক সীমা, রেট লিমিট ও নতুন ক্লায়েন্টের ডিফল্ট।", description: "Monthly cap, rate limit and new-client defaults.", groups: ["Client limits", "Defaults"], scopes: ["platform", "client"] },
   { id: "connector", label: "Connector routes", labelBn: "কানেক্টর রুট", descriptionBn: "প্রতি ক্লায়েন্টের ব্যাকএন্ড/ওয়েবসাইট রুট ও ফিল্ড ম্যাপিং।", description: "Per-client backend/website route definitions and field mapping.", groups: ["Connector"], scopes: ["client"], test: "webhook" },
   { id: "email", label: "Email / SMTP & notifications", labelBn: "ইমেইল / SMTP ও নোটিফিকেশন", descriptionBn: "প্ল্যাটফর্ম SMTP সার্ভার ও আমন্ত্রণ/লিড/অ্যালার্ট ইমেইল।", description: "Platform SMTP server plus invite/lead/alert notification emails and toggles.", groups: ["Email / SMTP", "Notifications"], scopes: ["platform", "client"], test: "email" },
+  { id: "answering", label: "Answering & learning", labelBn: "উত্তর ও শেখা", descriptionBn: "সমস্যা → মূল শব্দ/কোয়েরি → সেভ করা ইনডেক্স → একীভূত উত্তর; FAQ, শেখার সীমা, স্পষ্টীকরণ ও লাইভ যাচাই।", description: "Problem → core words/queries → saved index → unified answer; FAQ reuse, learning thresholds, clarifying gate and live revalidation.", groups: ["Answering & learning"], scopes: ["platform", "client"] },
   { id: "advanced", label: "Advanced", labelBn: "অ্যাডভান্সড", descriptionBn: "উপরের বিভাগগুলোতে যা নেই।", description: "Anything not covered by the sections above.", groups: ["Advanced"], scopes: ["platform", "client"] },
 ];
 export const sectionOfEntry = (def: RegistryEntryDef): string =>
@@ -146,6 +157,7 @@ export function validateRegistryValues(values: Record<string, unknown>): void {
     if (v === null || v === undefined || v === "") continue; // blank = clear/keep-secret
     const bad = (why: string) => { throw new ClassifiedError(400, `${def.label} (${k}): ${why}`, "SETTINGS_VALUE_INVALID"); };
     if (k === PRESET_LINES_KEY) { validatePresetLines(v); continue; }
+    if (k.startsWith("answering_")) { const err = answeringValueError(k, v); if (err) bad(err); continue; }
     if (def.type === "email" || /(^|_)email$/.test(k)) { if (!EMAIL_RE.test(String(v).trim())) bad("enter a valid email address."); }
     else if (k === "smtp_port") { const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 65535) bad("port must be a whole number 1–65535 (587 or 465)."); }
     else if (def.type === "number") { const n = Number(v); if (!Number.isFinite(n) || n < 0) bad("enter a number from 0 up (blank = unlimited/default)."); }
@@ -222,7 +234,8 @@ export async function getSettingsRegistry(scope: RegistryScope, clientKey?: stri
         if (!parsed) source = "default";
       }
     } else {
-      const stored = rows[def.key];
+      const inherited = scope === "client" && rows[def.key] === undefined ? platformRows[def.key] : undefined;
+      const stored = rows[def.key] !== undefined ? rows[def.key] : inherited;
       isSet = stored !== undefined && plainValue(stored) !== "";
       const raw = plainValue(stored);
       value = def.secret ? undefined
@@ -231,7 +244,7 @@ export async function getSettingsRegistry(scope: RegistryScope, clientKey?: stri
         : def.type === "number" ? (raw === "" ? null : Number(raw))
         : def.type === "json" ? (() => { try { return raw ? JSON.parse(raw) : null; } catch { return raw; } })()
         : raw;
-      source = stored !== undefined ? scope : "default";
+      source = rows[def.key] !== undefined ? scope : inherited !== undefined ? "platform" : "default";
     }
     const siteLocked = scope === "client" && CHATBOT_KEY_SET.has(def.key) && connection && !connection.editable;
     const portalSecret = actor?.actorType === "portal" && def.secret;
@@ -355,6 +368,7 @@ export async function updateSettingsRegistry(
     }
   }
   invalidateSettingsCache(scope === "client" ? scopeKey : undefined);
+  invalidateAnsweringSettings(scope === "client" ? scopeKey : undefined);
   if (scope === "client") invalidateClientOverrides(scopeKey);
   void audit({ clientKey: scope === "client" ? scopeKey : null, actorType: actor.actorType as any,
     actorId: actor.actorId || null, action: "settings.registry.update",
@@ -500,6 +514,7 @@ export async function resetSettingsSection(scope: RegistryScope, clientKey: stri
     } catch { /* rows above are the source of truth */ }
   }
   invalidateSettingsCache(scope === "client" ? scopeKey : undefined);
+  invalidateAnsweringSettings(scope === "client" ? scopeKey : undefined);
   if (scope === "client") invalidateClientOverrides(scopeKey);
   void audit({ clientKey: scope === "client" ? scopeKey : null, actorType: actor.actorType as any,
     actorId: actor.actorId || null, action: "settings.registry.reset",

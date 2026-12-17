@@ -1061,6 +1061,76 @@ list turns presets off. Edit via Owner Console
 the widget reads enabled presets from `GET /api/license/public-config`.
 Full shapes: API-CONTRACT.md. Licence keys added: **none**.
 
+## Answering process — how the bot answers (owner-locked, 17 Dec 2026)
+
+No preset/hardcoded answer wording. Every informational, problem or
+product question runs the same process:
+
+```
+Customer tells a human problem / asks a question (Bangla / English / Banglish)
+        |
+        v
+1. Saved FAQ check — is this the SAME question as a stored FAQ question?
+   (exact, or meaning-match above the confidence threshold, still fresh,
+    live facts re-checked) ---- YES ---> stored answer is reused
+        | NO / stale / expired
+        v
+2. AI reads the problem and makes CORE WORDS + entities + several
+   core product/search queries (keyword fallback if AI is off/fails;
+   Banglish synonyms applied, e.g. dam = price, ase = available)
+        |
+        v
+3. Those queries search the SAVED QUICK INDEX together:
+   memory chunks + product index + FAQ  (merged, deduped, ranked, capped)
+   + live route/connector facts for changing data (price/stock/delivery)
+        |
+        v
+4. ALL matched saved data goes back to the AI
+        |
+        v
+5. AI writes ONE unified answer from that data only (no invented facts;
+   product cards/actions stay; sources are stored internally)
+        |
+        +-- match confidence too low? -> AI asks ONE clarifying question
+        |                                instead of guessing
+        v
+6. Learning: the Q/A is logged. When the same question repeats enough,
+   is old enough, and accuracy (thumbs up/down + confidence) is high
+   enough, it becomes a candidate FAQ. Approval is ON by default:
+   owner/client approves before it goes live. Then most answers come
+   from FAQ — and a NEW question always runs steps 2-5 again.
+```
+
+Rules that never break:
+
+- A stored answer is reused **only** on a matched stored question.
+- Price/stock/order/delivery facts are **never reused stale**: a stored
+  answer containing them is re-fetched live (connector routes / shop)
+  and verified, or the full process runs and refreshes the FAQ entry
+  (answer + expiry + validation time).
+- Expired FAQ is never reused; the pipeline re-runs and refreshes it.
+- Deterministic wording remains only inside money/order/security steps
+  (cart, order, gift, lead capture, tracking verification) — never as
+  informational answers.
+- Thumbs up/down (`POST /api/chat/feedback`, using `answerLogId` from
+  the chat reply) feeds the accuracy score used for FAQ promotion.
+- Banglish synonym memory is per client, seeded (dam=price, ase=available,
+  nai=unavailable, kinbo=buy, ferot=return, …), editable in Owner Console
+  and Client Portal; learned suggestions wait as candidates until approved.
+- All thresholds/toggles are settings (`answering_*`, Settings →
+  "Answering & learning" section, platform + per client). No licence keys.
+
+Owner API: `GET/POST /api/dev/clients/:id/faq`, `PATCH/DELETE
+/api/dev/clients/:id/faq/:faqId`, `POST .../faq/:faqId/approve|reject|
+disable|enable`, `GET .../learning-logs`, `GET/POST .../synonyms`,
+`PATCH/DELETE .../synonyms/:synId`, `POST .../synonyms/:synId/approve|
+reject|disable`, `GET .../answering` (summary + effective settings).
+Portal API mirrors it at `/api/portal/faq`, `/api/portal/learning-logs`,
+`/api/portal/synonyms`, `/api/portal/answering` (staff writes, viewer reads).
+Chat replies carry `answerLogId`/`feedbackId`, `faqEntryId` and
+`answering: {kind: faq|answer|clarify, confidence}` for the frontend
+thumbs buttons. Tests: `npm run test:answering`.
+
 ## ENV KEYS (complete)
 
 Every key in `.env.example` appears in the tables below and vice versa

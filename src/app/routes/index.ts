@@ -20,6 +20,7 @@ import { PublicConfigRoutes, SettingsAdminRoutes } from "../modules/Settings/set
 import { SetupRoutes } from "../modules/Setup/setup.route";
 import { ChannelsRoutes } from "../modules/Channels/channels.route";
 import { ConnectorRoutes } from "../modules/Connector/connector.route";
+import { FeedbackRoutes } from "../modules/Answering/answering.controller";
 const router = Router();
 // V6 T-03: every public, clientKey-bearing surface passes the domain
 // allowlist + rate-limit guard first (webhooks/admin/portal/platform have
@@ -30,6 +31,7 @@ router.use("/chat", publicClientGuard, ChatRoutes);
 router.use("/chat", ImageSearchRoutes); // POST /api/chat/image-search (V2) — guard already ran above for /chat/*
 router.use("/knowledge", publicClientGuard, KnowledgeRoutes);
 router.use("/license", publicClientGuard, LicenseRoutes);
+router.use("/chat", FeedbackRoutes); // POST /api/chat/feedback (thumbs → learning accuracy) — guard already ran above
 router.use("/chat", StockChatRoutes); // POST /api/chat/stock-alerts (V3) — guard already ran above
 router.use("/internal", InternalLicenseRoutes); // V5.4: POST /api/internal/license-sync (WebCraft → chatbot licence push, same contract as the store)
 router.use("/portal", PortalRoutes); // V6 P-01..P-05: client portal (login/SSO/dashboard/leads/conversations/unanswered/settings/knowledge/test-bot/channels)

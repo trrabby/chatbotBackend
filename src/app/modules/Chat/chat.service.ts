@@ -17,7 +17,6 @@ import { parseContact } from "../StockAlerts/stockalerts";
 import { isVerified, phoneVerificationAttemptedButUnavailable, phoneVerificationUnavailable } from "../Verification/verification";
 import { detectIntent, extractAmount, extractOrderNumber, extractProductFilters, isConversationalQuery, isHealthProblem, isPriceQuestion, looksLikeClarifyingQuestion, parseBuyTarget, parseProductInfo, plausibleProductQuery, stripSearchFiller, usefulnessProductQuery } from "./chat.intent";
 import { LISTING_FETCH_LIMIT, clearListing, nextListingBatch, startListing } from "./listing";
-import { HEALTH_DISCLAIMER, SolutionService } from "../Solution/solution.service";
 import { SessionMemoryService, renderMemory, SessionMemory } from "./session.memory";
 // V4 modules
 import { ContactService } from "../Contact/contact.service";
@@ -28,14 +27,18 @@ import { isLeadDecline, parseLeadDetails } from "../Leads/leads";
 import { MenuAction, menuFor } from "../Menu/menu";
 import { ReviewsService } from "../Reviews/reviews.service";
 import { SettingsService } from "../Settings/settings.service";
-import { knowledgeFacts, retrieveKnowledge } from "../KnowledgeBase/knowledgebase.service";
 import { ShoppingResult, ShoppingService } from "../Shopping/shopping.service";
+import { runAnswering, type AnsweringResult } from "../Answering/answering.pipeline";
 export interface ChatReply { sessionId: string; reply: string; intent: string; language: Lang; products: ShopProduct[]; recommendations: ShopProduct[]; sources: SourceLink[]; quickReplies: string[];
   /** V4: tap-to-shop menu actions for this reply (widget buttons / Messenger quick replies). */
   actions: MenuAction[]; /** V4: cart snapshot after a shopping action. */ cart?: ShoppingResult["cart"];
   /** V5.2: the product listing behind this reply has MORE pages — the
    *  widget renders its "See more" button; typed "see more" works too. */
-  hasMore?: boolean }
+  hasMore?: boolean;
+  /** Answering process: learning-log id for thumbs feedback
+   *  (POST /api/chat/feedback {logId, rating:"up"|"down"}). */
+  answerLogId?: string; feedbackId?: string; faqEntryId?: string;
+  answering?: { kind: string; confidence: number; faqEntryId?: string; staleFaqRefreshed?: boolean } }
 export interface ChatInput { sessionId?: string; visitorId?: string; message: string; area?: "inside" | "outside"; subtotal?: number; shopJwt?: string; phone?: string; orderNumber?: string; language?: Lang;
   /** V4 */ channel?: "web" | "messenger"; action?: { type: "add_to_cart" | "apply_coupon" | "product_details" | "see_more" | "track_shipment" | "track_order" | "offers" | "shipping" | "gift" | "support" | "browse" | "menu" | "about" | "lead"; productId?: string; variantId?: number; quantity?: number; code?: string; presetId?: string;
   /** V4.3: guest cart items for coupon eligibility (guests have no shop cart). */
@@ -225,7 +228,7 @@ export function productFacts(p: ShopProduct, detail?: ShopProduct | null, review
  * summary, and the usefulness text (DB cache → web, via KnowledgeService)
  * — then the AI words them (fix 1); the fallback lists the same facts.
  */
-async function composeProductDetails(clientKey: string, product: ShopProduct, lang: Lang, message: string, ctx?: AiCtx): Promise<string> {
+async function productDetailsContext(clientKey: string, product: ShopProduct, lang: Lang) {
   const detail = (product.slug ? await ShopConnectorService.productBySlug(product.slug).catch(() => null) : null)
     || (product.id ? await ShopConnectorService.productById(product.id).catch(() => null) : null)
     || product;
@@ -233,6 +236,10 @@ async function composeProductDetails(clientKey: string, product: ShopProduct, la
   const use = await KnowledgeService.getUsefulness(clientKey, detail.name).catch(() => null);
   const facts = productFacts(product, detail, reviews, use?.found ? use.summary : undefined);
   const fallback = `${txt(lang, `Here are the details for ${detail.name}:`, `${detail.name}-এর বিবরণ:`)}\n${facts.split("\n").slice(1).join("\n")}`;
+  return { detail, facts, fallback };
+}
+async function composeProductDetails(clientKey: string, product: ShopProduct, lang: Lang, message: string, ctx?: AiCtx): Promise<string> {
+  const { facts, fallback } = await productDetailsContext(clientKey, product, lang);
   return aiCompose(lang, message, facts, fallback, ctx);
 }
 /**
@@ -296,7 +303,8 @@ async function persist(sessionId: string | undefined, clientKey: string, visitor
       // already exists — no migration), so transcripts keep WHICH message
       // was replied to, not just the follow-up text.
       { sessionId: session.id, role: "user", content: userMsg, ...(replyTo ? { metadata: { replyTo } } : {}) },
-      { sessionId: session.id, role: "assistant", content: reply.reply, intent: reply.intent } ] });
+      { sessionId: session.id, role: "assistant", content: reply.reply, intent: reply.intent,
+        ...(reply.answerLogId ? { metadata: { answerLogId: reply.answerLogId, faqEntryId: reply.faqEntryId || null, answering: reply.answering || null } } : {}) } ] });
     return session.id;
   } catch { return sessionId || "ephemeral-session"; }
 }
@@ -354,6 +362,43 @@ export const ChatService = {
       memoryText: renderMemory(mem),
       ownerInstructions: resolved?.aiInstructions || "",
       replyTo,
+    };
+    // ── ANSWERING PROCESS (owner-locked): informational / problem /
+    // product questions run problem → AI core words+queries → saved
+    // quick index (memory+product+FAQ) → ALL matched data → AI unified
+    // answer. Stored FAQ answer only on a matched stored question;
+    // low confidence → one clarifying question. Money/order/security
+    // flows (cart/order/gift/lead/tracking steps) never enter it.
+    let answeringLogId: string | undefined;
+    let answeringFaqId: string | undefined;
+    let answeringMeta: ChatReply["answering"];
+    let verifiedUserCache: boolean | undefined;
+    const pipelineAnswer = async (opts: {
+      extraFacts?: string; knownProducts?: ShopProduct[]; skipFaq?: boolean; fallbackReply?: string;
+    } = {}): Promise<AnsweringResult | null> => {
+      try {
+        if (verifiedUserCache === undefined)
+          verifiedUserCache = input.verifiedUser === true
+            || (input.shopJwt ? !!(await SettingsService.verifyShopUser(input.shopJwt).catch(() => null)) : false);
+        const result = await runAnswering({
+          clientKey, message: input.message, lang, intent: String(intent),
+          sessionId: input.sessionId, history: aiCtx.history,
+          memoryText: aiCtx.memoryText, ownerInstructions: aiCtx.ownerInstructions,
+          replyTo, verifiedUser: verifiedUserCache,
+          extraFacts: opts.extraFacts, knownProducts: opts.knownProducts, skipFaq: opts.skipFaq, fallbackReply: opts.fallbackReply,
+        });
+        if (result.kind !== "none") {
+          reply = result.reply;
+          if (result.products.length) products = result.products;
+          else if (opts.knownProducts?.length && result.kind !== "clarify") products = opts.knownProducts;
+          if (result.sources.length) sources = result.sources;
+          answeringLogId = result.learningLogId;
+          answeringFaqId = result.faqEntryId;
+          answeringMeta = { kind: result.kind, confidence: result.confidence,
+            faqEntryId: result.faqEntryId, staleFaqRefreshed: result.staleFaqRefreshed };
+        }
+        return result;
+      } catch { return null; }
     };
     // V4.7 guard: a "product search" whose text is ALL filler (the search
     // regexes stripped the nouns, e.g. "give me products") is a browse
@@ -536,8 +581,10 @@ export const ChatService = {
         || (await ShopConnectorService.searchProducts(input.message.replace(/^tell me about\s*/i, "")).catch(() => [] as ShopProduct[]))[0];
       if (product) {
         rememberViewedProduct(sessionKey, product);
-        reply = await composeProductDetails(clientKey, product, lang, input.message, aiCtx);
-        products = [product]; handledByFlow = true; replyIntent = "product_details";
+        const dc = await productDetailsContext(clientKey, product, lang);
+        const res = await pipelineAnswer({ extraFacts: dc.facts, knownProducts: [dc.detail], fallbackReply: dc.fallback });
+        if (!res || res.kind === "none") reply = await aiCompose(lang, input.message, dc.facts, dc.fallback, aiCtx);
+        products = [dc.detail]; handledByFlow = true; replyIntent = "product_details";
       }
     }
     // V5.2: the widget's "See more" button — the NEXT page of the current
@@ -630,7 +677,8 @@ export const ChatService = {
       // V4.6 (fix 1): AI composes the greeting from shop facts when an AI
       // is configured; the familiar template is the fallback.
       const { facts } = await shopFactsForAi();
-      reply = await aiCompose(lang, input.message, facts, txt(lang,
+      const res = await pipelineAnswer({ extraFacts: facts, fallbackReply: txt(lang, "Hello! I can help you find products, check shipping costs, track a shipment or a verified order, or explain what a product is good for. What are you looking for?", "হ্যালো! আমি পণ্য খুঁজতে, শিপিং খরচ জানতে, পার্সেল বা যাচাই করা অর্ডার ট্র্যাক করতে এবং পণ্য কী কাজে লাগে তা জানাতে সাহায্য করতে পারি। আপনি কী খুঁজছেন?") });
+      if (!res || res.kind === "none") reply = await aiCompose(lang, input.message, facts, txt(lang,
         "Hello! I can help you find products, check shipping costs, track a shipment or a verified order, or explain what a product is good for. What are you looking for?",
         "হ্যালো! আমি পণ্য খুঁজতে, শিপিং খরচ জানতে, পার্সেল বা যাচাই করা অর্ডার ট্র্যাক করতে এবং পণ্য কী কাজে লাগে তা জানাতে সাহায্য করতে পারি। আপনি কী খুঁজছেন?"), aiCtx);
     }
@@ -643,7 +691,9 @@ export const ChatService = {
       // point at the shop's contact page and offer optional lead capture.
       const contacts = await ContactService.getContacts().catch(() => ({} as SupportContacts));
       if (hasAnyContact(contacts)) {
-        reply = await aiCompose(lang, input.message, contactFacts(contacts), formatContactReply(contacts, lang), aiCtx);
+        const res = await pipelineAnswer({ extraFacts: contactFacts(contacts), fallbackReply: formatContactReply(contacts, lang) });
+        if (!res || res.kind === "none")
+          reply = await aiCompose(lang, input.message, contactFacts(contacts), formatContactReply(contacts, lang), aiCtx);
       } else if (leadCaptureEnabled) {
         LeadsService.setPendingLeadAsk(sessionKey, { productInterest: undefined, channel, source: "support" });
         reply = txt(lang,
@@ -780,11 +830,14 @@ export const ChatService = {
         q.freeShipping ? "Free shipping applies at this order value." : "",
         q.codExtra ? `Cash-on-delivery adds ${money(q.codExtra)}.` : "",
       ].filter(Boolean).join("\n");
-      reply = await aiCompose(lang, input.message, facts, fallback, aiCtx);
+      const res = await pipelineAnswer({ extraFacts: facts, fallbackReply: fallback });
+      if (!res || res.kind === "none") reply = await aiCompose(lang, input.message, facts, fallback, aiCtx);
     }
     else if (intent === "return_policy") {
       const policy = await ShopConnectorService.returnPolicy();
-      reply = await aiCompose(lang, input.message, `The shop's return / refund / exchange policy (verbatim — do not add terms that are not here):\n${policy}`, policy, aiCtx);
+      const facts = `The shop's return / refund / exchange policy (verbatim — do not add terms that are not here):\n${policy}`;
+      const res = await pipelineAnswer({ extraFacts: facts, fallbackReply: policy });
+      if (!res || res.kind === "none") reply = await aiCompose(lang, input.message, facts, policy, aiCtx);
     }
     else if (intent === "cart_help") {
       const total = input.subtotal ?? extractAmount(input.message);
@@ -836,8 +889,8 @@ export const ChatService = {
           "কুপন কোড আছে? আমাকে পাঠান, আমি এখনই শপে যাচাই করে দিচ্ছি — কোড আপনার কার্টের বিপরীতে যাচাই হয়, তাই এখানে তালিকা দেখানো যায় না।"));
       }
       const fallback = parts.join("\n");
-      // V4.6 (fix 1): AI composes from the schedule facts; dates verbatim.
-      reply = await aiCompose(lang, input.message, factLines.join("\n"), fallback, aiCtx);
+      const res = await pipelineAnswer({ extraFacts: factLines.join("\n"), fallbackReply: fallback });
+      if (!res || res.kind === "none") reply = await aiCompose(lang, input.message, factLines.join("\n"), fallback, aiCtx);
     }
     else if (intent === "add_to_cart") {
       // V4 text form of the product-card button: "add <product> to cart".
@@ -916,7 +969,9 @@ export const ChatService = {
           d.pros.length ? `Things customers liked (their own words): ${d.pros.map(p => `"${p}"`).join("; ")}.` : "",
           d.cons.length ? `Things customers criticised (their own words): ${d.cons.map(p => `"${p}"`).join("; ")}.` : "",
         ].filter(Boolean).join("\n");
-        reply = await aiCompose(lang, input.message, facts, r.reply, aiCtx);
+        const res = await pipelineAnswer({ extraFacts: facts, knownProducts: r.product ? [r.product] : [], fallbackReply: r.reply });
+        if (!res || res.kind === "none") reply = await aiCompose(lang, input.message, facts, r.reply, aiCtx);
+        if (r.product) products = [r.product];
       } else reply = r.reply;
     }
     else if (intent === "see_more") {
@@ -949,7 +1004,10 @@ export const ChatService = {
       // Before V4.5 the same products were ALSO printed as a text bullet
       // list, so customers saw every product twice.
       const catLine = categories.length ? `\n${txt(lang, "Categories", "ক্যাটাগরি")}: ${categories.join(", ")}` : "";
-      const ai = await aiConverse(lang, input.message, facts, aiCtx);
+      const browseRes = products.length || categories.length
+        ? await pipelineAnswer({ extraFacts: facts, knownProducts: products.slice(0, 5), fallbackReply: txt(lang, "Here's a look at what we have — tap a product for details, or tell me a category or product name and I'll narrow it down.", "আমাদের পণ্যগুলো দেখুন — কোনো পণ্যে চাপ দিলে বিবরণ পাবেন, অথবা ক্যাটাগরি বা পণ্যের নাম বললে আমি খুঁজে দেব।") }) : null;
+      const ai = browseRes && browseRes.kind !== "none" ? browseRes.reply : await aiConverse(lang, input.message, facts, aiCtx);
+      if (browseRes && browseRes.kind !== "none") { products = page.batch; listingHasMore = page.hasMore; }
       if (products.length) {
         reply = `${ai || txt(lang, "Here's a look at what we have — tap a product for details, or tell me a category or product name and I'll narrow it down.", "আমাদের পণ্যগুলো দেখুন — কোনো পণ্যে চাপ দিলে বিবরণ পাবেন, অথবা ক্যাটাগরি বা পণ্যের নাম বললে আমি খুঁজে দেব।")}${catLine}`;
       } else if (categories.length) {
@@ -964,23 +1022,20 @@ export const ChatService = {
       // about what it is and what it can do (AI-written when available).
       // V6 K-04: client knowledge first — grounded in published chunks only;
       // private-tier chunks need a verified user (internal flag or shop JWT).
-      const verifiedUser = input.verifiedUser === true
-        || (input.shopJwt ? !!(await SettingsService.verifyShopUser(input.shopJwt).catch(() => null)) : false);
-      const kbChunks = await retrieveKnowledge(clientKey, input.message, { verifiedUser, language: lang }).catch(() => []);
-      if (kbChunks.length) {
-        const kbFallback = kbChunks[0].text.slice(0, 600);
-        reply = await aiCompose(lang, input.message,
-          `Approved knowledge for this shop (answer ONLY from this; never invent prices/policies/dates beyond it):\n${knowledgeFacts(kbChunks)}`,
-          kbFallback, aiCtx);
-        sources = kbChunks.map((c) => ({ title: c.title, url: "", snippet: c.text.slice(0, 200) }));
-        intent = "knowledge" as typeof intent;
-      } else {
       const { facts } = await shopFactsForAi();
-      const ai = await aiConverse(lang, input.message, facts, aiCtx);
-      reply = ai || txt(lang,
+      const aboutFallback = txt(lang,
         "I'm this shop's virtual assistant — a chatbot here to make shopping easier. I can show you products and categories, check prices and stock, quote shipping costs, track a parcel or your order, help with returns and exchanges, check coupon codes and offers, and explain what a product is good for. Just tell me what you need!",
         "আমি এই শপের ভার্চুয়াল অ্যাসিস্ট্যান্ট — কেনাকাটা সহজ করতে এখানে আছি। আমি পণ্য ও ক্যাটাগরি দেখাতে, দাম ও স্টক জানাতে, শিপিং খরচ বলতে, পার্সেল বা অর্ডার ট্র্যাক করতে, রিটার্ন ও এক্সচেঞ্জে সাহায্য করতে, কুপন ও অফার যাচাই করতে এবং পণ্য কী কাজে লাগে তা বোঝাতে পারি। আপনার যা দরকার শুধু বলুন!");
-      }
+      const res = await pipelineAnswer({
+        extraFacts: `${facts}\nAssistant identity and capabilities: ${aboutFallback}`,
+        fallbackReply: aboutFallback,
+      });
+      if (!res || res.kind === "none") {
+        const ai = await aiConverse(lang, input.message, facts, aiCtx);
+        reply = ai || txt(lang,
+          "I'm this shop's virtual assistant — a chatbot here to make shopping easier. I can show you products and categories, check prices and stock, quote shipping costs, track a parcel or your order, help with returns and exchanges, check coupon codes and offers, and explain what a product is good for. Just tell me what you need!",
+          "আমি এই শপের ভার্চুয়াল অ্যাসিস্ট্যান্ট — কেনাকাটা সহজ করতে এখানে আছি। আমি পণ্য ও ক্যাটাগরি দেখাতে, দাম ও স্টক জানাতে, শিপিং খরচ বলতে, পার্সেল বা অর্ডার ট্র্যাক করতে, রিটার্ন ও এক্সচেঞ্জে সাহায্য করতে, কুপন ও অফার যাচাই করতে এবং পণ্য কী কাজে লাগে তা বোঝাতে পারি। আপনার যা দরকার শুধু বলুন!");
+      } else if (res.matched.some((m) => m.kind === "memory")) intent = "knowledge" as typeof intent;
     }
     else if (intent === "usefulness") {
       // V4.6 (fix 4): resolve WHAT the customer means first — a named
@@ -993,16 +1048,20 @@ export const ChatService = {
       let target: ShopProduct | undefined;
       if (info?.name) target = pickRelevant(info.name, (await ShopConnectorService.searchProductsWithRetry(info.name).catch(() => ({ products: [] as ShopProduct[] }))).products);   // V5.3: relevance-gated
       if (!target && !info?.name) target = await resolveContextProduct();   // V5.3: only for "this product" — a NAMED lookup that found nothing must not silently become the last product
-      if (target) {
-        rememberViewedProduct(sessionKey, target);
-        products = [target];
-        const r = await KnowledgeService.getUsefulness(clientKey, target.name);
+      const useQuery = target ? target.name : usefulnessProductQuery(input.message);
+      const r = await KnowledgeService.getUsefulness(clientKey, useQuery);
+      if (target) { rememberViewedProduct(sessionKey, target); products = [target]; }
+      const res = await pipelineAnswer({
+        extraFacts: r.found ? `What "${useQuery}" is good for (usefulness knowledge):\n${r.summary}` : undefined,
+        knownProducts: target ? [target] : [], fallbackReply: r.found ? r.summary : undefined,
+      });
+      if (!res || res.kind === "none") {
         reply = r.summary; sources = r.sources; if (!r.found) unanswered = true;
         if (r.found && r.sources.length) reply += `\n\n${txt(lang, "Sources", "সূত্র")}: ${r.sources.map(s => s.url).join(" , ")}`;
       } else {
-        const r = await KnowledgeService.getUsefulness(clientKey, usefulnessProductQuery(input.message));
-        reply = r.summary; sources = r.sources; if (!r.found) unanswered = true;
-        if (r.found && r.sources.length) reply += `\n\n${txt(lang, "Sources", "সূত্র")}: ${r.sources.map(s => s.url).join(" , ")}`;
+        if (target) products = [target];
+        if (r.found && r.sources.length) sources = r.sources;
+        if (!r.found && !res.matched.length) unanswered = true;
       }
     }
     else if (intent === "product_details") {
@@ -1017,8 +1076,10 @@ export const ChatService = {
       if (!target && !info?.name) target = await resolveContextProduct();   // V5.3: only for "this product" — a NAMED lookup that found nothing must not silently become the last product
       if (target) {
         rememberViewedProduct(sessionKey, target);
-        products = [target];
-        reply = await composeProductDetails(clientKey, target, lang, input.message, aiCtx);
+        const dc = await productDetailsContext(clientKey, target, lang);
+        const res = await pipelineAnswer({ extraFacts: dc.facts, knownProducts: [dc.detail], fallbackReply: dc.fallback });
+        if (!res || res.kind === "none") reply = await aiCompose(lang, input.message, dc.facts, dc.fallback, aiCtx);
+        products = [dc.detail];
       } else if (info?.name) {
         reply = txt(lang, `I could not find a product matching "${info.name}" in this shop, so I can't show its details. Try the exact name, or ask me to show you products.`, `এই শপে "${info.name}" মিলিয়ে কোনো পণ্য পাইনি, তাই বিবরণ দেখাতে পারছি না। সঠিক নামটি বলুন, অথবা পণ্য দেখাতে বলুন।`);
         unanswered = true;
@@ -1037,57 +1098,28 @@ export const ChatService = {
       }
     }
     else if (intent === "solution") {
-      // V4.9 PROBLEM → SOLUTION. The customer told a story ("I have low
-      // testosterone — do you have any solution?"), not a product name.
-      // SolutionService searched the WHOLE catalogue's evidence (names,
-      // descriptions, tags, attributes, categories, brands) and matched
-      // on benefits/use — keyword search could never do this, because
-      // the customer's words appear in no product title. The answer
-      // acknowledges the problem, presents the match with HOW it relates
-      // (the product's own data), price/stock verbatim, usefulness when
-      // known, and one next step. Health problems get the gentle
-      // not-medical-advice line appended IN CODE. No match is honest —
-      // never a forced recommendation — and becomes a genuine
-      // not-carried lead opportunity.
+      // ANSWERING PROCESS for a human problem: AI core words/queries →
+      // saved quick index (memory + product index incl. the existing
+      // problem→solution judge + FAQ) → ALL matched data → AI unified
+      // answer. Low confidence → one clarifying question, never a guess.
+      // No match stays honest (no forced product) + value-first lead.
       const problem = input.message;
-      const res = await SolutionService.findSolutions(problem, clientKey, { history: (aiCtx.history || []).filter(h => h.role === "user").map(h => h.content).slice(-3) }).catch(() => ({ kind: "unavailable" } as const));
-      if (res.kind === "unavailable") {
+      const res = await pipelineAnswer({});
+      if (res && (res.kind === "answer" || res.kind === "faq")) {
+        const solPage = startListing(sessionKey, "solution", products.length ? products : res.products, problem.slice(0, 80));
+        products = solPage.batch; listingHasMore = solPage.hasMore;
+        const first = products[0];
+        if (leadCaptureEnabled && first && products.every(p => p.stock !== undefined && p.stock <= 0)) {
+          LeadsService.setPendingLeadAsk(sessionKey, { productInterest: first.name, channel, source: "out_of_stock" });
+          reply += `\n\n${txt(lang, `It's out of stock right now, though — if you'd like, I can let you know the moment "${first.name}" is back. Just share a phone number or email. It's completely optional, and we can keep chatting either way.`, `তবে এটি এখন স্টকে নেই — চাইলে "${first.name}" স্টকে এলেই জানিয়ে দেব। শুধু একটি ফোন নম্বর বা ইমেইল দিন। এটি সম্পূর্ণ ঐচ্ছিক, না দিলেও কথা চালিয়ে যেতে পারি।`)}`;
+        }
+      } else if (res && res.kind === "clarify") {
+        // reply already holds the ONE clarifying question; no cards, no pitch.
+        products = [];
+      } else if (res?.solutionKind === "unavailable") {
         shopUnavailable = true;
         reply = txt(lang, `I'm having trouble reaching the shop's catalogue right now, so I can't check what might help with that. Please try again in a moment — or ${config.supportText.toLowerCase()}`, `এই মুহূর্তে শপের ক্যাটালগে পৌঁছাতে পারছি না, তাই এর জন্য কী সাহায্য করতে পারে তা দেখতে পারছি না। একটু পরে আবার চেষ্টা করুন।`);
-      } else if (res.kind === "matches") {
-        // V5.2: solution matches ride the same listing pager (the judge
-        // returns at most 3 best matches, so this rarely pages — the cap
-        // + hasMore plumbing is uniform across listing kinds).
-        const solPage = startListing(sessionKey, "solution", res.matches.map(m => m.product), problem.slice(0, 80));
-        products = solPage.batch; listingHasMore = solPage.hasMore;
-        const useLines: string[] = [];
-        for (const m of res.matches.slice(0, 2)) {
-          const u = await KnowledgeService.getUsefulness(clientKey, m.product.name).catch(() => null);
-          if (u?.found) useLines.push(`${m.product.name}: ${u.summary.slice(0, 500)}`);
-        }
-        const factLines = [
-          `The customer described a problem in their own words (this is NOT a product name): "${problem}"`,
-          `The shop's WHOLE catalogue was searched — every product's name, description, tags, attributes, category and brand — and these products genuinely relate to the problem:`,
-          ...res.matches.map((m, i) => `${i + 1}. ${m.product.name} — how it relates (from the product's own shop data): ${m.why}\n   Price: ${m.product.price !== undefined ? money(m.product.price) : "not listed"}${m.product.stock !== undefined ? ` | Stock: ${m.product.stock > 0 ? `${m.product.stock} available (in stock)` : "out of stock"}` : ""}${m.product.rating !== undefined ? ` | Rating: ${m.product.rating}/5${m.product.reviewCount ? ` from ${m.product.reviewCount} reviews` : ""}` : ""}`),
-          useLines.length ? `What the matched products are good for (usefulness knowledge):\n${useLines.join("\n")}` : "",
-          `Answer professionally: acknowledge the customer's problem warmly first; then say yes, we have a product which may help; present each match with how it relates, its price and stock exactly as given; end with ONE next step (full details, add to cart, or talk to a person). Never diagnose the customer. Never promise a cure or a guaranteed result.`,
-        ].filter(Boolean).join("\n");
-        const first = res.matches[0];
-        const fallback = `${txt(lang, `Thank you for explaining — yes, we do have something that may help with that.`, `বুঝিয়ে বলার জন্য ধন্যবাদ — হ্যাঁ, এর জন্য সাহায্য করতে পারে এমন পণ্য আমাদের আছে।`)}\n${res.matches.map((m, i) => `${i + 1}. ${m.product.name} — ${m.why}${m.product.price !== undefined ? ` Price: ${money(m.product.price)}.` : ""}${m.product.stock !== undefined ? (m.product.stock > 0 ? txt(lang, " In stock.", " স্টকে আছে।") : txt(lang, " Currently out of stock.", " বর্তমানে স্টকে নেই।")) : ""}`).join("\n")}\n${txt(lang, `Would you like the full details of "${first.product.name}", or shall I help you order it?`, `"${first.product.name}"-এর পুরো বিবরণ দেখবেন, নাকি অর্ডারে সাহায্য করব?`)}`;
-        reply = await aiCompose(lang, input.message, factLines, fallback, aiCtx);
-        if (isHealthProblem(problem) || res.health || res.matches.some(m => isHealthProblem(`${m.product.name} ${m.why}`))) {
-          const d = txt(lang, HEALTH_DISCLAIMER.en, HEALTH_DISCLAIMER.bn);
-          if (!/medical advice|চিকিৎসা পরামর্শ/i.test(reply)) reply += `\n\n${d}`;
-        }
-        // Everything matched is out of stock → the value-first alert offer.
-        if (leadCaptureEnabled && products.every(p => p.stock !== undefined && p.stock <= 0)) {
-          LeadsService.setPendingLeadAsk(sessionKey, { productInterest: first.product.name, channel, source: "out_of_stock" });
-          reply += `\n\n${txt(lang, `It's out of stock right now, though — if you'd like, I can let you know the moment "${first.product.name}" is back. Just share a phone number or email. It's completely optional, and we can keep chatting either way.`, `তবে এটি এখন স্টকে নেই — চাইলে "${first.product.name}" স্টকে এলেই জানিয়ে দেব। শুধু একটি ফোন নম্বর বা ইমেইল দিন। এটি সম্পূর্ণ ঐচ্ছিক, না দিলেও কথা চালিয়ে যেতে পারি।`)}`;
-        }
       } else {
-        // "none" (searched everything, nothing genuinely relates) or
-        // "empty" (the catalogue itself is empty) — honest, no forced
-        // match, and a genuine not-carried lead opportunity.
         hadNoResults = true; unanswered = true;
         const cats = await ShopConnectorService.listCategories().catch(() => [] as string[]);
         reply = txt(lang,
@@ -1112,37 +1144,30 @@ export const ChatService = {
       const page = startListing(sessionKey, "recommend", found, term || undefined);
       products = page.batch; listingHasMore = page.hasMore;
       if (products.length) {
-        // V4.5: products are attached as cards — the text is just the
-        // intro line, not a second copy of the list.
-        reply = txt(lang, "You may like these — tap any card for details:", "আপনার পছন্দ হতে পারে — বিবরণের জন্য যেকোনো কার্ডে চাপ দিন:");
+        const pageBatch = products;
+        const res = await pipelineAnswer({
+          extraFacts: `Products the customer asked to be recommended (cards shown below):\n${pageBatch.map(p => `• ${p.name} — ${money(p.price)}${p.stock !== undefined ? ` (${p.stock > 0 ? "in stock" : "out of stock"})` : ""}`).join("\n")}`,
+          knownProducts: pageBatch,
+          fallbackReply: txt(lang, "You may like these — tap any card for details:", "আপনার পছন্দ হতে পারে — বিবরণের জন্য যেকোনো কার্ডে চাপ দিন:"),
+        });
+        products = pageBatch; listingHasMore = page.hasMore;
+        if (!res || res.kind === "none")
+          reply = txt(lang, "You may like these — tap any card for details:", "আপনার পছন্দ হতে পারে — বিবরণের জন্য যেকোনো কার্ডে চাপ দিন:");
       } else { reply = txt(lang, `I could not find anything to recommend for "${term}". Tell me a product or category you like.`, `"${term}"-এর জন্য কিছু সাজেস্ট করতে পারিনি। কোন পণ্য বা ক্যাটাগরি পছন্দ, বলুন।`); unanswered = true; }
     }
     else if (intent === "unknown" || !searchable) {
-      // V4.4: an unrecognised message — or a "product search" whose text is
-      // not a plausible product request (filler-only, gibberish, chit-chat
-      // the rules didn't catch) — is a CONVERSATION, not a catalogue query.
-      // The AI answers it grounded in shop facts; without AI, a friendly
-      // capabilities reply. NEVER the "could not find a product matching X"
-      // template and NEVER a lead-capture pitch for these.
-      // V6 K-04: client knowledge first — grounded in published chunks only;
-      // private-tier chunks need a verified user (internal flag or shop JWT).
-      const verifiedUser = input.verifiedUser === true
-        || (input.shopJwt ? !!(await SettingsService.verifyShopUser(input.shopJwt).catch(() => null)) : false);
-      const kbChunks = await retrieveKnowledge(clientKey, input.message, { verifiedUser, language: lang }).catch(() => []);
-      if (kbChunks.length) {
-        const kbFallback = kbChunks[0].text.slice(0, 600);
-        reply = await aiCompose(lang, input.message,
-          `Approved knowledge for this shop (answer ONLY from this; never invent prices/policies/dates beyond it):\n${knowledgeFacts(kbChunks)}`,
-          kbFallback, aiCtx);
-        sources = kbChunks.map((c) => ({ title: c.title, url: "", snippet: c.text.slice(0, 200) }));
-        intent = "knowledge" as typeof intent;
-      } else {
-      const { facts } = await shopFactsForAi();
-      const ai = await aiConverse(lang, input.message, facts, aiCtx);
-      reply = ai || txt(lang,
-        "Happy to help! I can find products and check prices and stock, quote shipping costs, track a parcel or your order, help with returns and exchanges, or check offers and coupon codes. Could you tell me a little more about what you're looking for?",
-        "খুশি মনে সাহায্য করছি! আমি পণ্য খুঁজে দাম ও স্টক জানাতে, শিপিং খরচ বলতে, পার্সেল বা অর্ডার ট্র্যাক করতে, রিটার্ন ও এক্সচেঞ্জে সাহায্য করতে, অফার ও কুপন যাচাই করতে পারি। আপনি কী খুঁজছেন, আরেকটু বিস্তারিত বলবেন?");
-      }
+      // ANSWERING PROCESS: extraction → saved index (memory/product/FAQ)
+      // → unified answer; low confidence → one clarifying question.
+      // Only when nothing at all matched does the conversational
+      // capabilities reply remain (never a fake product-not-found).
+      const res = await pipelineAnswer({});
+      if (!res || res.kind === "none") {
+        const { facts } = await shopFactsForAi();
+        const ai = await aiConverse(lang, input.message, facts, aiCtx);
+        reply = ai || txt(lang,
+          "Happy to help! I can find products and check prices and stock, quote shipping costs, track a parcel or your order, help with returns and exchanges, or check offers and coupon codes. Could you tell me a little more about what you're looking for?",
+          "খুশি মনে সাহায্য করছি! আমি পণ্য খুঁজে দাম ও স্টক জানাতে, শিপিং খরচ বলতে, পার্সেল বা অর্ডার ট্র্যাক করতে, রিটার্ন ও এক্সচেঞ্জে সাহায্য করতে, অফার ও কুপন যাচাই করতে পারি। আপনি কী খুঁজছেন, আরেকটু বিস্তারিত বলবেন?");
+      } else if (res.matched.some((m) => m.kind === "memory")) intent = "knowledge" as typeof intent;
     }
     else {
       // V4.8 STRUCTURED SEARCH. V4.7 searched the shop for the customer's whole sentence minus "show me/find/
@@ -1185,9 +1210,10 @@ export const ChatService = {
           ? txt(lang, `Nothing matched ${budgetText} for "${query}" — here are the closest options:`, `${budgetText} এর মধ্যে "${query}" পাইনি — সবচেয়ে কাছাকাছি অপশনগুলো:`)
           : budgetText ? txt(lang, `Here are options ${budgetText}${query ? ` for "${query}"` : ""} — tap a product for details:`, `${budgetText}${query ? ` "${query}"` : ""} — বিবরণের জন্য পণ্যে চাপ দিন:`)
           : txt(lang, "Here is what I found — tap a product for details:", "যা পেয়েছি — বিবরণের জন্য পণ্যে চাপ দিন:");
-        // V4.8: composed through the SOP prompt WITH the conversation history + memory (V4.7 used a one-line
-        // system prompt with no context for this, the most common reply in the whole bot).
-        reply = await aiCompose(lang, input.message, facts, fallback, aiCtx);
+        const foundProducts = products;
+        const res = await pipelineAnswer({ extraFacts: facts, knownProducts: foundProducts.slice(0, 5), fallbackReply: fallback });
+        if (!res || res.kind === "none") reply = await aiCompose(lang, input.message, facts, fallback, aiCtx);
+        products = foundProducts;
         // V5.2: NO "You may also like" recommendations on a search reply
         // anymore, and only the first PAGE of the results is shown —
         // the rest wait behind "See more" (the all-out-of-stock check
@@ -1210,14 +1236,18 @@ export const ChatService = {
           ? txt(lang, `I couldn't find "${query}" ${budgetText} in this shop. Try a different budget or name, or ${config.supportText.toLowerCase()}`, `এই শপে ${budgetText} এর মধ্যে "${query}" পাইনি। অন্য বাজেট বা নাম দিয়ে চেষ্টা করুন।`)
           : txt(lang, `I could not find a product matching "${what}" in this shop. Try a different name or category, or ${config.supportText.toLowerCase()}`, `এই শপে "${what}" মিলিয়ে কোনো পণ্য পাইনি। অন্য নাম বা ক্যাটাগরি দিয়ে চেষ্টা করুন।`);
         unanswered = true;
-        // V5.3: with an AI key the not-found reply is written from the shop's real categories + the conversation (it can
-        // point at the nearest category or ask one clarifying question) — the canned sentence stays as the fallback.
-        {
+        // Saved index first: memory/FAQ may answer even when live product
+        // search found nothing. Otherwise the honest not-found reply.
+        const res = await pipelineAnswer({});
+        if (res && res.kind !== "none" && res.kind !== "clarify") {
+          unanswered = false;
+        } else {
           const { facts: nfFacts } = await shopFactsForAi();
           reply = await aiCompose(lang, input.message, `${nfFacts}\nNo product in this shop matched "${what}"${budgetText ? ` ${budgetText}` : ""}. Say so plainly in ONE sentence (never claim the shop will not or cannot get it), then point to the closest categories listed above or ask ONE short clarifying question. Do not ask for contact details.`, reply, aiCtx);
+          answeringLogId = undefined; answeringMeta = undefined;
         }
         // V4 value-first lead capture + demand log — only for a real product word, never filler/gibberish, and not repeatedly (V5.3).
-        if (leadCaptureEnabled && query && plausibleProductQuery(query) && !isConversationalQuery(query) && canPitch(sessionKey)) {
+        if (unanswered && leadCaptureEnabled && query && plausibleProductQuery(query) && !isConversationalQuery(query) && canPitch(sessionKey)) {
           notePitch(sessionKey);
           LeadsService.setPendingLeadAsk(sessionKey, { productInterest: query, channel, source: "not_listed" });
           reply += `\n\n${txt(lang,
@@ -1256,7 +1286,8 @@ export const ChatService = {
     // V4: tap-to-shop menu rides along on greeting / menu replies (and on
     // Messenger, where it renders as quick replies).
     const actions: MenuAction[] = menuEnabled && (replyIntent === "greeting" || replyIntent === "menu" || intent === "about") ? menuFor(lang) : [];
-    const out: ChatReply = { sessionId: input.sessionId || "", reply, intent: handledByFlow ? replyIntent : intent, language: lang, products, recommendations, sources, quickReplies: flowQuickReplies ?? suggestionsFor({ lang, intent: handledByFlow ? replyIntent : intent, productCount: products.length, firstProductOutOfStock: products.length > 0 && products[0].stock !== undefined && products[0].stock <= 0, pending: mem.pendingFlow?.kind === "checkout" ? undefined : mem.pendingFlow?.kind, shoppingEnabled: shopConfig.cartActionsEnabled, hadNoResults, shopUnavailable }), actions, cart, hasMore: listingHasMore || undefined };
+    const out: ChatReply = { sessionId: input.sessionId || "", reply, intent: handledByFlow ? replyIntent : intent, language: lang, products, recommendations, sources,
+      answerLogId: answeringLogId, feedbackId: answeringLogId, faqEntryId: answeringFaqId, answering: answeringMeta, quickReplies: flowQuickReplies ?? suggestionsFor({ lang, intent: handledByFlow ? replyIntent : intent, productCount: products.length, firstProductOutOfStock: products.length > 0 && products[0].stock !== undefined && products[0].stock <= 0, pending: mem.pendingFlow?.kind === "checkout" ? undefined : mem.pendingFlow?.kind, shoppingEnabled: shopConfig.cartActionsEnabled, hadNoResults, shopUnavailable }), actions, cart, hasMore: listingHasMore || undefined };
     out.sessionId = await persist(input.sessionId, clientKey, input.visitorId, input.message, out, channel, replyTo);
     await SessionMemoryService.save(clientKey, out.sessionId).catch(() => undefined);
     if (unanswered) await AdminService.logUnanswered(clientKey, input.message, intent, out.sessionId);

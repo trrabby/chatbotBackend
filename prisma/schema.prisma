@@ -833,3 +833,99 @@ model ApiKey {
   @@index([clientKey, status])
   @@map("api_keys")
 }
+
+// ── Answering process (owner-locked, 17 Dec 2026) ─────────────────────
+// Human problem → AI core words/entities + search queries → saved quick
+// index (memory chunks + product index + FAQ) → ALL matched saved data →
+// AI unified grounded answer. A stored FAQ answer is reused ONLY on a
+// matched stored question (exact / high-confidence semantic), never as a
+// preset template, and never with stale live facts (price/stock/order):
+// live-fact answers are revalidated live or downgraded to the pipeline.
+// Learning: every pipeline Q/A is logged; repeated, aged, accurate Q/A
+// becomes a candidate FAQ (approval-gated by settings) so most answers
+// eventually come from FAQ, while a new question runs the same process.
+model FaqEntry {
+  id                 String    @id @default(cuid())
+  clientKey          String
+  question           String
+  normalizedQuestion String
+  answer             String
+  language           String    @default("auto") // auto | en | bn
+  status             String    @default("candidate") // candidate | approved | disabled | rejected
+  source             String    @default("manual") // manual | learned | import
+  confidence         Float?
+  accuracy           Float?
+  repeatCount        Int       @default(0)
+  positiveFeedback   Int       @default(0)
+  negativeFeedback   Int       @default(0)
+  sources            Json      @default("[]") // internal citations [{kind,id,title,score}]
+  liveFacts          Json? // {containsLiveFacts,kinds[],productRefs[],checkedAt} — drives revalidation
+  expiresAt          DateTime?
+  revalidateAt       DateTime?
+  lastValidatedAt    DateTime?
+  lastUsedAt         DateTime?
+  useCount           Int       @default(0)
+  approvedBy         String?
+  approvedAt         DateTime?
+  createdBy          String?
+  metadata           Json      @default("{}")
+  deletedAt          DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([clientKey, status, normalizedQuestion])
+  @@index([clientKey, status, expiresAt])
+  @@index([clientKey, revalidateAt])
+  @@map("faq_entries")
+}
+
+// One row per answered question (pipeline or FAQ hit): the learning log.
+// Promotion reads repeats/age/accuracy from here + the candidate FAQ row.
+model AnswerLearningLog {
+  id                 String   @id @default(cuid())
+  clientKey          String
+  sessionId          String?
+  question           String
+  normalizedQuestion String
+  answer             String
+  intent             String?
+  language           String?
+  confidence         Float?
+  sources            Json     @default("[]") // internal citations, never shown raw to customers
+  queries            Json     @default("[]") // extracted core words/entities/search queries
+  feedback           String? // positive | negative
+  feedbackScore      Float?
+  faqEntryId         String?
+  status             String   @default("logged") // logged | candidate | promoted | faq_hit | rejected
+  metadata           Json     @default("{}")
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([clientKey, normalizedQuestion, createdAt])
+  @@index([clientKey, status, createdAt])
+  @@index([faqEntryId])
+  @@map("answer_learning_logs")
+}
+
+// Per-client Banglish / synonym memory: "dam" = price, "ase" = available.
+// Approved rows are applied in query extraction + index search + FAQ
+// matching. Learned rows wait as candidates until owner/portal approves.
+model SynonymEntry {
+  id        String    @id @default(cuid())
+  clientKey String
+  term      String // as customers write it (Banglish / Bangla / slang)
+  canonical String // the word the index/search understands
+  language  String    @default("auto") // auto | en | bn | banglish
+  status    String    @default("approved") // approved | candidate | disabled | rejected
+  source    String    @default("manual") // manual | learned | feedback | seed
+  hits      Int       @default(0)
+  createdBy String?
+  metadata  Json      @default("{}")
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@unique([clientKey, term, canonical])
+  @@index([clientKey, status])
+  @@map("synonym_entries")
+}

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { DevController, requireDeveloper } from "./dev.controller";
 import { OwnerUpdateController } from "./owner-update.controller";
+import { registerOwnerAnsweringRoutes } from "../Answering/answering.controller";
 const router = Router();
 router.post("/login", DevController.login);                       // the only public route
 router.use(requireDeveloper);                                     // everything below needs a valid developer session
@@ -78,6 +79,7 @@ router.delete("/clients/:id/preset-lines/:presetId", OwnerUpdateController.delet
 router.get("/own-client", OwnerUpdateController.ownClient);
 router.post("/own-client/seed", OwnerUpdateController.seedOwnClient);
  // GET /api/dev/audit[?clientKey&limit] — unfiltered owner audit (memory-only view: /api/dev/memory/audit)
+registerOwnerAnsweringRoutes(router); // answering: per-client FAQ / learning-logs / synonyms / summary
 export const DeveloperRoutes = router;
 
 /** GET /api/admin/settings/catalog — labels, groups and control types for the settings page. Guarded by the normal admin guard
