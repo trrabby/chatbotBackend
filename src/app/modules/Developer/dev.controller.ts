@@ -1,3 +1,4 @@
+import { config } from "../../../config";
 import { Request, Response } from "express";
 import { SETTINGS_CATALOG, FEATURE_CATALOG, PLANS, LICENSE_STATUSES, webcraftImportJson } from "./dev.catalog";
 import { diagnoseCredentials, developerEnabled, developerTokenOf, isDeveloperRequest, loginLockedFor, noteLoginFailure, noteLoginSuccess, signDeveloperToken, verifyDeveloperToken } from "./dev.auth";
@@ -6,7 +7,7 @@ import { clearBreakGlassPause, setBreakGlassPause } from "../Platform/platform.s
 import { bootstrapOwnerFromEnv } from "../Platform/platform.v7";
 import { audit } from "../Platform/platform.audit";
 
-const baseUrlOf = (req: Request): string => (process.env.PUBLIC_BASE_URL || `${String(req.header("x-forwarded-proto") || req.protocol).split(",")[0]}://${req.get("host")}`).replace(/\/+$/, "");
+const baseUrlOf = (req: Request): string => (config.backendPublicUrl || `${String(req.header("x-forwarded-proto") || req.protocol).split(",")[0]}://${req.get("host")}`).replace(/\/+$/, "");
 const wrap = (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
   try { await fn(req, res); }
   catch (e) { const s = e instanceof DevError ? e.status : typeof (e as any)?.status === "number" ? (e as any).status : 500; if (s >= 500) console.error("[dev] error:", (e as Error)?.stack || e); res.status(s).json({ success: false, message: s >= 500 ? "Something went wrong on the server. Please try again; the error has been logged." : (e as Error).message }); }

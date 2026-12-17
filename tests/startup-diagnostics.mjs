@@ -11,7 +11,8 @@ process.env.LICENSE_MODE = "enforce";
 process.env.DEV_USERNAME = "developer";
 process.env.DEV_PASSWORD_HASH = "scrypt:" + "0".repeat(32) + ":" + "0".repeat(128); // valid format
 process.env.SETTINGS_ENCRYPTION_KEY = "test-encryption-key";
-process.env.CHATBOT_FRONTEND_URL = "https://chat.example.com";
+process.env.FRONTEND_URL = "https://chat.example.com";
+process.env.BACKEND_PUBLIC_URL = "https://chatbotapi.example.com";
 
 const { SetupService, formatSetupReport } = await import("../dist/app/modules/Setup/setup.service.js");
 const status = await SetupService.getStatus();
@@ -46,6 +47,8 @@ for (const c of status.checks.filter((c) => c.status === "error"))
 assert.match(report, /Chatbot platform/);
 assert.match(report, /port 5500/);
 assert.match(report, /chat\.example\.com\/owner/);
+assert.match(report, /FRONTEND_URL=https:\/\/chat\.example\.com/);
+assert.match(report, /BACKEND_PUBLIC_URL=https:\/\/chatbotapi\.example\.com/);
 console.log(`startup-diagnostics: ${status.checks.length} checks, overall=${status.overall} — PASS`);
 console.log(report);
 process.exit(0);

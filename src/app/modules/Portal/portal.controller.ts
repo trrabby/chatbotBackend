@@ -1,5 +1,6 @@
 /** V6 P-01..P-05 — portal HTTP handlers. All data is bound to the
  *  authenticated principal's clientKey (see portal.auth requirePortal). */
+import { config } from "../../../config";
 import { Request, Response } from "express";
 import { prisma } from "../../../shared/prisma";
 import { aiChat } from "../Ai/ai.client";
@@ -20,7 +21,7 @@ const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => async (r
   }
 };
 const baseUrlOf = (req: Request): string =>
-  (process.env.PUBLIC_BASE_URL || `${String(req.header("x-forwarded-proto") || req.protocol).split(",")[0]}://${req.get("host")}`).replace(/\/+$/, "");
+  (config.backendPublicUrl || `${String(req.header("x-forwarded-proto") || req.protocol).split(",")[0]}://${req.get("host")}`).replace(/\/+$/, "");
 
 export const PortalController = {
   login: wrap(async (req, res) => {

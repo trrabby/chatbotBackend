@@ -10,7 +10,7 @@
  * status for the frontend to classify. So the request Origin is REFLECTED
  * (never "*") with credentials allowed, and OPTIONS preflight is answered
  * for every route. When CORS_ORIGINS (comma-separated) and/or
- * CHATBOT_FRONTEND_URL are configured, only those origins (plus loopback
+ * FRONTEND_URL are configured, only those origins (plus loopback
  * for local development) are reflected; unset = reflect any origin, which
  * the embeddable widget needs on arbitrary client sites (public
  * clientKey surfaces stay protected by the domain-allowlist guard).
@@ -116,10 +116,11 @@ export function corsOptionsFromEnv(env: NodeJS.ProcessEnv = process.env): CorsOp
     const v = raw.trim();
     if (v) allowlist.add(originOf(v));
   }
-  // CHATBOT_FRONTEND_URL alone must NOT restrict CORS (it only drives the
-  // /admin /portal redirects; widgets still need arbitrary client origins).
-  // It joins the allowlist only when CORS_ORIGINS explicitly restricts.
-  if (allowlist.size > 0 && env.CHATBOT_FRONTEND_URL) allowlist.add(originOf(env.CHATBOT_FRONTEND_URL.trim()));
+  // FRONTEND_URL (alias CHATBOT_FRONTEND_URL) alone must NOT restrict CORS
+  // (it only drives /admin /portal redirects; widgets need arbitrary
+  // client origins). It joins the allowlist only when CORS_ORIGINS restricts.
+  const frontendUrl = (env.FRONTEND_URL || env.CHATBOT_FRONTEND_URL || "").trim();
+  if (allowlist.size > 0 && frontendUrl) allowlist.add(originOf(frontendUrl));
   return {
     credentials: true,
     methods: ["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE", "OPTIONS"],

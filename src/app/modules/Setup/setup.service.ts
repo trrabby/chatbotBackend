@@ -136,10 +136,19 @@ async function buildChecks(): Promise<SetupCheck[]> {
     ? { id: "encryption", label: "Encryption key", status: "ok", detail: "SETTINGS_ENCRYPTION_KEY is set — channel/settings secrets are encrypted at rest. Never change it after secrets are stored." }
     : { id: "encryption", label: "Encryption key", status: production ? "error" : "warn", detail: "SETTINGS_ENCRYPTION_KEY is not set — channel/settings secrets cannot be stored.", fix: "Set SETTINGS_ENCRYPTION_KEY in .env (long random value, backed up separately) and keep it stable for the life of stored secrets." });
 
-  /* ── Frontend URL (information) ───────────────────────────────────── */
-  push(config.frontendUrl
-    ? { id: "frontend", label: "Frontend", status: "ok", detail: `CHATBOT_FRONTEND_URL=${config.frontendUrl} — home, Owner Console and Client Portal live there; old /admin /portal links redirect to it.` }
-    : { id: "frontend", label: "Frontend", status: "warn", detail: "CHATBOT_FRONTEND_URL is not set — the separate frontend still works, but old /admin /portal links on this backend cannot redirect to it.", fix: "Set CHATBOT_FRONTEND_URL=https://<frontend-domain> in backend .env." });
+  /* ── Public URLs pair: backend API vs frontend interface ──────────── */
+  // Owner trap: PUBLIC_BASE_URL=https://chatbot.webcraft.com.bd is the
+  // FRONTEND. Primary names: BACKEND_PUBLIC_URL (this API) + FRONTEND_URL
+  // (interface); PUBLIC_BASE_URL / CHATBOT_FRONTEND_URL are legacy aliases.
+  if (config.legacyPublicBaseLooksFrontend) {
+    push({ id: "frontend", label: "Frontend / backend URLs", status: "warn",
+      detail: `PUBLIC_BASE_URL=${config.legacyPublicBaseUrl} looks like the FRONTEND (chatbot.*), not this backend API${config.frontendFromLegacyPublicBase ? " — treating it as FRONTEND_URL so /admin /portal redirects work, and NOT using it for embed snippets" : ""}.`,
+      fix: "Set the clear pair in backend .env: BACKEND_PUBLIC_URL=https://chatbotapi.webcraft.com.bd and FRONTEND_URL=https://chatbot.webcraft.com.bd (then PUBLIC_BASE_URL / CHATBOT_FRONTEND_URL can be removed)." });
+  } else {
+    push(config.frontendUrl
+      ? { id: "frontend", label: "Frontend / backend URLs", status: "ok", detail: `FRONTEND_URL=${config.frontendUrl} (home/Owner Console/Client Portal; /admin /portal redirect there) · BACKEND_PUBLIC_URL=${config.backendPublicUrl || "(from request host)"} (this API, embed snippets).` }
+      : { id: "frontend", label: "Frontend / backend URLs", status: "warn", detail: `FRONTEND_URL is not set — the separate frontend still works, but old /admin /portal links on this backend cannot redirect to it. BACKEND_PUBLIC_URL=${config.backendPublicUrl || "(from request host)"} is this API.`, fix: "Set FRONTEND_URL=https://chatbot.webcraft.com.bd and BACKEND_PUBLIC_URL=https://chatbotapi.webcraft.com.bd in backend .env." });
+  }
 
   /* ── Channels summary, per client from DB (information) ───────────── */
   if (dbOk) {
@@ -214,7 +223,7 @@ export const formatSetupReport = (status: SetupStatus, port: number): string => 
     : "  Overall: ACTION NEEDED — fix the ✗ blocker(s) above.");
   lines.push(config.frontendUrl
     ? `  Frontend: ${config.frontendUrl}   Owner Console: ${config.frontendUrl}/owner   Health: /health (port ${port})`
-    : `  Health: /health (port ${port})   Frontend: separate chatbotFrontend service (set CHATBOT_FRONTEND_URL to link it here)`);
+    : `  Health: /health (port ${port})   Frontend: separate chatbotFrontend service (set FRONTEND_URL=https://chatbot.webcraft.com.bd to link it here)`);
   lines.push("───────────────────────────────────────────────");
   return lines.join("\n");
 };

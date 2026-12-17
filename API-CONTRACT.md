@@ -17,7 +17,7 @@ backend root:** `GET /` and `GET /api` answer plain text only —
 port), no HTML. The separate frontend (`chatbotFrontend`, port 3500)
 shows everything: public home `/`, Owner Console `/owner`, Client
 Portal `/portal`. Backend `/admin`, `/portal`, `/setup` redirect to the
-frontend when `CHATBOT_FRONTEND_URL` is set, else answer a plain
+frontend when `FRONTEND_URL` (alias `CHATBOT_FRONTEND_URL`) is set, else answer a plain
 pointer message. `/health` + `/api/health` stay JSON; `/embed/*`
 widget script unchanged.
 

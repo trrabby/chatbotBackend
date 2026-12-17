@@ -97,3 +97,6 @@ admin-only (Owner Console), exactly one licence commander per client.
 |O-02|Legacy checks removed: CHATBOT_CLIENT_KEY required, single-shop LICENSE_MODE licence, SHOP_API_BASE_URL localhost:5100, shop reachable/config secret, global AI/vision/websearch/product-index, FB_* env, localhost setup/admin URLs, shop-patch refs in diagnostics|startup-diagnostics grep|Done|
 |O-03|`licenceCommander` column (default webcraft-standalone for existing clients) + migration 20261219000000; WEBCRAFT_LICENSE_KEY optional in README/.env.example; legacy env (CHATBOT_CLIENT_KEY, SHOP_*, LICENSE_FEATURES/STATUS, FB_*) marked deprecated|inspect+env sync 172|Done|
 Licence keys added: none.
+
+## URL naming clarity (17 Dec 2026, no licence keys)
+|U-01|Primary BACKEND_PUBLIC_URL (API, chatbotapi.*) + FRONTEND_URL (interface, chatbot.*); PUBLIC_BASE_URL/CHATBOT_FRONTEND_URL legacy aliases; frontend-looking PUBLIC_BASE_URL treated as frontend + startup warn with exact pair, never embed origin|url-naming+startup-diagnostics|Done|

@@ -24,7 +24,8 @@
     "build:widget": "node scripts/build-widget.mjs",
     "test:cors": "node tests/cors-auth-errors.mjs",
     "hash-password": "node scripts/hash-password.mjs",
-    "test:dev-login": "node tests/dev-login-diagnostics.mjs"
+    "test:dev-login": "node tests/dev-login-diagnostics.mjs",
+    "test:urls": "node tests/url-naming.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",

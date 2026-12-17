@@ -212,7 +212,7 @@ Then check `GET http://localhost:5500/api/health` (database reachable) and
 `GET /api/setup/status` (setup checklist JSON: database, client key,
 licence, shop connection, AI keys). The backend serves **no HTML**: `/` and
 `/api` answer plain text, `/admin` `/portal` `/setup` redirect to the
-separate frontend when `CHATBOT_FRONTEND_URL` is set. Public home, Owner
+separate frontend when `FRONTEND_URL` is set. Public home, Owner
 Console (`/owner`) and Client Portal (`/portal`) all live in
 `chatbotFrontend` (port 3500) — the only two human doors.
 
@@ -403,7 +403,7 @@ documented as the **server service key**: server-to-server header auth
 login page (the old admin-key login tab and `/admin/classic` are removed).
 Clients never use either — they use the Client Portal (`/portal`).
 Backend `/admin`, `/portal`, `/setup` only redirect to the frontend
-(`CHATBOT_FRONTEND_URL`); the legacy `public/*.html` files are no longer
+(`FRONTEND_URL`, alias `CHATBOT_FRONTEND_URL`); the legacy `public/*.html` files are no longer
 served by any route. See `API-CONTRACT.md` + `SCHEMA.md`.
 saves: `POST /api/admin/settings`, `PUT/PATCH /api/portal/settings`,
 `PUT /api/dev/clients/:id/settings` (403 + audit when site-master and no
@@ -584,12 +584,17 @@ fields pushed flat by WebCraft — **never** add them as catalog keys.
 managed from Settings / the portal, or is an optional fallback:
 `PORT=5500` · `NODE_ENV=production` · `DATABASE_URL` (database port 5501) ·
 `LICENSE_MODE=enforce` · `DEV_USERNAME` · `DEV_PASSWORD_HASH` ·
-`DEV_TOKEN_SECRET` · `SETTINGS_ENCRYPTION_KEY` · `PUBLIC_BASE_URL`.
+`DEV_TOKEN_SECRET` · `SETTINGS_ENCRYPTION_KEY` · the URL pair
+`BACKEND_PUBLIC_URL=https://chatbotapi.webcraft.com.bd` (this API) +
+`FRONTEND_URL=https://chatbot.webcraft.com.bd` (interface). Legacy
+aliases `PUBLIC_BASE_URL` (= backend) and `CHATBOT_FRONTEND_URL`
+(= frontend) still work — do not put the frontend domain in
+`PUBLIC_BASE_URL`; the startup log detects and warns about that.
 `WEBCRAFT_LICENSE_KEY` is **optional** — set it only when WebCraft will
 provision/push licences (embedded or standalone clients); admin-only
 operation needs no WebCraft key. `CHATBOT_ADMIN_KEY` (server service key)
-and `CHATBOT_FRONTEND_URL` are **optional** (only drives the
-`/admin` `/portal` `/setup` redirects; it never restricts CORS by itself).
+is **optional**; `FRONTEND_URL` only drives the
+`/admin` `/portal` `/setup` redirects; it never restricts CORS by itself.
 
 **CORS:** browser calls are cross-origin (frontend port 3500, widgets on
 client sites) and use `credentials: "include"`, so the API **reflects the
@@ -610,7 +615,7 @@ internals (original error is logged server-side). Licence-sync errors keep
 ## ENV KEYS (complete)
 
 Every key in `.env.example` appears in the tables below and vice versa
-(172 keys, verified by script — re-verified 17 Dec 2026 CORS/auth audit; `CORS_ORIGINS` added then, no licence keys). "Conditional" =
+(174 keys, verified by script — re-verified 17 Dec 2026 CORS/auth audit; `CORS_ORIGINS` added then, no licence keys). "Conditional" =
 required only when that feature/mode is used. Placeholder examples only —
 never commit real values. The three pairings that cause most setup
 failures:
@@ -631,9 +636,11 @@ failures:
 | `PORT` | Optional | Chatbot server .env | Operator | — | Public | `5500` | Defaults to 5500. Wrong port = Dokploy/proxy cannot reach the service; keep 5500. |
 | `NODE_ENV` | Optional | Chatbot server .env | Operator | — | Public | `development` | Unset = development behaviour (looser guards). Production must be `production`. |
 | `DATABASE_URL` | Required | Chatbot server .env | Operator | — | Secret | `"postgresql://user:password@localhost:5501/chatbot?schema=public"` | No database = service cannot start / health 503. Wrong credentials = same. |
-| `PUBLIC_BASE_URL` | Optional | Chatbot server .env | Operator | — | Public | `https://chatbot.example.com` | Embed/install snippets guess the origin from the request; wrong value = snippets point at the wrong host. |
-| `CHATBOT_FRONTEND_URL` | Optional | Chatbot server .env | Operator | Frontend origin (chatbotFrontend, port 3500) | Public | `https://chat.example.com` | Set = backend `/admin` `/portal` `/setup` redirect to the frontend (home/owner/portal there); unset = plain pointer message. Backend `/` and `/api` always plain server-running text. |
-| `CORS_ORIGINS` | Optional | Chatbot server .env | Operator | Frontend origin + every client site running the widget | Public | `(blank)` | Unset = reflect any browser Origin with credentials (never `*`), so frontend `credentials:"include"` and widgets on arbitrary client sites work. Set = only listed origins (+ `CHATBOT_FRONTEND_URL` + loopback) reflected; a forgotten widget/frontend origin is blocked by the browser ("failed to fetch"). |
+| `BACKEND_PUBLIC_URL` | Optional | Chatbot server .env | Operator | Backend API origin | Public | `https://chatbotapi.example.com` | THIS backend API origin for embed/install snippets. Pair example: `BACKEND_PUBLIC_URL=https://chatbotapi.webcraft.com.bd` + `FRONTEND_URL=https://chatbot.webcraft.com.bd`. Wrong value = snippets point at the wrong host. |
+| `FRONTEND_URL` | Optional | Chatbot server .env | Operator | Frontend origin (chatbotFrontend, port 3500) | Public | `https://chatbot.example.com` | Interface origin (home/owner/portal). Set = backend `/admin` `/portal` `/setup` redirect there; unset = plain pointer message. Backend `/` and `/api` always plain server-running text. |
+| `PUBLIC_BASE_URL` | Optional | Chatbot server .env | Operator | Legacy alias of `BACKEND_PUBLIC_URL` | Public | `(blank)` | Legacy alias only — prefer `BACKEND_PUBLIC_URL`. A frontend-looking value (`chatbot.*`) is treated as the frontend and warned about in the startup log, never used for embed snippets. |
+| `CHATBOT_FRONTEND_URL` | Optional | Chatbot server .env | Operator | Legacy alias of `FRONTEND_URL` | Public | `(blank)` | Legacy alias only — prefer `FRONTEND_URL`. |
+| `CORS_ORIGINS` | Optional | Chatbot server .env | Operator | Frontend origin + every client site running the widget | Public | `(blank)` | Unset = reflect any browser Origin with credentials (never `*`), so frontend `credentials:"include"` and widgets on arbitrary client sites work. Set = only listed origins (+ `FRONTEND_URL` + loopback) reflected; a forgotten widget/frontend origin is blocked by the browser ("failed to fetch"). |
 | `PUBLIC_RATE_LIMIT_PER_MIN` | Optional | Chatbot server .env | Operator | — | Public | `300` | Default 300/min per client/IP. Too low = real customers get 429; too high = weaker abuse guard. |
 | `DOMAIN_ALLOWLIST_STRICT` | Optional | Chatbot server .env | Operator | — | Public | `false` | Default off: unknown Origin is logged/allowed for non-browser callers. On = stricter, may block server-side callers without Origin. |
 | `CHATBOT_TIMEZONE` | Optional | Chatbot server .env | Operator | — | Public | `Asia/Dhaka` | Default Asia/Dhaka. Wrong zone = flash-sale/delivery dates quoted in the wrong timezone. |
