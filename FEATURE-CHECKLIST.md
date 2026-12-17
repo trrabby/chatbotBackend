@@ -30,7 +30,7 @@ Status: Done=end-to-end+tested here. Partial=honest limit.
 |A-01|Generic REST connector; knowledge-only|v6|Done|
 |A-02|WebCraft-app connector contract doc|doc|Done|
 |D-01|README fully updated|inspect|Done|
-|D-02|.env.example; node>=22; build generate+migrate+compile; port 5200|build|Done|
+|D-02|.env.example; node>=22; build generate+migrate+compile; port 5500|build|Done|
 |D-03|Fresh DB migrations, suites, prod boot smoke, tsc|run|Partial — fresh DB all 6 migrations applied + prod boot/health/portal/admin/widget 200; prisma generate engine download ECONNRESET on this VM, deploy build runs it|
 |D-04|Push main+read-back SHA or blocker+zip|github|Done — ba721ed|
 |P-06|Admin portal invite button: per-client create/resend, email+role owner default, copy link, expiry, already-active, audit, cross-client guard|v6|Done|

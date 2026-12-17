@@ -111,7 +111,7 @@ function init(args) {
     process.exitCode = 2; return;
   }
   const clientKey = String(args["client-key"] || process.env.NEXT_PUBLIC_CHATBOT_KEY || "<clientKey-from-webcraft>");
-  const apiUrl = trimSlash(args["api-url"] || process.env.NEXT_PUBLIC_CHATBOT_API_URL || "http://localhost:5200/api");
+  const apiUrl = trimSlash(args["api-url"] || process.env.NEXT_PUBLIC_CHATBOT_API_URL || "http://localhost:5500/api");
   const files = filesFor(framework, { clientKey, apiUrl });
   fs.mkdirSync(dir, { recursive: true });
   let wrote = 0;
@@ -138,7 +138,7 @@ async function getJson(url) {
 }
 
 async function ping(args) {
-  const base = trimSlash(args._[0] || process.env.CHATBOT_BASE_URL || "http://localhost:5200").replace(/\/api$/, "");
+  const base = trimSlash(args._[0] || process.env.CHATBOT_BASE_URL || "http://localhost:5500").replace(/\/api$/, "");
   const clientKey = args["client-key"] || process.env.NEXT_PUBLIC_CHATBOT_KEY || "";
   let ok = true;
   try {

@@ -2,7 +2,7 @@ import dotenv from "dotenv";
 dotenv.config();
 const num = (v: string | undefined, d: number) => { const n = Number(v); return Number.isFinite(n) && v !== undefined && v !== "" ? n : d; };
 export const config = {
-  port: num(process.env.PORT, 5200),
+  port: num(process.env.PORT, 5500),
   nodeEnv: process.env.NODE_ENV || "development",
   clientKey: process.env.CHATBOT_CLIENT_KEY || "",
   adminKey: process.env.CHATBOT_ADMIN_KEY || "",

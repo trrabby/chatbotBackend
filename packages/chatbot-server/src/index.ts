@@ -33,7 +33,7 @@ const trim = (s: string) => s.replace(/\/+$/, "");
 /** Read config from env (CHATBOT_BASE_URL / NEXT_PUBLIC_CHATBOT_API_URL, CHATBOT_CLIENT_KEY / NEXT_PUBLIC_CHATBOT_KEY, WEBCRAFT_LICENSE_KEY, PORTAL_SSO_SECRET). */
 export function chatbotConfigFromEnv(env: Record<string, string | undefined> = process.env): ChatbotConfig {
   const api = env.CHATBOT_API_URL || env.NEXT_PUBLIC_CHATBOT_API_URL || "";
-  const baseUrl = trim(env.CHATBOT_BASE_URL || api.replace(/\/api$/, "") || "http://localhost:5200");
+  const baseUrl = trim(env.CHATBOT_BASE_URL || api.replace(/\/api$/, "") || "http://localhost:5500");
   return {
     baseUrl,
     clientKey: env.CHATBOT_CLIENT_KEY || env.NEXT_PUBLIC_CHATBOT_KEY || "",

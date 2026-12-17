@@ -6,9 +6,9 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "PORT=5500 tsx watch src/server.ts",
     "build": "prisma generate && prisma migrate deploy && tsc",
-    "start": "node dist/server.js",
+    "start": "PORT=5500 node dist/server.js",
     "typecheck": "tsc --noEmit",
     "smoke": "node tests/smoke.mjs",
     "studio": "prisma studio",

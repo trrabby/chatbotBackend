@@ -1,6 +1,6 @@
 # API Contract — for the separate frontend (V7)
 
-Backend base: same origin in production, port **5200** locally.
+Backend base: same origin in production, port **5500** locally.
 All JSON responses use `{ success: boolean, data?: …, message?: string }`
 unless noted (webhooks, health, exports, SSE stream). **V7 changed no
 route, method, or response shape** — only additive fields (dev-login

@@ -29,7 +29,7 @@ catalog as BOOLEAN).** `chatbotMessenger` already existed.
 first-class licence fields, never catalog keys. See
 [Licence keys](#licence-keys) and `WEBCRAFT-CONNECT.md`.
 
-**Port: 5200 (kept).** Node **≥ 22**. Build:
+**Port: 5500 (project serial 6; database 5501, frontend 3500).** Node **≥ 22**. Build:
 `prisma generate && prisma migrate deploy && tsc`.
 
 ---
@@ -122,7 +122,7 @@ a domain allowlist and rate limiting.
                                        │  HTTPS + licence key (Bearer)
                                        ▼
 ┌────────────────────────────────────────────────────────────────────────┐
-│  Chatbot Platform V7  (Express 5 + Prisma 6.7 + PostgreSQL, port 5200) │
+│  Chatbot Platform V7  (Express 5 + Prisma 6.7 + PostgreSQL, port 5500) │
 │                                                                        │
 │   /              public marketing home + GET /api/public/stats        │
 │   /portal        client portal (Bengali-first)                         │
@@ -201,10 +201,10 @@ built-in local TF-IDF matcher.
 cp .env.example .env        # fill DATABASE_URL + keys (see ENV KEYS)
 npm install
 npx prisma migrate dev      # create tables in your local PostgreSQL
-npm run dev                 # http://localhost:5200  (public home at /, setup at /setup)
+npm run dev                 # http://localhost:5500  (public home at /, setup at /setup)
 ```
 
-Then open `http://localhost:5200/setup` and work through the checklist
+Then open `http://localhost:5500/setup` and work through the checklist
 (database, client key, licence, shop connection, AI keys). Public home: `/`. Portal:
 `/portal`. Technical console: `/admin`. Health: `GET /api/health`.
 
@@ -221,7 +221,7 @@ credentials are never shared with AI.
 - **Build command:** `npm run build`
   (= `prisma generate && prisma migrate deploy && tsc` — pushes auto-migrate;
   `DATABASE_URL` must be available at build time).
-- **Start command:** `npm start` (`node dist/server.js`). **Port 5200.**
+- **Start command:** `npm start` (`node dist/server.js`). **Port 5500.**
 - Set every production env key from the ENV KEYS table in the Dokploy/
   Hostinger env panel — especially `NODE_ENV=production`,
   `LICENSE_MODE=enforce`, `DATABASE_URL`, `CHATBOT_ADMIN_KEY`,
@@ -549,9 +549,9 @@ failures:
 
 | Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
 |---|---|---|---|---|---|---|---|
-| `PORT` | Optional | Chatbot server .env | Operator | — | Public | `5200` | Defaults to 5200. Wrong port = Dokploy/proxy cannot reach the service; keep 5200. |
+| `PORT` | Optional | Chatbot server .env | Operator | — | Public | `5500` | Defaults to 5500. Wrong port = Dokploy/proxy cannot reach the service; keep 5500. |
 | `NODE_ENV` | Optional | Chatbot server .env | Operator | — | Public | `development` | Unset = development behaviour (looser guards). Production must be `production`. |
-| `DATABASE_URL` | Required | Chatbot server .env | Operator | — | Secret | `"postgresql://user:password@localhost:5432/chatbot?schema=public"` | No database = service cannot start / health 503. Wrong credentials = same. |
+| `DATABASE_URL` | Required | Chatbot server .env | Operator | — | Secret | `"postgresql://user:password@localhost:5501/chatbot?schema=public"` | No database = service cannot start / health 503. Wrong credentials = same. |
 | `PUBLIC_BASE_URL` | Optional | Chatbot server .env | Operator | — | Public | `https://chatbot.example.com` | Embed/install snippets guess the origin from the request; wrong value = snippets point at the wrong host. |
 | `PUBLIC_RATE_LIMIT_PER_MIN` | Optional | Chatbot server .env | Operator | — | Public | `300` | Default 300/min per client/IP. Too low = real customers get 429; too high = weaker abuse guard. |
 | `DOMAIN_ALLOWLIST_STRICT` | Optional | Chatbot server .env | Operator | — | Public | `false` | Default off: unknown Origin is logged/allowed for non-browser callers. On = stricter, may block server-side callers without Origin. |
