@@ -1,0 +1,1153 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>চ্যাটবট পোর্টাল — WebCraft Chatbot Portal</title>
+<meta name="description" content="Client portal for the WebCraft chatbot platform: usage, knowledge, settings, leads, conversations and channels." />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Galada&family=Hind+Siliguri:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f6f5f8;--surface:#fff;--ink:#1c1020;--muted:#6b5f72;--line:#e7e0ea;--line2:#f0eaf2;--brand:#5c092f;--brand2:#dc0050;--brand-soft:#fdf0f5;--ok:#047857;--ok-soft:#ecfdf5;--warn:#b45309;--warn-soft:#fffbeb;--bad:#b91c1c;--bad-soft:#fef2f2;--info:#4338ca;--info-soft:#eef2ff;--side:#180b14;--side2:#2a1220;--r:14px;--shadow:0 1px 2px rgba(24,11,20,.06),0 6px 18px rgba(24,11,20,.06)}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%}
+body{font:13.5px/1.6 "Plus Jakarta Sans","Hind Siliguri",-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg);-webkit-font-smoothing:antialiased}
+h1,h2,h3{margin:0;font-weight:650}h1{font-size:18px}h2{font-size:14.5px}h3{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+a{color:var(--brand2);text-decoration:none}code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;word-break:break-all}
+button,input,select,textarea{font:inherit;color:inherit}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:#fff;border-radius:9px;padding:7px 12px;font-size:13.5px;min-height:40px;font-weight:600;cursor:pointer;white-space:nowrap;transition:.12s}
+.btn:hover{border-color:#d8c9de;background:#fdfaff}.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn.primary{background:linear-gradient(135deg,var(--brand),var(--brand2));border-color:var(--brand);color:#fff}.btn.primary:hover{filter:brightness(1.08)}
+.btn.danger{color:var(--bad);border-color:#f3c9c9}.btn.danger:hover{background:var(--bad-soft)}
+.btn.ghost{border-color:transparent;background:transparent}.btn.ghost:hover{background:#f1eaf3}.btn.sm{padding:5px 10px;font-size:12.5px;min-height:36px;border-radius:8px}
+.field{display:flex;flex-direction:column;gap:5px;margin-bottom:14px}.field>label,.lbl{font-size:12.5px;font-weight:650;color:#453248}
+.field .help{font-size:12.5px;color:var(--muted)}
+input[type=text],input[type=email],input[type=password],input[type=number],input[type=date],input[type=search],input[type=color],select,textarea{width:100%;border:1px solid var(--line);background:#fff;border-radius:9px;padding:8px 10px;outline:none;font-size:16px;min-height:40px}
+input[type=color]{height:42px;padding:4px}
+input:focus,select:focus,textarea:focus{border-color:var(--brand2);box-shadow:0 0 0 3px rgba(220,0,80,.13)}
+textarea{min-height:90px;resize:vertical}input:disabled,select:disabled,textarea:disabled{background:#f4f1f5;color:#a294ab}
+.switch{position:relative;width:40px;height:23px;flex:none;display:inline-block}.switch input{opacity:0;width:0;height:0}
+.switch span{position:absolute;inset:0;background:#d6c9dc;border-radius:99px;transition:.15s;cursor:pointer}
+.switch span:before{content:"";position:absolute;left:3px;top:3px;width:17px;height:17px;background:#fff;border-radius:50%;transition:.15s;box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.switch input:checked+span{background:var(--brand2)}.switch input:checked+span:before{transform:translateX(17px)}
+.switch input:disabled+span{opacity:.45;cursor:not-allowed}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
+.card>.hd{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line2);flex-wrap:wrap}
+.card>.bd{padding:18px}
+.grid{display:grid;gap:16px}.g2{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(3,minmax(0,1fr))}.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:1100px){.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.g3{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){.g2,.g3,.g4{grid-template-columns:1fr}}
+.kpi{padding:13px 14px}.kpi .n{font-size:22px;font-weight:750;letter-spacing:-.02em}.kpi .t{font-size:12px;color:var(--muted)}
+.bar{height:10px;border-radius:99px;background:#f0e6ef;overflow:hidden;margin-top:8px}.bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--brand),var(--brand2));border-radius:99px}
+.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:560px}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);text-align:left;padding:8px 12px;background:#fbf8fc;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 12px;border-bottom:1px solid var(--line2);vertical-align:top}tr:last-child td{border-bottom:0}
+tbody tr.click{cursor:pointer}tbody tr.click:hover{background:#fdf7fb}
+.sub{font-size:12.5px;color:var(--muted)}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.sp{flex:1}.right{text-align:right}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:650;padding:2px 10px;border-radius:99px;background:#f1eaf3;color:#5b4a63;white-space:nowrap}
+.badge.ok{background:var(--ok-soft);color:var(--ok)}.badge.warn{background:var(--warn-soft);color:var(--warn)}
+.badge.bad{background:var(--bad-soft);color:var(--bad)}.badge.info{background:var(--info-soft);color:var(--info)}.badge.brand{background:var(--brand-soft);color:var(--brand)}
+.empty{padding:40px 20px;text-align:center;color:var(--muted)}.empty b{display:block;color:var(--ink);font-size:15px;margin-bottom:4px}
+.note{display:flex;gap:10px;padding:12px 14px;border-radius:11px;font-size:13.5px;margin-bottom:14px;flex-wrap:wrap}
+.note.warn{background:var(--warn-soft);color:#7c2d12;border:1px solid #fde7bb}.note.bad{background:var(--bad-soft);color:#7f1d1d;border:1px solid #f7caca}
+.note.info{background:var(--info-soft);color:#312e81;border:1px solid #dfe3ff}.note.ok{background:var(--ok-soft);color:#064e3b;border:1px solid #bfe9d6}
+.note.brand{background:var(--brand-soft);color:var(--brand);border:1px solid #f6d3e1}
+.kv{display:grid;grid-template-columns:170px 1fr;gap:7px 12px;font-size:13px}.kv dt{color:var(--muted)}.kv dd{margin:0;word-break:break-word}
+@media(max-width:600px){.kv{grid-template-columns:1fr}.kv dt{margin-top:6px}}
+.codebox{background:var(--side);color:#f3e8ef;border-radius:11px;padding:14px 16px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.55;white-space:pre-wrap;word-break:break-all;overflow:auto}
+.chips{display:flex;gap:6px;flex-wrap:wrap}.chip{border:1px solid var(--line);background:#fff;border-radius:99px;padding:4px 12px;font-size:13px;cursor:pointer}
+.chip.on{background:var(--side);color:#fff;border-color:var(--side)}
+#app{display:flex;min-height:100vh}
+.side{width:252px;background:var(--side);color:#e9d8e2;display:flex;flex-direction:column;position:sticky;top:0;height:100vh;flex:none}
+.brand{display:flex;align-items:center;gap:10px;padding:16px 16px 6px;color:#fff;font-weight:750;font-size:14.5px}
+.logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,var(--brand),var(--brand2));display:grid;place-items:center;color:#fff;flex:none}
+.brandsub{padding:0 18px 12px;font-size:12.5px;color:#b79cae;word-break:break-word}
+.nav{padding:6px 10px;overflow:auto;flex:1}.nav .grp{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#9a7d90;margin:14px 10px 6px}
+.nav a{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:10px;color:#e9d8e2;font-weight:550;cursor:pointer}
+.nav a:hover{background:var(--side2);color:#fff}.nav a.on{background:rgba(220,0,80,.24);color:#fff}
+.side .foot{padding:12px 16px;font-size:12px;color:#9a7d90;border-top:1px solid var(--side2)}
+.side .foot a{color:#e9a8c3}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{position:sticky;top:0;z-index:5;background:rgba(246,245,248,.92);backdrop-filter:blur(8px);display:flex;align-items:center;gap:12px;padding:14px 28px;border-bottom:1px solid var(--line)}
+.top h1{flex:1}.page{padding:24px 28px 64px;max-width:1240px;width:100%}.burger{display:none}
+.who{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 12px;border:1px solid var(--line);border-radius:99px;background:#fff;font-size:13px}
+@media(max-width:900px){.side{position:fixed;left:-264px;z-index:30;transition:.2s}.side.open{left:0;box-shadow:0 0 0 100vmax rgba(24,11,20,.45)}.burger{display:inline-flex}.top{padding:12px 16px}.page{padding:16px 16px 64px}.who span.nm{display:none}}
+.overlay{position:fixed;inset:0;background:rgba(24,11,20,.48);z-index:50;display:flex;justify-content:flex-end}
+.drawer{background:#fff;width:min(760px,100%);height:100%;display:flex;flex-direction:column;overflow:hidden}
+.drawer>.hd{padding:16px 22px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px}
+.drawer>.bd{padding:20px 22px;overflow:auto;flex:1}.drawer>.ft{padding:14px 22px;border-top:1px solid var(--line);display:flex;gap:10px;justify-content:flex-end;background:#fbf8fc;flex-wrap:wrap}
+.modalwrap{position:fixed;inset:0;background:rgba(24,11,20,.52);z-index:60;display:grid;place-items:center;padding:16px}
+.modal{background:#fff;border-radius:16px;width:min(460px,100%);padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.modal h2{font-size:15.5px;margin-bottom:6px}.modal p{color:var(--muted);margin:0 0 16px}
+.modal .acts{display:flex;gap:10px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
+#toasts{position:fixed;right:18px;bottom:18px;display:flex;flex-direction:column;gap:8px;z-index:90}
+.toast{background:var(--side);color:#fff;padding:11px 15px;border-radius:11px;box-shadow:0 8px 24px rgba(0,0,0,.25);max-width:400px;font-size:13.5px}
+.toast.ok{background:#065f46}.toast.bad{background:#991b1b}
+.login{min-height:100vh;display:grid;place-items:center;padding:20px;background:radial-gradient(1100px 520px at 50% -10%,#f8d7e5 0,transparent 60%),var(--bg)}
+.login .box{width:min(440px,100%);padding:22px}.login .logo{width:48px;height:48px;border-radius:14px;margin:0 auto 14px;font-size:22px}
+.login h1{text-align:center;margin-bottom:4px}.login .tag{text-align:center;color:var(--muted);margin-bottom:22px}
+.langrow{display:flex;justify-content:center;gap:6px;margin-bottom:16px}
+.msg{max-width:82%;padding:10px 14px;border-radius:16px;margin:6px 0;white-space:pre-wrap;word-break:break-word}
+.msg.user{background:linear-gradient(135deg,var(--brand),var(--brand2));color:#fff;margin-left:auto;border-bottom-right-radius:5px}
+.msg.bot,.msg.assistant{background:#f3edf4;border-bottom-left-radius:5px}
+.chatlog{display:flex;flex-direction:column;max-height:52vh;overflow:auto;padding:6px 2px}
+.chunk{border:1px solid var(--line);border-left:4px solid var(--brand2);border-radius:10px;padding:10px 12px;margin:8px 0;background:#fffdfd}
+.chunk .txt{white-space:pre-wrap;word-break:break-word;font-size:13.5px}
+.skel{height:14px;border-radius:6px;background:linear-gradient(90deg,#efe8f1,#f8f4f9,#efe8f1);background-size:200% 100%;animation:sh 1.2s infinite;margin:8px 0}
+@keyframes sh{to{background-position:-200% 0}}
+details summary{cursor:pointer;font-weight:650;padding:6px 0}
+.foot-note{margin-top:28px;color:var(--muted);font-size:12.5px;text-align:center}
+input,select,textarea,button,table{font-family:inherit}
+@media(min-width:768px){body{font-size:15px;line-height:1.65}h1{font-size:21px}h2{font-size:16px}h3{font-size:13px}
+.btn{padding:8px 14px;font-size:15px;border-radius:10px}.btn.sm{font-size:13px}.field>label,.lbl{font-size:13px}
+input[type=text],input[type=email],input[type=password],input[type=number],input[type=date],input[type=search],select,textarea{font-size:15px;padding:9px 11px;border-radius:10px}
+.kpi{padding:16px 18px}.kpi .n{font-size:27px}.kpi .t{font-size:13px}td{padding:11px 16px}th{font-size:12px;padding:10px 16px}
+.kv{font-size:14px}.brand{font-size:16px;padding:18px 18px 6px}.modal h2{font-size:17px}.login .box{padding:30px}}
+
+/* sidebar toggle + responsive header (owner 16 Dec 2026) */
+html,body{overflow-x:hidden;max-width:100%}
+.tablewrap,.tabs{overflow-x:auto;scrollbar-width:none;-ms-overflow-style:none}.tablewrap::-webkit-scrollbar,.tabs::-webkit-scrollbar{display:none}
+.side{transition:margin-left .2s ease,transform .2s ease}
+#app.side-collapsed .side{margin-left:-252px}
+.brandrow{display:flex;align-items:center;gap:6px;padding-right:10px}.brandrow .brand{flex:1;min-width:0}
+a.brand{text-decoration:none}a.brand:hover{color:#fff;opacity:.92}
+.sideclose{flex:none;width:36px;height:36px;border:0;border-radius:9px;background:transparent;color:#e9d8e2;font-size:17px;cursor:pointer;display:grid;place-items:center}
+.sideclose:hover{background:var(--side2);color:#fff}
+.backdrop{position:fixed;inset:0;background:rgba(24,11,20,.48);z-index:29;display:none}
+.top{padding:8px 12px;gap:8px}.top h1{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.burger{display:inline-flex!important;padding:6px 9px;min-height:38px}
+.who{font-size:12px;padding:4px 5px 4px 10px}
+@media(max-width:900px){.side{width:min(264px,84vw);left:0;transform:translateX(-105%);margin-left:0!important}
+.side.open{transform:translateX(0);box-shadow:12px 0 32px rgba(24,11,20,.35)}
+body.side-open .backdrop{display:block}.page{padding:14px 12px 56px}.card>.bd{padding:14px}.card>.hd{padding:11px 14px}}
+@media(min-width:768px){.top{padding:12px 24px}.top h1{font-size:19px}.who{font-size:13px}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div id="toasts" aria-live="polite"></div>
+<script>
+(() => {
+"use strict";
+/* ── WebCraft Chatbot client portal (V6) ──────────────────────────────────
+   Bengali-first, Galada. Talks ONLY to /api/portal/* on this service.
+   Every dynamic string is rendered through textContent (leads/conversations
+   contain customer-typed text). Response shapes are unwrapped defensively:
+   {success,data}, bare objects, and lists under items/rows/<name> all work,
+   so the portal survives small API shape differences. Licence state is
+   READ-ONLY here — WebCraft is the only commercial commander. */
+const $ = (s, r = document) => r.querySelector(s);
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else if (k === "value") el.value = v;
+    else if (["checked", "disabled", "selected", "readOnly"].includes(k)) el[k] = !!v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat(Infinity)) { if (kid == null || kid === false) continue; el.append(kid.nodeType ? kid : document.createTextNode(String(kid))); }
+  return el;
+}
+const esc = (v) => (v == null ? "" : String(v));
+const pick = (o, ...keys) => { for (const k of keys) if (o && o[k] !== undefined && o[k] !== null && o[k] !== "") return o[k]; return undefined; };
+
+/* ── i18n: Bengali first ── */
+const T = {
+  bn: { portal: "চ্যাটবট পোর্টাল", tagline: "আপনার চ্যাটবটের সবকিছু এক জায়গায়", login: "লগইন করুন", email: "ইমেইল", password: "পাসওয়ার্ড",
+    loginHelp: "WebCraft থেকে পাওয়া পোর্টাল ইমেইল ও পাসওয়ার্ড দিন। পাসওয়ার্ড ভুলে গেলে WebCraft-এর সঙ্গে যোগাযোগ করুন।",
+    dashboard: "ড্যাশবোর্ড", knowledge: "জ্ঞানভাণ্ডার", settings: "সেটিংস", leads: "লিড", conversations: "কথোপকথন", unanswered: "উত্তরহীন প্রশ্ন",
+    channels: "চ্যানেল", testBot: "বট পরীক্ষা", install: "ইনস্টল", users: "পোর্টাল ব্যবহারকারী", logout: "লগআউট", refresh: "রিফ্রেশ", save: "সংরক্ষণ করুন", cancel: "বাতিল",
+    loading: "লোড হচ্ছে…", error: "সমস্যা হয়েছে", retry: "আবার চেষ্টা করুন", empty: "এখনো কিছু নেই", search: "খুঁজুন…",
+    usageThisMonth: "এই মাসের মেসেজ", cap: "সীমা", unlimited: "সীমাহীন", licence: "লাইসেন্স", validUntil: "মেয়াদ পর্যন্ত",
+    licenceReadOnly: "লাইসেন্স শুধু WebCraft থেকে বদলানো যায় — এখানে এটি শুধু দেখা যাবে। নবায়ন বা প্যাকেজ বদলাতে WebCraft-এর সঙ্গে যোগাযোগ করুন।",
+    viewerNote: "আপনার অ্যাক্সেস শুধু দেখার জন্য (viewer) — পরিবর্তন করা যাবে না।",
+    addKnowledge: "নতুন জ্ঞান যোগ করুন", upload: "ফাইল আপলোড", title: "শিরোনাম", content: "বিষয়বস্তু", language: "ভাষা",
+    visibility: "দৃশ্যমানতা", public: "সবার জন্য (public)", private: "গোপন (private)", status: "অবস্থা", published: "প্রকাশিত", draft: "খসড়া",
+    expiresAt: "মেয়াদ শেষ (ঐচ্ছিক)", category: "বিভাগ / ট্যাগ", edit: "সম্পাদনা", del: "মুছুন", chunks: "খণ্ড (chunk)",
+    uploadHelp: "TXT, MD, PDF বা DOCX ফাইল দিন — লেখা বের করে খণ্ডে ভাগ করে বটকে শেখানো হবে।",
+    addToKnowledge: "জ্ঞানভাণ্ডারে যোগ করুন", question: "প্রশ্ন", count: "বার", lastSeen: "শেষ দেখা", channel: "চ্যানেল",
+    name: "নাম", phone: "ফোন", product: "পণ্য / বিষয়", date: "তারিখ", customer: "ক্রেতা", messages: "মেসেজ",
+    connectFacebook: "Facebook পেজ যুক্ত করুন", connected: "যুক্ত আছে", notConnected: "যুক্ত নেই", disconnect: "বিচ্ছিন্ন করুন",
+    manualFallback: "ম্যানুয়ালি যুক্ত করুন (OAuth কাজ না করলে)", pageId: "Facebook Page ID", pageToken: "Page Access Token",
+    waPhoneId: "WhatsApp Phone Number ID", waToken: "WhatsApp Access Token", connect: "যুক্ত করুন", health: "স্বাস্থ্য / অবস্থা",
+    testHelp: "ক্রেতা যেভাবে প্রশ্ন করে সেভাবে লিখুন। বটের উত্তর ও কোন জ্ঞান-খণ্ড থেকে উত্তর এসেছে তা দেখা যাবে। এই পরীক্ষা ক্রেতার কাছে যায় না।",
+    ask: "প্রশ্ন পাঠান", askPlaceholder: "যেমন: ডেলিভারি চার্জ কত?", botReply: "বটের উত্তর", usedChunks: "ব্যবহৃত জ্ঞান-খণ্ড",
+    noChunks: "কোনো জ্ঞান-খণ্ড ব্যবহার হয়নি (দোকানের তথ্য বা সাধারণ উত্তর)।",
+    installHelp: "নিচের যেকোনো একটি পদ্ধতিতে উইজেট বসান। স্ক্রিপ্ট পদ্ধতিতে কোনো কোড বদলাতে হয় না; React/Next পদ্ধতিতে প্যাকেজ ব্যবহার হয়।",
+    copy: "কপি করুন", copied: "কপি হয়েছে", scriptEmbed: "স্ক্রিপ্ট এম্বেড (যেকোনো ওয়েবসাইট)", reactEmbed: "React / Next.js",
+    envVars: "পরিবেশ ভেরিয়েবল (.env)", clientKey: "ক্লায়েন্ট কী", saved: "সংরক্ষিত হয়েছে", deleted: "মুছে ফেলা হয়েছে",
+    confirmDelete: "সত্যিই মুছে ফেলবেন? এটি ফেরানো যাবে না।", confirmDisconnect: "চ্যানেলটি বিচ্ছিন্ন করবেন? বট সেখানে উত্তর দেওয়া বন্ধ করবে।",
+    settingsHelp: "এখানে শুধু আপনার লাইসেন্সে অনুমোদিত সেটিংসই বদলানো যাবে। গোপন কী কখনো দেখানো হয় না — খালি রাখলে আগেরটাই থাকবে।",
+    set: "সেট করা আছে", notSet: "সেট করা নেই", leaveBlank: "খালি রাখলে আগের মান থাকবে",
+    roleOwner: "মালিক", roleStaff: "স্টাফ", roleViewer: "দর্শক", developedBy: "Developed by: webcraft.com.bd",
+    fbHelp: "এক ক্লিকে আপনার Facebook পেজ যুক্ত করুন — Messenger ও পেজের কমেন্টে বট উত্তর দেবে।",
+    waHelp: "WhatsApp Business নম্বরে বট উত্তর দেবে (লাইসেন্সে whatsappChannel থাকতে হবে)।",
+    websiteHelp: "আপনার ওয়েবসাইটের চ্যাট উইজেট। ইনস্টল পেজ থেকে কোড নিন।",
+    recentLeads: "সাম্প্রতিক লিড", recentConversations: "সাম্প্রতিক কথোপকথন", topUnanswered: "সবচেয়ে বেশি উত্তরহীন প্রশ্ন",
+    knowledgeCount: "জ্ঞান এন্ট্রি", leadsCount: "লিড", conversationsCount: "কথোপকথন", unansweredCount: "উত্তরহীন প্রশ্ন",
+    ssoWorking: "WebCraft থেকে লগইন করা হচ্ছে…", sessionExpired: "সেশন শেষ হয়ে গেছে — আবার লগইন করুন।",
+    source: "উৎস", updated: "হালনাগাদ", view: "দেখুন", close: "বন্ধ করুন", score: "মিল",
+    memory: "মেমোরি (জ্ঞানভাণ্ডার)", routeType: "পেজের ধরন", indexStatus: "ইনডেক্স অবস্থা",
+    websiteMemory: "ওয়েবসাইট থেকে AI মেমোরি তৈরি করুন", websiteUrl: "আপনার ওয়েবসাইটের ঠিকানা (URL)",
+    websiteHelp: "শুধু আপনার অনুমোদিত ডোমেইন (allowedDomains / যুক্ত দোকান) থেকেই পড়া হবে। প্রোডাক্ট, ডেলিভারি, রিটার্ন, FAQ পেজ থেকে মেমোরি তৈরি হবে। দাম/স্টক কখনো মেমোরি থেকে লাইভ বলা হবে না — লাইভ দাম দোকানের API থেকে আসে।",
+    runWebsite: "মেমোরি তৈরি করুন", maxPages: "সর্বোচ্চ পেজ", schedule: "স্বয়ংক্রিয় রিফ্রেশ", scheduleOff: "বন্ধ", everyHours: "ঘণ্টা পরপর",
+    sources: "ওয়েবসাইট সোর্স", runs: "সাম্প্রতিক রান", refreshNow: "এখন রিফ্রেশ", deleteSource: "সোর্স মুছুন",
+    testRetrieval: "রিট্রিভাল পরীক্ষা", testRetrievalHelp: "ক্রেতার প্রশ্ন লিখুন — বট কোন মেমোরি-খণ্ড পাবে তা দেখুন।", test: "পরীক্ষা করুন",
+    allSources: "সব সোর্স", allStatuses: "সব অবস্থা", lastRun: "শেষ রান", nextRun: "পরের রান",
+    licenceLocked: "লাইসেন্স বর্তমানে বন্ধ/মেয়াদোত্তীর্ণ — বট ক্রেতাদের উত্তর দিচ্ছে না। অনুগ্রহ করে ওয়েবসাইট সেবাদাতা WebCraft-এর সঙ্গে যোগাযোগ করুন।" },
+  en: { portal: "Chatbot Portal", tagline: "Everything about your chatbot, in one place", login: "Log in", email: "Email", password: "Password",
+    loginHelp: "Use the portal email and password WebCraft gave you. Forgot it? Contact WebCraft.",
+    dashboard: "Dashboard", knowledge: "Knowledge", settings: "Settings", leads: "Leads", conversations: "Conversations", unanswered: "Unanswered",
+    channels: "Channels", testBot: "Test bot", install: "Install", users: "Portal users", logout: "Log out", refresh: "Refresh", save: "Save", cancel: "Cancel",
+    loading: "Loading…", error: "Something went wrong", retry: "Try again", empty: "Nothing here yet", search: "Search…",
+    usageThisMonth: "Messages this month", cap: "Cap", unlimited: "Unlimited", licence: "Licence", validUntil: "Valid until",
+    licenceReadOnly: "The licence can only be changed from WebCraft — here it is read-only. Contact WebCraft to renew or change package.",
+    viewerNote: "Your access is view-only (viewer) — changes are disabled.",
+    addKnowledge: "Add knowledge", upload: "Upload file", title: "Title", content: "Content", language: "Language",
+    visibility: "Visibility", public: "Public", private: "Private", status: "Status", published: "Published", draft: "Draft",
+    expiresAt: "Expires (optional)", category: "Category / tags", edit: "Edit", del: "Delete", chunks: "chunks",
+    uploadHelp: "Give a TXT, MD, PDF or DOCX file — its text is extracted, chunked and taught to the bot.",
+    addToKnowledge: "Add to knowledge", question: "Question", count: "Times", lastSeen: "Last seen", channel: "Channel",
+    name: "Name", phone: "Phone", product: "Product / topic", date: "Date", customer: "Customer", messages: "Messages",
+    connectFacebook: "Connect Facebook Page", connected: "Connected", notConnected: "Not connected", disconnect: "Disconnect",
+    manualFallback: "Connect manually (if OAuth does not work)", pageId: "Facebook Page ID", pageToken: "Page Access Token",
+    waPhoneId: "WhatsApp Phone Number ID", waToken: "WhatsApp Access Token", connect: "Connect", health: "Health / status",
+    testHelp: "Ask exactly like a customer. You will see the bot's reply and which knowledge chunks it used. Nothing is sent to customers.",
+    ask: "Ask", askPlaceholder: "e.g. What is the delivery charge?", botReply: "Bot reply", usedChunks: "Knowledge chunks used",
+    noChunks: "No knowledge chunk was used (shop data or a general answer).",
+    installHelp: "Install the widget with any one method below. The script needs no code changes; React/Next uses the package.",
+    copy: "Copy", copied: "Copied", scriptEmbed: "Script embed (any website)", reactEmbed: "React / Next.js",
+    envVars: "Environment variables (.env)", clientKey: "Client key", saved: "Saved", deleted: "Deleted",
+    confirmDelete: "Really delete? This cannot be undone.", confirmDisconnect: "Disconnect this channel? The bot will stop replying there.",
+    settingsHelp: "Only settings allowed by your licence can be changed here. Secret keys are never shown — leave blank to keep the current one.",
+    set: "set", notSet: "not set", leaveBlank: "Leave blank to keep current value",
+    roleOwner: "Owner", roleStaff: "Staff", roleViewer: "Viewer", developedBy: "Developed by: webcraft.com.bd",
+    fbHelp: "Connect your Facebook Page in one click — the bot answers Messenger and Page comments.",
+    waHelp: "The bot answers on your WhatsApp Business number (needs the whatsappChannel licence feature).",
+    websiteHelp: "The chat widget on your website. Get the code from the Install page.",
+    recentLeads: "Recent leads", recentConversations: "Recent conversations", topUnanswered: "Most-asked unanswered questions",
+    knowledgeCount: "Knowledge entries", leadsCount: "Leads", conversationsCount: "Conversations", unansweredCount: "Unanswered questions",
+    ssoWorking: "Signing you in from WebCraft…", sessionExpired: "Your session expired — please log in again.",
+    source: "Source", updated: "Updated", view: "View", close: "Close", score: "match",
+    memory: "Memory (knowledge)", routeType: "Page type", indexStatus: "Index status",
+    websiteMemory: "Make AI memory from your website", websiteUrl: "Your website URL",
+    websiteHelp: "Reads only your approved domain (allowedDomains / connected shop). Product, delivery, return and FAQ pages become memory. Price/stock are never answered live from memory — live values come from the shop API.",
+    runWebsite: "Make memory", maxPages: "Max pages", schedule: "Auto refresh", scheduleOff: "Off", everyHours: "hours",
+    sources: "Website sources", runs: "Recent runs", refreshNow: "Refresh now", deleteSource: "Delete source",
+    testRetrieval: "Test retrieval", testRetrievalHelp: "Type a customer question — see which memory chunks the bot would get.", test: "Test",
+    allSources: "All sources", allStatuses: "All statuses", lastRun: "Last run", nextRun: "Next run",
+    licenceLocked: "The licence is currently locked/expired — the bot is not answering customers. Please contact website service provider WebCraft." },
+};
+let lang = localStorage.getItem("portal_lang") || "bn";
+const t = (k) => (T[lang] && T[lang][k]) || T.bn[k] || k;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const fmtDay = (d) => { if (!d) return "—"; const x = new Date(d); return isNaN(x) ? esc(d) : `${x.getDate()} ${MONTHS[x.getMonth()]} ${x.getFullYear()}`; };
+const fmtDate = (d) => (d ? fmtDay(d) + ", " + new Date(d).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "—");
+const num = (v) => (v == null || v === "" || isNaN(Number(v)) ? null : Number(v));
+const toast = (msg, kind = "") => { const el = h("div", { class: "toast " + kind }, msg); $("#toasts").append(el); setTimeout(() => el.remove(), kind === "bad" ? 6500 : 3500); };
+const copyText = async (text) => { try { await navigator.clipboard.writeText(text); toast(t("copied"), "ok"); } catch { toast(t("error"), "bad"); } };
+const badge = (text, kind = "") => h("span", { class: "badge " + kind }, text);
+const statusBadge = (s) => { const v = esc(s).toUpperCase(); return badge(s || "—", /ACTIVE|TRIAL|CONNECTED|PUBLISHED|OK|HEALTHY|NEW/.test(v) ? "ok" : /PAST|DRAFT|PENDING|WARN|DEGRADED/.test(v) ? "warn" : /LOCK|EXPIRED|SUSPENDED|CANCELLED|ERROR|DISCONNECTED|FAILED/.test(v) ? "bad" : ""); };
+
+/* ── API (defensive unwrap; cookie session + optional Bearer token) ── */
+const S = { me: null, page: "dashboard", token: sessionStorage.getItem("portal_token") || "" };
+function unwrap(d) {
+  if (d && typeof d === "object" && "data" in d && ("success" in d || "message" in d)) return d.data;
+  return d;
+}
+function listOf(d, ...keys) {
+  const u = unwrap(d);
+  if (Array.isArray(u)) return u;
+  if (u && typeof u === "object") for (const k of [...keys, "items", "rows", "results", "list"]) if (Array.isArray(u[k])) return u[k];
+  return [];
+}
+async function api(path, opts = {}) {
+  const headers = { ...(opts.headers || {}) };
+  if (S.token) headers.authorization = "Bearer " + S.token;
+  let body = opts.body;
+  if (body !== undefined && !(body instanceof FormData)) { headers["content-type"] = "application/json"; body = JSON.stringify(body); }
+  const res = await fetch("/api/portal" + path, { method: opts.method || "GET", headers, body, credentials: "include" });
+  const text = await res.text();
+  let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = { message: text }; }
+  if (!res.ok) {
+    const err = new Error(pick(data, "message", "error") || ("HTTP " + res.status));
+    err.status = res.status; err.data = data;
+    if (res.status === 401 && S.me) { S.me = null; S.token = ""; sessionStorage.removeItem("portal_token"); renderLogin(t("sessionExpired")); }
+    throw err;
+  }
+  return unwrap(data);
+}
+/* Try the canonical call, then documented fallbacks only on 404/405. */
+async function apiFallback(calls) {
+  let last;
+  for (const c of calls) { try { return await api(c.path, c); } catch (e) { last = e; if (![404, 405].includes(e.status)) throw e; } }
+  throw last;
+}
+/* Absolute-path variant for the shared channels API (same portal Bearer session). */
+async function apiAbs(path, opts = {}) {
+  const headers = { ...(opts.headers || {}) };
+  if (S.token) headers.authorization = "Bearer " + S.token;
+  let body = opts.body;
+  if (body !== undefined && !(body instanceof FormData)) { headers["content-type"] = "application/json"; body = JSON.stringify(body); }
+  const res = await fetch(path, { method: opts.method || "GET", headers, body, credentials: "include" });
+  const text = await res.text(); let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = { message: text }; }
+  if (!res.ok) { const e = new Error(pick(data, "message", "error") || ("HTTP " + res.status)); e.status = res.status; throw e; }
+  return unwrap(data);
+}
+const isViewer = () => /viewer/i.test(esc(pick(S.me, "role") || pick(S.me && S.me.user, "role") || ""));
+const clientOf = () => (S.me && (S.me.client || S.me.shop || S.me)) || {};
+const clientKeyOf = () => esc(pick(clientOf(), "clientKey", "key") || pick(S.me, "clientKey") || pick(S.me && S.me.user, "clientKey") || "");
+function guard(btn, fn, okMsg) {
+  return (async () => { btn.disabled = true; try { const r = await fn(); if (okMsg) toast(okMsg, "ok"); return r; }
+    catch (e) { toast(e.message || t("error"), "bad"); throw e; } finally { btn.disabled = false; } })();
+}
+function field(label, control, help) { return h("div", { class: "field" }, h("label", {}, label), control, help ? h("span", { class: "help" }, help) : null); }
+function kvList(obj) {
+  const dl = h("dl", { class: "kv" });
+  for (const [k, v] of Object.entries(obj)) { if (v === undefined || v === null || v === "") continue; dl.append(h("dt", {}, k), h("dd", {}, v && v.nodeType ? v : esc(v))); }
+  return dl;
+}
+function table(cols, rows, opts = {}) {
+  if (!rows.length) return h("div", { class: "empty" }, h("b", {}, opts.emptyTitle || t("empty")), opts.emptySub || "");
+  const tb = h("tbody", {});
+  for (const r of rows) {
+    const tr = h("tr", opts.onRow ? { class: "click", onclick: () => opts.onRow(r) } : {});
+    for (const c of cols) { const v = c.render(r); tr.append(h("td", {}, v && v.nodeType ? v : esc(v ?? "—"))); }
+    tb.append(tr);
+  }
+  return h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, h("tr", {}, cols.map((c) => h("th", {}, c.label)))), tb));
+}
+function errorBox(e, retry) {
+  return h("div", { class: "note bad" }, h("span", { style: { flex: 1 } }, h("b", {}, t("error") + ": "), e.message || esc(e)),
+    retry ? h("button", { class: "btn sm", onclick: retry }, t("retry")) : null);
+}
+function loadingCard() { return h("div", { class: "card" }, h("div", { class: "bd" }, h("div", { class: "skel", style: { width: "42%" } }), h("div", { class: "skel" }), h("div", { class: "skel", style: { width: "68%" } }))); }
+function confirmBox(title, body, confirmText) {
+  return new Promise((resolve) => {
+    const wrap = h("div", { class: "modalwrap", onclick: (e) => { if (e.target === wrap) done(false); } });
+    const done = (v) => { wrap.remove(); resolve(v); };
+    wrap.append(h("div", { class: "modal", role: "dialog", "aria-modal": "true" }, h("h2", {}, title), h("p", {}, body),
+      h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => done(false) }, t("cancel")),
+        h("button", { class: "btn primary", onclick: () => done(true) }, confirmText || t("save")))));
+    document.body.append(wrap);
+  });
+}
+function drawer(title, build) {
+  const wrap = h("div", { class: "overlay", onclick: (e) => { if (e.target === wrap) close(); } });
+  const body = h("div", { class: "bd" }), foot = h("div", { class: "ft" });
+  const close = () => wrap.remove();
+  wrap.append(h("div", { class: "drawer", role: "dialog", "aria-modal": "true" },
+    h("div", { class: "hd" }, h("h2", { style: { flex: 1 } }, title), h("button", { class: "btn ghost sm", onclick: close, "aria-label": t("close") }, "✕")),
+    body, foot));
+  document.body.append(wrap);
+  build({ body, foot, close });
+  return { body, foot, close };
+}
+function codeBlock(title, code) {
+  return h("div", { style: { marginBottom: "18px" } },
+    h("div", { class: "row", style: { marginBottom: "8px" } }, h("span", { class: "lbl", style: { flex: 1 } }, title),
+      h("button", { class: "btn sm", onclick: () => copyText(code) }, t("copy"))),
+    h("div", { class: "codebox" }, code));
+}
+function langToggle(onChange) {
+  const mk = (code, label) => h("button", { class: "chip" + (lang === code ? " on" : ""), onclick: () => { lang = code; localStorage.setItem("portal_lang", code); document.documentElement.lang = code; onChange(); } }, label);
+  return h("span", { class: "chips" }, mk("bn", "বাংলা"), mk("en", "English"));
+}
+
+/* ── login + SSO ── */
+function renderLogin(msg) {
+  document.documentElement.lang = lang;
+  const email = h("input", { type: "email", autocomplete: "username", placeholder: "owner@shop.com" });
+  const pass = h("input", { type: "password", autocomplete: "current-password", placeholder: "••••••••" });
+  const err = h("div", {});
+  const btn = h("button", { class: "btn primary", style: { width: "100%", justifyContent: "center", padding: "11px" } }, t("login"));
+  const submit = (clientKey) => guard(btn, async () => {
+    const d = await api("/login", { method: "POST", body: { email: email.value.trim(), password: pass.value, ...(clientKey ? { clientKey } : {}) } });
+    if (d && d.needsClientChoice) {
+      err.replaceChildren(h("div", { class: "note info" }, lang === "bn" ? "এই ইমেইল একাধিক ব্যবসায় আছে — কোনটিতে ঢুকবেন বেছে নিন:" : "This email belongs to more than one business — choose one:"),
+        (d.choices || []).map((c) => h("button", { class: "btn", style: { width: "100%", justifyContent: "center", marginTop: "8px" }, onclick: () => submit(c.clientKey) }, c.shopName || c.clientKey)));
+      return;
+    }
+    const token = pick(d, "token", "accessToken", "sessionToken");
+    if (token) { S.token = token; sessionStorage.setItem("portal_token", token); }
+    await boot();
+  }).catch((e) => err.replaceChildren(h("div", { class: "note bad" }, e.message)));
+  btn.onclick = () => submit();
+  pass.addEventListener("keydown", (e) => { if (e.key === "Enter") submit(); });
+  $("#root").replaceChildren(h("div", { class: "login" }, h("div", { class: "card box" },
+    h("div", { class: "logo" }, "◉"), h("h1", {}, t("portal")), h("div", { class: "tag" }, t("tagline")),
+    h("div", { class: "langrow" }, langToggle(() => renderLogin(msg))),
+    msg ? h("div", { class: "note warn" }, msg) : null, err,
+    field(t("email"), email), field(t("password"), pass, t("loginHelp")), btn,
+    h("div", { class: "foot-note" }, t("developedBy")))));
+  email.focus();
+}
+function renderInvite(token) {
+  const name = h("input", { type: "text", autocomplete: "name" });
+  const pass = h("input", { type: "password", autocomplete: "new-password", placeholder: "••••••••" });
+  const err = h("div", {});
+  const btn = h("button", { class: "btn primary", style: { width: "100%", justifyContent: "center", padding: "11px" } }, t("login"));
+  btn.onclick = () => guard(btn, async () => {
+    const d = await api("/invite/accept", { method: "POST", body: { token, password: pass.value, name: name.value.trim() || undefined } });
+    const tok = pick(d, "token", "accessToken", "sessionToken");
+    if (tok) { S.token = tok; sessionStorage.setItem("portal_token", tok); }
+    history.replaceState(null, "", location.pathname + location.hash);
+    await boot();
+  }).catch((e) => err.replaceChildren(h("div", { class: "note bad" }, e.message)));
+  $("#root").replaceChildren(h("div", { class: "login" }, h("div", { class: "card box" },
+    h("div", { class: "logo" }, "◉"), h("h1", {}, t("portal")), h("div", { class: "tag" }, t("tagline")),
+    h("div", { class: "langrow" }, langToggle(() => renderInvite(token))), err,
+    field(t("name"), name), field(t("password"), pass), btn,
+    h("div", { class: "foot-note" }, t("developedBy")))));
+}
+async function trySso() {
+  const q = new URLSearchParams(location.search);
+  const token = q.get("sso") || q.get("ssoToken") || q.get("token");
+  if (!token) return false;
+  $("#root").replaceChildren(h("div", { class: "login" }, h("div", { class: "card box" }, h("div", { class: "logo" }, "◉"),
+    h("h1", {}, t("portal")), h("div", { class: "tag" }, t("ssoWorking")))));
+  try {
+    const d = await apiFallback([
+      { path: "/sso", method: "POST", body: { token } },
+      { path: "/login/sso", method: "POST", body: { token } },
+      { path: "/login", method: "POST", body: { ssoToken: token } },
+    ]);
+    const tok = pick(d, "token", "accessToken", "sessionToken");
+    if (tok) { S.token = tok; sessionStorage.setItem("portal_token", tok); }
+    return true;
+  } catch { return false; }
+  finally { history.replaceState(null, "", location.pathname + location.hash); }
+}
+
+/* ── shell ── */
+const PAGES = [
+  ["dashboard", "dashboard"], ["knowledge", "knowledge"], ["settings", "settings"],
+  ["leads", "leads"], ["conversations", "conversations"], ["unanswered", "unanswered"],
+  ["channels", "channels"], ["test", "testBot"], ["install", "install"], ["users", "users"],
+];
+const RENDER = {};
+function shell() {
+  const user = (S.me && (S.me.user || S.me)) || {};
+  const client = clientOf();
+  const shopName = pick(client, "shopName", "name", "title") || pick(S.me, "shopName") || t("portal");
+  const role = esc(pick(user, "role") || pick(S.me, "role") || "");
+  const roleLabel = /owner/i.test(role) ? t("roleOwner") : /staff/i.test(role) ? t("roleStaff") : /viewer/i.test(role) ? t("roleViewer") : role;
+  const backdrop = h("div", { class: "backdrop", onclick: () => closeSide() });
+  const closeSide = () => { side.classList.remove("open"); document.body.classList.remove("side-open"); };
+  const toggleSide = () => {
+    if (window.innerWidth <= 900) { const open = side.classList.toggle("open"); document.body.classList.toggle("side-open", open); }
+    else { const app = $("#app"); const collapsed = app.classList.toggle("side-collapsed"); try { localStorage.setItem("portal_side_collapsed", collapsed ? "1" : "0"); } catch {} }
+  };
+  const side = h("aside", { class: "side" },
+    h("div", { class: "brandrow" },
+      h("a", { class: "brand", href: "/", title: "Home" }, h("span", { class: "logo" }, "◉"), t("portal")),
+      h("button", { class: "sideclose", "aria-label": "Close sidebar", title: "Close sidebar", onclick: () => window.innerWidth <= 900 ? closeSide() : toggleSide() }, "✕")),
+    h("div", { class: "brandsub" }, shopName),
+    h("nav", { class: "nav" }, PAGES.filter(([id]) => id !== "users" || /owner/i.test(role)).map(([id, key]) =>
+      h("a", { class: S.page === id ? "on" : "", onclick: () => { S.page = id; location.hash = "#/" + id; closeSide(); shell(); } }, t(key)))),
+    h("div", { class: "foot" }, t("developedBy").replace("webcraft.com.bd", ""), h("a", { href: "https://webcraft.com.bd", target: "_blank", rel: "noopener" }, "webcraft.com.bd")));
+  const pageEl = h("div", { class: "page" });
+  const logoutBtn = h("button", { class: "btn sm ghost", onclick: async () => {
+    try { await api("/logout", { method: "POST", body: {} }); } catch { /* session may already be gone */ }
+    S.me = null; S.token = ""; sessionStorage.removeItem("portal_token"); renderLogin();
+  } }, t("logout"));
+  let sideCollapsed = false; try { sideCollapsed = localStorage.getItem("portal_side_collapsed") === "1"; } catch {}
+  $("#root").replaceChildren(h("div", { id: "app", class: sideCollapsed && window.innerWidth > 900 ? "side-collapsed" : "" }, backdrop, side, h("div", { class: "main" },
+    h("div", { class: "top" },
+      h("button", { class: "btn ghost burger", onclick: toggleSide, "aria-label": "Toggle sidebar", title: "Toggle sidebar" }, "☰"),
+      h("h1", {}, t((PAGES.find((p) => p[0] === S.page) || [])[1] || "dashboard")),
+      langToggle(shell),
+      h("span", { class: "who" }, h("span", { class: "nm" }, pick(user, "name", "email") || ""), roleLabel ? badge(roleLabel, "brand") : null, logoutBtn)),
+    pageEl)));
+  if (isViewer()) pageEl.append(h("div", { class: "note info" }, t("viewerNote")));
+  const render = RENDER[S.page] || RENDER.dashboard;
+  Promise.resolve(render(pageEl)).catch((e) => pageEl.append(errorBox(e, shell)));
+}
+function licenceOf(d) {
+  return (d && (d.licence || d.license)) || (S.me && (S.me.licence || S.me.license)) ||
+    (clientOf() && (clientOf().licence || clientOf().license)) || null;
+}
+function licenceCard(d) {
+  const lic = licenceOf(d) || {};
+  const status = pick(lic, "status", "licenseStatus") || pick(clientOf(), "licenseStatus", "status");
+  const validUntil = pick(lic, "validUntil", "expiresAt") || pick(clientOf(), "validUntil");
+  const rawFeatures = lic.features || (S.me && S.me.features) || clientOf().features || null;
+  const features = Array.isArray(rawFeatures)
+    ? Object.fromEntries(rawFeatures.map((f) => [f.key, f.value])) : rawFeatures;
+  const locked = /SUSPENDED|EXPIRED|CANCELLED|LOCKED/i.test(esc(status)) || (validUntil && new Date(validUntil) < new Date() && !/PAST_DUE/i.test(esc(status)));
+  const kids = [h("div", { class: "note brand" }, t("licenceReadOnly"))];
+  if (locked) kids.push(h("div", { class: "note bad" }, t("licenceLocked")));
+  kids.push(kvList({
+    [t("status")]: status ? statusBadge(status) : "—",
+    [t("validUntil")]: validUntil ? fmtDay(validUntil) : t("unlimited"),
+    [t("cap")]: (() => { const c = num(pick(lic, "monthlyMessageCap", "chatbotMonthlyMessages", "cap")) ?? num(features && features.chatbotMonthlyMessages); return c == null ? t("unlimited") : c.toLocaleString(); })(),
+  }));
+  if (features && typeof features === "object") {
+    const chips = Object.entries(features).filter(([, v]) => v === true || (typeof v === "number" && v > 0))
+      .map(([k, v]) => badge(k + (typeof v === "number" ? ": " + v.toLocaleString() : ""), "info"));
+    if (chips.length) kids.push(h("div", { class: "lbl", style: { margin: "12px 0 6px" } }, t("licence")), h("div", { class: "chips" }, chips));
+  }
+  return h("div", { class: "card" }, h("div", { class: "hd" }, h("h2", {}, t("licence")), badge("WebCraft", "brand")), h("div", { class: "bd" }, kids));
+}
+
+/* ── dashboard / usage (P-03) ── */
+RENDER.dashboard = async (page) => {
+  const holder = h("div", {}, loadingCard()); page.append(holder);
+  let d;
+  try { d = await api("/dashboard"); } catch (e) { holder.replaceChildren(errorBox(e, shell)); return; }
+  const u = (d && (d.usage || d)) || {};
+  const used = num(pick(u, "messagesThisMonth", "used", "usage", "monthlyMessages", "messagesUsed", "count"));
+  const cap = num(pick(u, "monthlyMessageCap", "cap", "limit", "chatbotMonthlyMessages"));
+  const pct = used != null && cap ? Math.min(100, Math.round((used / cap) * 100)) : null;
+  const counts = (d && (d.counts || d.totals || d.stats)) || {};
+  const kpi = (label, value, extra) => h("div", { class: "card kpi" }, h("div", { class: "t" }, label),
+    h("div", { class: "n" }, value == null ? "—" : Number(value).toLocaleString()), extra || null);
+  const kids = [
+    h("div", { class: "grid g4", style: { marginBottom: "16px" } },
+      kpi(t("usageThisMonth"), used, cap != null
+        ? h("div", {}, h("div", { class: "sub" }, `${t("cap")}: ${cap.toLocaleString()}${pct != null ? " · " + pct + "%" : ""}`),
+            h("div", { class: "bar" }, h("i", { style: { width: (pct || 0) + "%" } })))
+        : h("div", { class: "sub" }, t("cap") + ": " + t("unlimited"))),
+      kpi(t("leadsCount"), num(pick(counts, "leads", "leadCount")) ?? num(pick(d, "leadsCount")) ?? num(d && d.leads)),
+      kpi(t("conversationsCount"), num(pick(counts, "conversations", "conversationCount")) ?? num(pick(d, "conversationsCount")) ?? num(u.sessions)),
+      kpi(t("unansweredCount"), num(pick(counts, "unanswered", "unansweredCount")) ?? num(pick(d, "unansweredCount", "unansweredOpen")))),
+    h("div", { class: "grid g2", style: { marginBottom: "16px" } }, licenceCard(d),
+      h("div", { class: "card" }, h("div", { class: "hd" }, h("h2", {}, t("knowledgeCount"))),
+        h("div", { class: "bd" }, kvList({
+          [t("knowledgeCount")]: num(pick(counts, "knowledge", "knowledgeCount", "knowledgeEntries")) ?? num(pick(d, "knowledgeCount")) ?? num(d && d.knowledge && d.knowledge.entries) ?? "—",
+          [t("clientKey")]: clientKeyOf() ? h("code", {}, clientKeyOf()) : "—",
+          [t("channel")]: channelSummaryText(d),
+        }),
+        h("div", { class: "row", style: { marginTop: "12px" } },
+          h("button", { class: "btn sm", onclick: () => go("knowledge") }, t("addKnowledge")),
+          h("button", { class: "btn sm", onclick: () => go("test") }, t("testBot")),
+          h("button", { class: "btn sm", onclick: () => go("install") }, t("install")))))),
+  ];
+  const recentLeads = listOf(d && d.recentLeads, "leads").length ? listOf(d.recentLeads, "leads") : (Array.isArray(d && d.leads) ? d.leads : []);
+  const recentConvs = Array.isArray(d && d.recentConversations) ? d.recentConversations : (Array.isArray(d && d.conversations) ? d.conversations : []);
+  const topUn = Array.isArray(d && d.topUnanswered) ? d.topUnanswered : (Array.isArray(d && d.unanswered) ? d.unanswered : []);
+  if (recentLeads.length) kids.push(sectionCard(t("recentLeads"), leadTable(recentLeads.slice(0, 5)), () => go("leads")));
+  if (recentConvs.length) kids.push(sectionCard(t("recentConversations"), conversationTable(recentConvs.slice(0, 5)), () => go("conversations")));
+  if (topUn.length) kids.push(sectionCard(t("topUnanswered"), unansweredTable(topUn.slice(0, 5)), () => go("unanswered")));
+  holder.replaceChildren(...kids);
+};
+function go(page) { S.page = page; location.hash = "#/" + page; shell(); }
+function sectionCard(title, body, onAll) {
+  return h("div", { class: "card", style: { marginBottom: "16px" } },
+    h("div", { class: "hd" }, h("h2", {}, title), onAll ? h("button", { class: "btn sm ghost", onclick: onAll }, "→") : null),
+    body && body.classList && body.classList.contains("tablewrap") ? body : h("div", { class: "bd" }, body));
+}
+function channelSummaryText(d) {
+  const ch = d && (d.channels || d.channelStatus);
+  if (!ch) return "—";
+  if (Array.isArray(ch)) return ch.map((c) => `${pick(c, "type", "channel", "name") || "?"}: ${pick(c, "status", "state") || (c.connected ? t("connected") : t("notConnected"))}`).join(" · ");
+  if (typeof ch === "object") return Object.entries(ch).map(([k, v]) => `${k}: ${typeof v === "object" ? (pick(v, "status") || (v.connected ? t("connected") : t("notConnected"))) : v}`).join(" · ");
+  return esc(ch);
+}
+
+/* ── shared tables ── */
+function leadTable(rows) {
+  return table([
+    { label: t("name"), render: (r) => h("div", {}, h("b", {}, pick(r, "name", "customerName") || "—"), h("div", { class: "sub" }, pick(r, "email") || "")) },
+    { label: t("phone"), render: (r) => pick(r, "phone", "contact", "whatsapp") || "—" },
+    { label: t("product"), render: (r) => pick(r, "productName", "product", "topic", "interest", "message", "note") || "—" },
+    { label: t("channel"), render: (r) => badge(pick(r, "channel", "source") || "website", "info") },
+    { label: t("status"), render: (r) => statusBadge(pick(r, "status") || "NEW") },
+    { label: t("date"), render: (r) => fmtDate(pick(r, "createdAt", "date")) },
+  ], rows);
+}
+function conversationTable(rows, onRow) {
+  return table([
+    { label: t("customer"), render: (r) => h("div", {}, h("b", {}, pick(r, "customerName", "name", "visitorName", "phone") || pick(r, "sessionId", "id") || "—"),
+        h("div", { class: "sub" }, pick(r, "lastMessage", "preview", "summary") || "")) },
+    { label: t("channel"), render: (r) => badge(pick(r, "channel", "source") || "website", "info") },
+    { label: t("messages"), render: (r) => num(pick(r, "messageCount", "messagesCount")) ?? (Array.isArray(r.messages) ? r.messages.length : "—") },
+    { label: t("updated"), render: (r) => fmtDate(pick(r, "updatedAt", "lastMessageAt", "createdAt")) },
+  ], rows, onRow ? { onRow } : {});
+}
+function unansweredTable(rows, onAdd) {
+  return table([
+    { label: t("question"), render: (r) => pick(r, "question", "text", "message") || "—" },
+    { label: t("count"), render: (r) => num(pick(r, "count", "times", "occurrences")) ?? 1 },
+    { label: t("channel"), render: (r) => badge(pick(r, "channel", "source") || "website", "info") },
+    { label: t("lastSeen"), render: (r) => fmtDate(pick(r, "lastSeenAt", "updatedAt", "createdAt")) },
+    ...(onAdd ? [{ label: "", render: (r) => h("button", { class: "btn sm primary", disabled: isViewer(), onclick: (e) => { e.stopPropagation(); onAdd(r); } }, t("addToKnowledge")) }] : []),
+  ], rows);
+}
+async function listPage(page, path, keys, buildTable, emptySub) {
+  const holder = h("div", {}, loadingCard()); page.append(holder);
+  try {
+    const d = await api(path);
+    const rows = listOf(d, ...keys);
+    holder.replaceChildren(h("div", { class: "card" },
+      h("div", { class: "hd" }, h("h2", {}, t(S.page)), h("button", { class: "btn sm", onclick: shell }, t("refresh"))),
+      rows.length ? buildTable(rows) : h("div", { class: "empty" }, h("b", {}, t("empty")), emptySub || "")));
+  } catch (e) { holder.replaceChildren(errorBox(e, shell)); }
+}
+RENDER.leads = (page) => listPage(page, "/leads", ["leads"], leadTable);
+RENDER.unanswered = (page) => listPage(page, "/unanswered", ["unanswered", "questions"],
+  (rows) => unansweredTable(rows, async (r) => {
+    let suggestion = null;
+    if (pick(r, "id") != null) {
+      try { suggestion = await api("/unanswered/" + encodeURIComponent(pick(r, "id")) + "/suggest-knowledge", { method: "POST", body: {} }); }
+      catch { /* prefill locally below */ }
+    }
+    const src = (suggestion && (suggestion.knowledge || suggestion.entry || suggestion)) || {};
+    S.prefillKnowledge = {
+      title: pick(src, "title") || pick(r, "question", "text", "message") || "",
+      content: pick(src, "content", "body", "text") || "",
+    };
+    go("knowledge");
+  }));
+RENDER.conversations = (page) => listPage(page, "/conversations", ["conversations"],
+  (rows) => conversationTable(rows, openConversation));
+async function openConversation(r) {
+  const id = pick(r, "id", "sessionId", "conversationId");
+  drawer(t("conversations"), async ({ body }) => {
+    body.append(loadingCard());
+    let msgs = Array.isArray(r.messages) ? r.messages : null;
+    if (!msgs && id != null) {
+      try { const d = await api("/conversations/" + encodeURIComponent(id)); msgs = listOf(d, "messages"); if (!msgs.length && d && Array.isArray(d.messages)) msgs = d.messages; }
+      catch (e) { body.replaceChildren(errorBox(e)); return; }
+    }
+    if (!msgs || !msgs.length) { body.replaceChildren(h("div", { class: "empty" }, h("b", {}, t("empty")))); return; }
+    body.replaceChildren(h("div", { class: "chatlog", style: { maxHeight: "none" } }, msgs.map((m) => {
+      const role = esc(pick(m, "role", "sender", "from") || "").toLowerCase();
+      const mine = /user|customer|visitor|human/.test(role);
+      return h("div", {}, h("div", { class: "msg " + (mine ? "user" : "bot") }, pick(m, "content", "text", "message", "body") || ""),
+        h("div", { class: "sub", style: mine ? { textAlign: "right" } : {} }, fmtDate(pick(m, "createdAt", "at"))));
+    })));
+  });
+}
+
+/* ── knowledge CRUD + upload (P-04) ── */
+function knowledgeForm(entry, onDone) {
+  const ro = isViewer();
+  const title = h("input", { type: "text", value: pick(entry, "title", "name") || "", disabled: ro });
+  const content = h("textarea", { disabled: ro, style: { minHeight: "180px" } }, pick(entry, "content", "body", "text") || "");
+  const language = h("select", { disabled: ro }, [["bn", "বাংলা"], ["en", "English"], ["", "Auto / both"]].map(([v, l]) =>
+    h("option", { value: v, selected: (pick(entry, "language", "lang") || "bn") === v }, l)));
+  const visibility = h("select", { disabled: ro }, [["public", t("public")], ["private", t("private")]].map(([v, l]) =>
+    h("option", { value: v, selected: (pick(entry, "visibility") || (entry.isPublic === false ? "private" : "public")) === v }, l)));
+  const status = h("select", { disabled: ro }, [["published", t("published")], ["draft", t("draft")]].map(([v, l]) =>
+    h("option", { value: v, selected: (pick(entry, "status") || (entry.published === false ? "draft" : "published")) === v }, l)));
+  const expires = h("input", { type: "date", value: (pick(entry, "expiresAt", "expiry") || "").slice(0, 10), disabled: ro });
+  const category = h("input", { type: "text", value: pick(entry, "category") || (Array.isArray(entry.tags) ? entry.tags.join(", ") : entry.tags || ""), disabled: ro });
+  const conn = d && d.connection; const connDisabled = !!(conn && conn.editable === false);
+  const saveBtn = h("button", { class: "btn primary", disabled: ro || connDisabled }, t("save"));
+  const body = () => ({
+    title: title.value.trim(), content: content.value, body: content.value,
+    language: language.value || undefined, visibility: visibility.value,
+    status: status.value, published: status.value === "published",
+    expiresAt: expires.value ? expires.value + "T23:59:59.000Z" : null,
+    category: category.value.trim() || undefined,
+    tags: category.value.split(",").map((s) => s.trim()).filter(Boolean),
+  });
+  saveBtn.onclick = () => guard(saveBtn, async () => {
+    if (!title.value.trim() || !content.value.trim()) throw new Error(t("title") + " + " + t("content"));
+    const id = pick(entry, "id");
+    if (id != null) await apiFallback([
+      { path: "/knowledge/" + encodeURIComponent(id), method: "PATCH", body: body() },
+      { path: "/knowledge/" + encodeURIComponent(id), method: "PUT", body: body() },
+    ]);
+    else await api("/knowledge", { method: "POST", body: body() });
+    onDone();
+  }, t("saved")).catch(() => {});
+  return { fields: [field(t("title"), title), field(t("content"), content),
+    h("div", { class: "grid g2" }, field(t("language"), language), field(t("visibility"), visibility)),
+    h("div", { class: "grid g2" }, field(t("status"), status), field(t("expiresAt"), expires)),
+    field(t("category"), category)], saveBtn };
+}
+RENDER.knowledge = async (page) => {
+  const holder = h("div", {}, loadingCard()); page.append(holder);
+  let rows, sources = [], runs = [];
+  try {
+    rows = listOf(await api("/knowledge?limit=500"), "knowledge", "entries");
+    sources = listOf(await api("/knowledge/website/sources").catch(() => []), "sources");
+    runs = listOf(await api("/knowledge/website/runs").catch(() => []), "runs");
+  } catch (e) { holder.replaceChildren(errorBox(e, shell)); return; }
+  const ro = isViewer();
+  const search = h("input", { type: "search", placeholder: t("search"), style: { maxWidth: "240px" } });
+  const sourceSel = h("select", { style: { width: "auto" } },
+    [["", t("allSources")], ["manual", "manual"], ["upload", "upload"], ["website", "website"], ["website-product", "website-product"], ["unanswered", "unanswered"]]
+      .map(([v, l]) => h("option", { value: v }, l)));
+  const statusSel = h("select", { style: { width: "auto" } },
+    [["", t("allStatuses")], ["published", t("published")], ["draft", t("draft")], ["archived", "archived"]]
+      .map(([v, l]) => h("option", { value: v }, l)));
+  const listHolder = h("div", {});
+  const metaOf = (r) => (r && r.metadata && typeof r.metadata === "object" ? r.metadata : {});
+  const drawList = () => {
+    const q = search.value.trim().toLowerCase();
+    const shown = rows.filter((r) =>
+      (!q || JSON.stringify(r).toLowerCase().includes(q)) &&
+      (!sourceSel.value || pick(r, "sourceType", "source") === sourceSel.value) &&
+      (!statusSel.value || pick(r, "status") === statusSel.value));
+    listHolder.replaceChildren(shown.length ? table([
+      { label: t("title"), render: (r) => h("div", {}, h("b", {}, pick(r, "title", "name", "fileName") || "—"),
+          h("div", { class: "sub" }, (pick(r, "content", "body", "text", "preview") || "").slice(0, 120)),
+          (pick(r, "sourceUrl") || metaOf(r).canonicalUrl) ? h("div", { class: "sub" }, pick(r, "sourceUrl") || metaOf(r).canonicalUrl) : null) },
+      { label: t("source"), render: (r) => h("div", {}, badge(pick(r, "sourceType", "source", "type") || "manual", "info"),
+          h("div", { class: "sub" }, pick(r, "sourceName", "sourceDomain") || metaOf(r).sourceDomain || "")) },
+      { label: t("routeType"), render: (r) => pick(r, "routeType") || metaOf(r).routeType || "—" },
+      { label: t("status"), render: (r) => statusBadge(pick(r, "status") || (r.published === false ? "draft" : "published")) },
+      { label: t("indexStatus"), render: (r) => statusBadge(pick(r, "conversionStatus", "indexStatus") || metaOf(r).conversionStatus || "queued") },
+      { label: t("chunks"), render: (r) => num(pick(r, "chunkCount", "chunksCount")) ?? (Array.isArray(r.chunks) ? r.chunks.length : "—") },
+      { label: t("updated"), render: (r) => fmtDate(pick(r, "updatedAt", "createdAt")) },
+      { label: "", render: (r) => h("span", { class: "row", style: { flexWrap: "nowrap" } },
+          h("button", { class: "btn sm", onclick: () => openEntry(r) }, ro ? t("view") : t("edit")),
+          ro ? null : h("button", { class: "btn sm danger", onclick: () => deleteEntry(r) }, t("del"))) },
+    ], shown) : h("div", { class: "empty" }, h("b", {}, t("empty"))));
+  };
+  search.addEventListener("input", drawList);
+  sourceSel.addEventListener("change", drawList);
+  statusSel.addEventListener("change", drawList);
+  const openEntry = (entry) => drawer(pick(entry, "title") || t("addKnowledge"), ({ body, foot, close }) => {
+    const f = knowledgeForm(entry, () => { close(); shell(); });
+    body.append(...f.fields);
+    const m = metaOf(entry);
+    if (entry && entry.id) body.append(h("div", { class: "sub", style: { marginTop: "10px" } },
+      [t("source") + ": " + (pick(entry, "sourceType") || "manual"),
+       t("routeType") + ": " + (pick(entry, "routeType") || m.routeType || "—"),
+       t("indexStatus") + ": " + (pick(entry, "conversionStatus", "indexStatus") || m.conversionStatus || "queued"),
+       t("chunks") + ": " + (num(pick(entry, "chunkCount")) ?? "—"),
+       (pick(entry, "sourceUrl") || m.canonicalUrl) ? "URL: " + (pick(entry, "sourceUrl") || m.canonicalUrl) : "",
+       m.priceSnapshot ? "Price snapshot (stale, not live): " + JSON.stringify(m.priceSnapshot) : ""].filter(Boolean).join(" · ")));
+    foot.append(h("button", { class: "btn", onclick: close }, t("cancel")), f.saveBtn);
+  });
+  const deleteEntry = async (r) => {
+    if (!(await confirmBox(t("del"), t("confirmDelete"), t("del")))) return;
+    try { await api("/knowledge/" + encodeURIComponent(pick(r, "id")), { method: "DELETE" }); toast(t("deleted"), "ok"); shell(); }
+    catch (e) { toast(e.message, "bad"); }
+  };
+  const file = h("input", { type: "file", accept: ".txt,.md,.markdown,.pdf,.docx,text/plain,text/markdown,application/pdf", disabled: ro });
+  const upBtn = h("button", { class: "btn", disabled: ro }, t("upload"));
+  upBtn.onclick = () => guard(upBtn, async () => {
+    if (!file.files || !file.files[0]) throw new Error(t("upload"));
+    const fd = new FormData(); fd.append("file", file.files[0]);
+    await apiFallback([
+      { path: "/knowledge/upload", method: "POST", body: fd },
+      { path: "/knowledge/import", method: "POST", body: fd },
+      { path: "/knowledge", method: "POST", body: fd },
+    ]);
+    shell();
+  }, t("saved")).catch(() => {});
+
+  /* ── make memory from website ── */
+  const siteUrl = h("input", { type: "url", placeholder: "https://your-shop.example.com", disabled: ro, value: (sources[0] && sources[0].startUrl) || "" });
+  const maxPages = h("input", { type: "number", min: "1", max: "500", value: "50", disabled: ro, style: { maxWidth: "110px" } });
+  const schedSel = h("select", { disabled: ro, style: { width: "auto" } },
+    [["", t("scheduleOff")], ["6", "6 " + t("everyHours")], ["24", "24 " + t("everyHours")], ["72", "72 " + t("everyHours")], ["168", "168 " + t("everyHours")]]
+      .map(([v, l]) => h("option", { value: v }, l)));
+  const publishChk = h("input", { type: "checkbox", checked: true, disabled: ro });
+  const runBtn = h("button", { class: "btn primary", disabled: ro }, t("runWebsite"));
+  const runOut = h("div", { class: "sub", style: { marginTop: "8px" } });
+  runBtn.onclick = () => guard(runBtn, async () => {
+    if (!siteUrl.value.trim()) throw new Error(t("websiteUrl"));
+    runOut.textContent = t("loading");
+    const out = await api("/knowledge/website/run", { method: "POST", body: {
+      url: siteUrl.value.trim(), maxPages: Number(maxPages.value) || 50,
+      status: publishChk.checked ? "published" : "draft",
+      scheduleHours: schedSel.value ? Number(schedSel.value) : null,
+    } });
+    const run = (out && out.run) || {};
+    runOut.textContent = `Run ${run.status || ""}: fetched ${run.pagesFetched ?? "—"}, created ${run.created ?? "—"}, updated ${run.updated ?? "—"}, unchanged ${run.unchanged ?? "—"}, skipped ${run.skipped ?? "—"}` +
+      ((run.errors || []).length ? " · " + run.errors.slice(0, 3).map((e) => e.url + ": " + e.error).join(" | ") : "");
+    setTimeout(shell, 1200);
+  }, t("saved")).catch((e) => { runOut.textContent = e.message || ""; });
+  const sourceRows = sources.length ? table([
+    { label: t("source"), render: (r) => h("div", {}, h("b", {}, r.domain || "—"), h("div", { class: "sub" }, r.startUrl || "")) },
+    { label: t("status"), render: (r) => statusBadge(r.status || "active") },
+    { label: t("schedule"), render: (r) => r.scheduleHours ? r.scheduleHours + " " + t("everyHours") : t("scheduleOff") },
+    { label: t("lastRun"), render: (r) => fmtDate(r.lastRunAt) },
+    { label: t("nextRun"), render: (r) => fmtDate(r.nextRunAt) },
+    { label: "", render: (r) => h("span", { class: "row", style: { flexWrap: "nowrap" } },
+        h("button", { class: "btn sm", disabled: ro, onclick: async (e) => { await guard(e.currentTarget, () => api("/knowledge/website/sources/" + encodeURIComponent(r.id) + "/refresh", { method: "POST", body: {} }), t("saved")).catch(() => {}); shell(); } }, t("refreshNow")),
+        h("button", { class: "btn sm danger", disabled: ro, onclick: async () => {
+          if (!(await confirmBox(t("deleteSource"), t("confirmDelete"), t("del")))) return;
+          try { await api("/knowledge/website/sources/" + encodeURIComponent(r.id), { method: "DELETE" }); toast(t("deleted"), "ok"); shell(); }
+          catch (e2) { toast(e2.message, "bad"); }
+        } }, t("deleteSource"))) },
+  ], sources) : h("div", { class: "empty" }, h("b", {}, t("empty")));
+  const runRows = runs.length ? table([
+    { label: t("date"), render: (r) => fmtDate(r.startedAt || r.finishedAt) },
+    { label: t("source"), render: (r) => r.domain || "—" },
+    { label: t("status"), render: (r) => statusBadge(r.status || "—") },
+    { label: "fetched / new / updated / same / skipped", render: (r) => `${r.pagesFetched ?? 0} / ${r.created ?? 0} / ${r.updated ?? 0} / ${r.unchanged ?? 0} / ${r.skipped ?? 0}` },
+    { label: t("error"), render: (r) => h("div", { class: "sub" }, (r.errors || []).slice(0, 2).map((e) => e.error).join(" | ") || "—") },
+  ], runs.slice(0, 10)) : h("div", { class: "empty" }, h("b", {}, t("empty")));
+
+  /* ── test retrieval ── */
+  const testQ = h("input", { type: "text", placeholder: t("askPlaceholder"), style: { flex: 1, minWidth: "220px" } });
+  const testBtn = h("button", { class: "btn primary" }, t("test"));
+  const testOut = h("div", { style: { marginTop: "10px" } });
+  testBtn.onclick = () => guard(testBtn, async () => {
+    if (!testQ.value.trim()) throw new Error(t("question"));
+    const out = await api("/knowledge/test-retrieval", { method: "POST", body: { query: testQ.value.trim() } });
+    const chunks = listOf(out, "chunks");
+    testOut.replaceChildren(chunks.length
+      ? h("div", {}, chunks.map((c) => h("div", { class: "card", style: { marginBottom: "8px" } },
+          h("div", { class: "bd" }, h("div", { class: "row" }, h("b", {}, c.title || t("knowledge")), h("span", { class: "sp" }), badge(t("score") + " " + (c.score ?? "—"), "info")),
+            h("div", { class: "sub", style: { marginTop: "6px" } }, c.text || "")))))
+      : h("div", { class: "empty" }, h("b", {}, t("noChunks"))));
+  }).catch(() => {});
+  testQ.addEventListener("keydown", (e) => { if (e.key === "Enter") testBtn.click(); });
+
+  holder.replaceChildren(
+    h("div", { class: "card", style: { marginBottom: "16px" } },
+      h("div", { class: "hd" }, h("h2", {}, t("memory")),
+        h("span", { class: "row" }, search, sourceSel, statusSel,
+          h("button", { class: "btn primary", disabled: ro, onclick: () => openEntry({}) }, "+ " + t("addKnowledge")))),
+      listHolder),
+    h("div", { class: "card", style: { marginBottom: "16px" } },
+      h("div", { class: "hd" }, h("h2", {}, t("websiteMemory"))),
+      h("div", { class: "bd" }, h("p", { class: "sub" }, t("websiteHelp")),
+        h("div", { class: "row", style: { alignItems: "end" } },
+          h("div", { style: { flex: 1, minWidth: "240px" } }, field(t("websiteUrl"), siteUrl)),
+          field(t("maxPages"), maxPages),
+          field(t("schedule"), schedSel),
+          h("label", { class: "row", style: { gap: "6px" } }, publishChk, t("published")),
+          runBtn),
+        runOut,
+        h("h3", { style: { margin: "16px 0 8px" } }, t("sources")), sourceRows,
+        h("h3", { style: { margin: "16px 0 8px" } }, t("runs")), runRows)),
+    h("div", { class: "card", style: { marginBottom: "16px" } },
+      h("div", { class: "hd" }, h("h2", {}, t("testRetrieval"))),
+      h("div", { class: "bd" }, h("p", { class: "sub" }, t("testRetrievalHelp")),
+        h("div", { class: "row" }, testQ, testBtn), testOut)),
+    h("div", { class: "card" }, h("div", { class: "hd" }, h("h2", {}, t("upload"))),
+      h("div", { class: "bd" }, h("p", { class: "sub" }, t("uploadHelp")),
+        h("div", { class: "row" }, h("span", { style: { flex: 1, minWidth: "220px" } }, file), upBtn))));
+  drawList();
+  if (S.prefillKnowledge && !ro) { const p = S.prefillKnowledge; S.prefillKnowledge = null; openEntry(p); }
+};
+
+/* ── settings within licence (P-04) ── */
+const SECRET_RE = /(api[_-]?key|secret|token|password)/i;
+function normaliseSettings(d) {
+  const entries = [];
+  const meta = {};
+  for (const m of listOf(d && (d.catalog || d.meta || d.definitions), "catalog")) if (m && m.key) meta[m.key] = m;
+  const push = (key, value, m) => { if (key && !entries.some((e) => e.key === key)) entries.push({ key, value, meta: { ...(meta[key] || {}), ...(m || {}) } }); };
+  const items = listOf(d, "settings", "items");
+  if (items.length && typeof items[0] === "object" && items[0].key) items.forEach((i) => push(i.key, i.value, i));
+  const bag = (d && (d.values || (d.settings && !Array.isArray(d.settings) ? d.settings : null))) || null;
+  if (bag) Object.entries(bag).forEach(([k, v]) => push(k, v));
+  if (!entries.length && d && typeof d === "object")
+    Object.entries(d).forEach(([k, v]) => { if (!["licence", "license", "features", "client", "user"].includes(k) && (v === null || typeof v !== "object")) push(k, v); });
+  return entries;
+}
+RENDER.settings = async (page) => {
+  const holder = h("div", {}, loadingCard()); page.append(holder);
+  let d;
+  try { d = await api("/settings"); } catch (e) { holder.replaceChildren(errorBox(e, shell)); return; }
+  const ro = isViewer();
+  const entries = normaliseSettings(d);
+  const dirty = {};
+  const groups = new Map();
+  for (const e of entries) { const g = e.meta.group || e.meta.category || "—"; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(e); }
+  const controlFor = (e) => {
+    const m = e.meta, locked = ro || m.locked || m.readOnly || m.disabled || m.editable === false || m.licenceAllowed === false || m.allowed === false;
+    const set = (v) => { dirty[e.key] = v; };
+    const isSecret = m.secret || m.type === "secret" || SECRET_RE.test(e.key);
+    if (isSecret) {
+      const inp = h("input", { type: "password", autocomplete: "new-password", disabled: locked,
+        placeholder: (m.isSet || e.value ? t("set") : t("notSet")) + " — " + t("leaveBlank") });
+      inp.addEventListener("input", () => { if (inp.value) set(inp.value); else delete dirty[e.key]; });
+      return inp;
+    }
+    const type = m.type || (typeof e.value === "boolean" ? "boolean" : /color|colour/i.test(e.key) ? "color" : String(e.value ?? "").length > 90 ? "textarea" : "text");
+    if (type === "boolean" || e.value === "true" || e.value === "false") {
+      const inp = h("input", { type: "checkbox", checked: e.value === true || e.value === "true", disabled: locked });
+      inp.addEventListener("change", () => set(typeof e.value === "string" ? String(inp.checked) : inp.checked));
+      return h("label", { class: "switch" }, inp, h("span", {}));
+    }
+    if (type === "select" && Array.isArray(m.options)) {
+      const sel = h("select", { disabled: locked }, m.options.map((o) => {
+        const v = typeof o === "object" ? o.value : o, l = typeof o === "object" ? (o.label || o.value) : o;
+        return h("option", { value: v, selected: String(e.value ?? "") === String(v) }, l);
+      }));
+      sel.addEventListener("change", () => set(sel.value));
+      return sel;
+    }
+    if (type === "color") {
+      const inp = h("input", { type: "color", value: /^#[0-9a-f]{6}$/i.test(esc(e.value)) ? e.value : "#5c092f", disabled: locked });
+      inp.addEventListener("input", () => set(inp.value));
+      return inp;
+    }
+    if (type === "textarea") {
+      const inp = h("textarea", { disabled: locked }, esc(e.value));
+      inp.addEventListener("input", () => set(inp.value));
+      return inp;
+    }
+    const inp = h("input", { type: typeof e.value === "number" ? "number" : "text", value: esc(e.value), disabled: locked });
+    inp.addEventListener("input", () => set(typeof e.value === "number" ? (inp.value === "" ? null : Number(inp.value)) : inp.value));
+    return inp;
+  };
+  const conn = d && d.connection; const connDisabled = !!(conn && conn.editable === false);
+  const saveBtn = h("button", { class: "btn primary", disabled: ro || connDisabled }, t("save"));
+  saveBtn.onclick = () => guard(saveBtn, async () => {
+    if (!Object.keys(dirty).length) { toast("—"); return; }
+    await apiFallback([
+      { path: "/settings", method: "PATCH", body: { values: dirty } },
+      { path: "/settings", method: "PUT", body: { values: dirty } },
+      { path: "/settings", method: "PATCH", body: dirty },
+    ]);
+    shell();
+  }, t("saved")).catch(() => {});
+  const kids = [conn ? h("div", { class: "note " + (connDisabled ? "warn" : "ok") },
+      h("div", { style: { flex: 1 } }, h("b", {}, conn.master === "site" ? "🔗 WebCraft site: " : "● "), conn.line || ""),
+      conn.howToEnable ? h("div", { style: { marginTop: "6px" } }, conn.howToEnable) : null) : null,
+    h("div", { class: "note info" }, t("settingsHelp")), licenceCard(d)];
+  if (!entries.length) kids.push(h("div", { class: "card", style: { marginTop: "16px" } }, h("div", { class: "empty" }, h("b", {}, t("empty")))));
+  for (const [g, list] of groups) {
+    kids.push(h("div", { class: "card", style: { marginTop: "16px" } },
+      g !== "—" ? h("div", { class: "hd" }, h("h2", {}, g)) : null,
+      h("div", { class: "bd" }, list.map((e) => field(
+        h("span", {}, e.meta.label || e.key.replace(/^chatbot_/, "").replace(/_/g, " "),
+          (e.meta.locked || e.meta.editable === false || e.meta.licenceAllowed === false || e.meta.allowed === false) ? badge(e.meta.requiredFeature || "WebCraft", "brand") : null,
+          e.meta.sourceLabel ? badge(e.meta.sourceLabel, "plain") : null),
+        controlFor(e), e.meta.help || e.meta.description || (e.meta.label ? e.key : ""))))));
+  }
+  kids.push(h("div", { class: "row", style: { marginTop: "16px", justifyContent: "flex-end" } }, saveBtn));
+  holder.replaceChildren(...kids);
+};
+
+/* ── channels (P-05) ── */
+function normaliseChannels(d) {
+  const base = [
+    { type: "website", label: "Website widget", help: t("websiteHelp") },
+    { type: "facebook", label: "Facebook / Messenger", help: t("fbHelp") },
+    { type: "whatsapp", label: "WhatsApp", help: t("waHelp") },
+  ];
+  const raw = (d && (d.channels || d)) || {};
+  const byType = {};
+  if (Array.isArray(raw)) raw.forEach((c) => { byType[esc(pick(c, "type", "channel", "name")).toLowerCase()] = c; });
+  else if (raw && typeof raw === "object") Object.entries(raw).forEach(([k, v]) => { byType[k.toLowerCase()] = typeof v === "object" && v ? v : { status: v }; });
+  return base.map((b) => {
+    const c = byType[b.type] || byType[b.type === "facebook" ? "messenger" : b.type] || {};
+    const status = pick(c, "status", "state", "health") || (c.connected ? "connected" : "not_connected");
+    return { ...b, raw: c, status, connected: c.connected === true || /connected|active|healthy|ok/i.test(esc(status)) && !/not|dis/i.test(esc(status)) };
+  });
+}
+RENDER.channels = async (page) => {
+  const holder = h("div", {}, loadingCard()); page.append(holder);
+  let d;
+  try { d = await api("/channels"); }
+  catch (e) {
+    if (e.status !== 404) { holder.replaceChildren(errorBox(e, shell)); return; }
+    try { d = { channels: listOf(await apiAbs("/api/channels/config?clientKey=" + encodeURIComponent(clientKeyOf())), "channels") }; }
+    catch (e2) { holder.replaceChildren(errorBox(e2, shell)); return; }
+  }
+  const ro = isViewer();
+  const cards = normaliseChannels(d).map((ch) => {
+    const c = ch.raw;
+    const detail = kvList({
+      [t("status")]: statusBadge(ch.connected ? t("connected") : t("notConnected")),
+      [t("health")]: pick(c, "health", "healthStatus", "lastError", "error") || "—",
+      [pick(c, "pageName") ? "Page" : ""]: pick(c, "pageName"),
+      [pick(c, "pageId") ? "Page ID" : ""]: pick(c, "pageId"),
+      [pick(c, "phoneNumber", "displayPhoneNumber") ? "Number" : ""]: pick(c, "phoneNumber", "displayPhoneNumber"),
+      [pick(c, "lastMessageAt", "lastSeenAt") ? t("lastSeen") : ""]: fmtDate(pick(c, "lastMessageAt", "lastSeenAt")),
+    });
+    const actions = [];
+    if (ch.type === "facebook" && !ch.connected) {
+      const btn = h("button", { class: "btn primary", disabled: ro }, t("connectFacebook"));
+      btn.onclick = () => guard(btn, async () => {
+        const url = pick(c, "connectUrl", "authUrl", "oauthUrl") || pick(d, "facebookConnectUrl", "connectUrl");
+        if (url) { location.href = url; return; }
+        let r;
+        try {
+          r = await apiFallback([
+            { path: "/channels/facebook/connect", method: "POST", body: {} },
+            { path: "/channels/connect/facebook", method: "POST", body: {} },
+          ]);
+        } catch (e) {
+          if (e.status !== 404) throw e;
+          r = await apiAbs("/api/channels/facebook/connect-url?clientKey=" + encodeURIComponent(clientKeyOf()));
+        }
+        const target = pick(r, "url", "authUrl", "connectUrl", "redirectUrl");
+        if (target) location.href = target; else { toast(t("saved"), "ok"); shell(); }
+      }).catch((e) => toast(e.message, "bad"));
+      actions.push(btn);
+    }
+    if (ch.type === "website") actions.push(h("button", { class: "btn", onclick: () => go("install") }, t("install")));
+    if (ch.connected && ch.type !== "website") {
+      const btn = h("button", { class: "btn danger", disabled: ro }, t("disconnect"));
+      btn.onclick = async () => {
+        if (!(await confirmBox(t("disconnect"), t("confirmDisconnect"), t("disconnect")))) return;
+        guard(btn, async () => {
+          await apiFallback([
+            { path: "/channels/" + ch.type + "/disconnect", method: "POST", body: {} },
+            { path: "/channels/" + ch.type, method: "DELETE" },
+          ]);
+          shell();
+        }, t("saved")).catch(() => {});
+      };
+      actions.push(btn);
+    }
+    const manual = [];
+    if (!ro && ch.type === "facebook") {
+      const pid = h("input", { type: "text", placeholder: "1234567890" });
+      const tok = h("input", { type: "password", autocomplete: "new-password", placeholder: "EAAB…" });
+      const btn = h("button", { class: "btn sm" }, t("connect"));
+      btn.onclick = () => guard(btn, async () => {
+        await apiFallback([
+          { path: "/channels/facebook/manual", method: "POST", body: { pageId: pid.value.trim(), pageAccessToken: tok.value } },
+          { path: "/channels/facebook", method: "POST", body: { pageId: pid.value.trim(), pageAccessToken: tok.value } },
+          { path: "/channels/facebook/connect", method: "POST", body: { pageId: pid.value.trim(), pageAccessToken: tok.value } },
+        ]);
+        tok.value = ""; shell();
+      }, t("saved")).catch(() => {});
+      manual.push(h("details", {}, h("summary", {}, t("manualFallback")), field(t("pageId"), pid), field(t("pageToken"), tok), btn));
+    }
+    if (!ro && ch.type === "whatsapp" && !ch.connected) {
+      const pid = h("input", { type: "text", placeholder: "123456789012345" });
+      const tok = h("input", { type: "password", autocomplete: "new-password", placeholder: "EAAB…" });
+      const btn = h("button", { class: "btn sm" }, t("connect"));
+      btn.onclick = () => guard(btn, async () => {
+        try {
+          await apiFallback([
+            { path: "/channels/whatsapp/manual", method: "POST", body: { phoneNumberId: pid.value.trim(), accessToken: tok.value } },
+            { path: "/channels/whatsapp", method: "POST", body: { phoneNumberId: pid.value.trim(), accessToken: tok.value } },
+          ]);
+        } catch (e) {
+          if (e.status !== 404) throw e;
+          await apiAbs("/api/channels/config", { method: "POST", body: { clientKey: clientKeyOf(), channel: "whatsapp", externalId: pid.value.trim(), token: tok.value } });
+        }
+        tok.value = ""; shell();
+      }, t("saved")).catch(() => {});
+      manual.push(h("details", {}, h("summary", {}, t("manualFallback")), field(t("waPhoneId"), pid), field(t("waToken"), tok), btn));
+    }
+    return h("div", { class: "card" }, h("div", { class: "hd" }, h("h2", {}, ch.label), statusBadge(ch.connected ? t("connected") : t("notConnected"))),
+      h("div", { class: "bd" }, h("p", { class: "sub", style: { marginTop: 0 } }, ch.help), detail,
+        actions.length ? h("div", { class: "row", style: { marginTop: "14px" } }, actions) : null, manual));
+  });
+  holder.replaceChildren(h("div", { class: "grid g3" }, cards));
+};
+
+/* ── test-bot simulator with chunks (P-05) ── */
+RENDER.test = async (page) => {
+  const log = h("div", { class: "chatlog" });
+  const chunkHolder = h("div", {});
+  const input = h("input", { type: "text", placeholder: t("askPlaceholder") });
+  const btn = h("button", { class: "btn primary" }, t("ask"));
+  const history = [];
+  const ask = () => guard(btn, async () => {
+    const message = input.value.trim(); if (!message) return;
+    input.value = "";
+    log.append(h("div", { class: "msg user" }, message));
+    log.scrollTop = log.scrollHeight;
+    const r = await api("/test-bot", { method: "POST", body: { message, history, language: lang } });
+    const reply = pick(r, "reply", "answer", "text", "message") ||
+      (r && r.data && pick(r.data, "reply", "answer", "text")) || "—";
+    history.push({ role: "user", content: message }, { role: "assistant", content: reply });
+    log.append(h("div", { class: "msg bot" }, reply));
+    log.scrollTop = log.scrollHeight;
+    const chunks = listOf(r, "chunks", "sources", "knowledgeChunks", "retrieved", "citations");
+    chunkHolder.replaceChildren(h("h3", { style: { margin: "16px 0 4px" } }, t("usedChunks")),
+      chunks.length ? chunks.map((c) => h("div", { class: "chunk" },
+        h("div", { class: "row" }, h("b", {}, pick(c, "title", "knowledgeTitle", "source") || t("knowledge")),
+          num(pick(c, "score", "similarity")) != null ? badge(t("score") + ": " + Number(pick(c, "score", "similarity")).toFixed(2), "info") : null,
+          pick(c, "language", "lang") ? badge(pick(c, "language", "lang")) : null),
+        h("div", { class: "txt" }, pick(c, "content", "text", "chunk", "snippet") || "")))
+      : h("p", { class: "sub" }, t("noChunks")));
+  }).catch((e) => { log.append(h("div", { class: "note bad" }, e.message)); });
+  btn.onclick = ask;
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") ask(); });
+  page.append(h("div", { class: "card" }, h("div", { class: "hd" }, h("h2", {}, t("testBot"))),
+    h("div", { class: "bd" }, h("p", { class: "sub", style: { marginTop: 0 } }, t("testHelp")), log,
+      h("div", { class: "row", style: { marginTop: "12px", flexWrap: "nowrap" } }, h("span", { style: { flex: 1 } }, input), btn),
+      chunkHolder)));
+  input.focus();
+};
+
+/* ── install snippet (P-05 / I-01) ── */
+function fallbackSnippets() {
+  const origin = location.origin, key = clientKeyOf() || "<clientKey>";
+  return {
+    script: `<script src="${origin}/embed/widget.js" defer><\/script>\n<script>\n  window.addEventListener("load", function () {\n    window.ChatbotWidget && window.ChatbotWidget.mount({\n      clientKey: "${key}",\n      apiUrl: "${origin}/api"\n    });\n  });\n<\/script>`,
+    react: `// npm install @webcraft/chatbot-widget\nimport { ChatbotWidget } from "@webcraft/chatbot-widget";\n\n// Render once in your public layout (not checkout):\n<ChatbotWidget\n  clientKey={process.env.NEXT_PUBLIC_CHATBOT_KEY}\n  apiUrl={process.env.NEXT_PUBLIC_CHATBOT_API_URL}\n/>`,
+    env: `NEXT_PUBLIC_CHATBOT_API_URL=${origin}/api\nNEXT_PUBLIC_CHATBOT_KEY=${key}`,
+  };
+}
+
+RENDER.users = async (page) => {
+  const rows = listOf(await api("/users"), "users");
+  const email = h("input", { type: "email", placeholder: "staff@example.com" });
+  const name = h("input", { type: "text", placeholder: lang === "bn" ? "নাম (ঐচ্ছিক)" : "Name (optional)" });
+  const roleSel = h("select", {}, [["staff","Staff"],["viewer","Viewer"],["owner","Owner"]].map(([v,t2]) => h("option", { value: v }, t2)));
+  const out = h("div", { style: { marginTop: "10px" } });
+  const btn = h("button", { class: "btn primary" }, lang === "bn" ? "আমন্ত্রণ তৈরি করুন" : "Create invite");
+  btn.onclick = () => guard(btn, async () => {
+    const d = await api("/users/invite", { method: "POST", body: { email: email.value.trim(), name: name.value.trim() || undefined, role: roleSel.value } });
+    out.replaceChildren(d.alreadyActive
+      ? h("div", { class: "note ok" }, d.user.email + " is already active (" + d.user.role + ").")
+      : h("div", {}, h("div", { class: "lbl" }, "Invite link — copy and send"), codeBlock("Invite", location.origin + d.invitePath)));
+    setTimeout(shell, 1200);
+  });
+  const fmt = (v) => v ? new Date(v).toLocaleString() : "—";
+  const tbl = h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, h("tr", {}, ["Name","Email","Role","Status","Last login","Invite expiry",""].map((x) => h("th", {}, x)))),
+    h("tbody", {}, rows.length ? rows.map((u) => {
+      const act = u.status === "disabled"
+        ? h("button", { class: "btn sm", onclick: async (e) => { await guard(e.currentTarget, async () => { await api("/users/" + u.id, { method: "PATCH", body: { status: "active" } }); shell(); }); } }, "Enable")
+        : u.status === "active" ? h("button", { class: "btn sm", onclick: async (e) => { await guard(e.currentTarget, async () => { await api("/users/" + u.id, { method: "PATCH", body: { status: "disabled" } }); shell(); }); } }, "Disable")
+        : h("button", { class: "btn sm", onclick: () => { email.value = u.email; roleSel.value = u.role; email.focus(); } }, "Resend");
+      return h("tr", {}, h("td", {}, u.name || "—"), h("td", {}, u.email), h("td", {}, badge(u.role, "plain")), h("td", {}, statusBadge(u.status)), h("td", {}, fmt(u.lastLoginAt)), h("td", {}, fmt(u.inviteExpiresAt)), h("td", {}, act));
+    }) : h("tr", {}, h("td", { colspan: "7" }, t("empty"))))));
+  page.append(h("div", { class: "card" }, h("div", { class: "hd" }, h("h2", {}, t("users"))), h("div", { class: "bd" }, tbl)),
+    h("div", { class: "card", style: { marginTop: "16px" } }, h("div", { class: "hd" }, h("h2", {}, lang === "bn" ? "নতুন আমন্ত্রণ" : "New invite")), h("div", { class: "bd" }, field(t("email"), email), field(t("name"), name), field("Role", roleSel), btn, out)));
+};
+RENDER.install = async (page) => {
+  const holder = h("div", {}, loadingCard()); page.append(holder);
+  let d = null;
+  try { d = await apiFallback([{ path: "/install-snippet" }, { path: "/install" }]); } catch { /* fall back to locally built snippets */ }
+  const fb = fallbackSnippets();
+  const script = pick(d, "script", "scriptEmbed", "embed", "snippet", "html") || fb.script;
+  const react = pick(d, "react", "next", "nextjs", "component") || fb.react;
+  const env = pick(d, "env", "environment", "envVars") || fb.env;
+  holder.replaceChildren(
+    h("div", { class: "note info" }, t("installHelp")),
+    h("div", { class: "card" }, h("div", { class: "bd" },
+      kvList({ [t("clientKey")]: clientKeyOf() ? h("code", {}, clientKeyOf()) : "—" }),
+      h("div", { style: { height: "14px" } }),
+      codeBlock(t("scriptEmbed"), script),
+      codeBlock(t("reactEmbed"), react),
+      codeBlock(t("envVars"), env))));
+};
+
+/* ── boot ── */
+async function boot() {
+  S.me = await api("/me");
+  const q = new URLSearchParams(location.search);
+  if (q.get("code") && q.get("state")) {
+    const code = q.get("code"), state = q.get("state");
+    history.replaceState(null, "", location.pathname + "#/channels");
+    S.page = "channels";
+    try {
+      await apiAbs("/api/channels/facebook/oauth", { method: "POST", body: { code, state, clientKey: clientKeyOf() } });
+      toast(t("connected"), "ok");
+    } catch (e) { toast(e.message, "bad"); }
+  }
+  const fromHash = (location.hash || "").replace(/^#\//, "");
+  if (PAGES.some(([id]) => id === fromHash)) S.page = fromHash;
+  shell();
+}
+window.addEventListener("hashchange", () => {
+  const id = (location.hash || "").replace(/^#\//, "");
+  if (S.me && PAGES.some(([p]) => p === id) && id !== S.page) { S.page = id; shell(); }
+});
+(async () => {
+  document.documentElement.lang = lang;
+  const invite = new URLSearchParams(location.search).get("invite");
+  if (invite) { renderInvite(invite); return; }
+  if (await trySso()) { try { await boot(); return; } catch { /* fall through to login */ } }
+  try { await boot(); } catch { renderLogin(); }
+})();
+})();
+</script>
+<p style="text-align:center;font-size:12px;opacity:.65;padding:12px">Fallback portal — kept until the separate frontend reaches parity; API contracts unchanged (API-CONTRACT.md).</p>
+</body>
+</html>

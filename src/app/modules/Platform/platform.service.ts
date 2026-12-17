@@ -1,0 +1,213 @@
+/**
+ * V6 W-01/W-03/W-04 — WebCraft ↔ chatbot platform contract.
+ *
+ * WebCraft is the only commercial commander: it provisions clients
+ * (idempotently), pushes licences (existing /internal/license-sync), and
+ * reads reports back. The chatbot never initiates commercial changes.
+ * Auth mirrors licence sync: the shared WEBCRAFT_LICENSE_KEY, or a
+ * per-client licence key (stored only as a SHA-256 hash).
+ */
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { NextFunction, Request, Response } from "express";
+import { prisma } from "../../../shared/prisma";
+import { hashLicenceKey } from "../License/license.sync";
+import { applyLicenseSync } from "../License/license.sync";
+import { parseSyncBody, bookkeepingOf } from "../License/license.effective";
+import { invalidateLicenseCache, LicenseService } from "../License/license.service";
+import { monthlyUsed } from "../License/license.usage";
+import { invalidateClientOverrides } from "../Settings/client.overrides";
+import { createInvite } from "../Portal/portal.auth";
+import { channelsStatus, licenceSummary } from "../Portal/portal.service";
+import { KnowledgeBaseService } from "../KnowledgeBase/knowledgebase.service";
+import { audit, ipOf } from "./platform.audit";
+import { invalidateAllowedDomains, normaliseDomain } from "./public.guard";
+
+const db = prisma as any;
+export class PlatformError extends Error { constructor(public status: number, message: string) { super(message); } }
+const safe = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => { try { return await fn(); } catch { return fallback; } };
+const safeEq = (a: string, b: string): boolean => {
+  const x = createHash("sha256").update(a).digest(); const y = createHash("sha256").update(b).digest();
+  return timingSafeEqual(x, y);
+};
+
+/** Shared key OR that client's per-client licence key (either wins). */
+export const verifyPlatformKey = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  const provided = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "").trim()
+    || String(req.header("x-webcraft-licence-key") || req.header("x-webcraft-license-key") || "");
+  const shared = process.env.WEBCRAFT_LICENSE_KEY || "";
+  if (provided && shared && safeEq(provided, shared)) { next(); return; }
+  const clientKey = String(req.params.clientKey || (req.body as any)?.clientKey || req.header("x-chatbot-client-key") || "");
+  if (provided && clientKey) {
+    const row: any = await safe(() => prisma.clientConfig.findUnique({ where: { clientKey } }), null);
+    const hash = row?.config?.license?.webcraftKeyHash;
+    if (hash && safeEq(hashLicenceKey(provided), String(hash))) { next(); return; }
+  }
+  if (!shared && !provided) { res.status(503).json({ success: false, message: "WEBCRAFT_LICENSE_KEY is not configured on this chatbot instance." }); return; }
+  res.status(401).json({ success: false, message: "Invalid licence key." });
+};
+
+const CLIENT_KEY_RE = /^[A-Za-z0-9_\-]{8,120}$/;
+export const generateClientKey = (): string => `ck_${randomBytes(18).toString("base64url")}`;
+
+export interface ProvisionInput {
+  clientKey?: string; webcraftProjectId?: string; shopName?: string;
+  shopApiBaseUrl?: string; allowedDomains?: string[]; connector?: Record<string, unknown>;
+  ownerEmail?: string; ownerName?: string; owner?: { email?: string; name?: string };
+  webcraftLicenceKey?: string; licence?: Record<string, unknown>; license?: Record<string, unknown>;
+  notes?: string;
+}
+
+/** W-01: idempotent provisioning. Identity resolution order:
+ *  webcraftProjectId → clientKey → create. Re-calling with the same
+ *  project id never creates a second client and never resets the licence
+ *  (unless a licence payload is included, which is applied as a push). */
+export async function provision(input: ProvisionInput, req?: Request) {
+  const projectId = input.webcraftProjectId ? String(input.webcraftProjectId).slice(0, 120) : null;
+  let row: any = null;
+  if (projectId) row = await safe(() => db.clientConfig.findUnique({ where: { webcraftProjectId: projectId } }), null);
+  if (!row && input.clientKey) {
+    if (!CLIENT_KEY_RE.test(String(input.clientKey))) throw new PlatformError(400, "clientKey must be 8–120 letters, digits, - or _.");
+    row = await safe(() => prisma.clientConfig.findUnique({ where: { clientKey: String(input.clientKey) } }), null);
+  }
+  const created = !row;
+  const clientKey = row ? String(row.clientKey) : String(input.clientKey || generateClientKey());
+  const allowedDomains = Array.isArray(input.allowedDomains)
+    ? [...new Set(input.allowedDomains.map(normaliseDomain).filter(Boolean))]
+    : undefined;
+  const prevCfg = (row?.config && typeof row.config === "object" ? row.config : {}) as Record<string, any>;
+  const licenseCfg = {
+    ...bookkeepingOf(row), managedBy: "webcraft",
+    ...(input.webcraftLicenceKey ? { webcraftKeyHash: hashLicenceKey(String(input.webcraftLicenceKey)) } : {}),
+  };
+  const data: Record<string, any> = {
+    ...(projectId ? { webcraftProjectId: projectId } : {}),
+    ...(input.shopName ? { shopName: String(input.shopName).slice(0, 120) } : {}),
+    ...(input.shopApiBaseUrl !== undefined ? { shopApiBaseUrl: input.shopApiBaseUrl ? String(input.shopApiBaseUrl).replace(/\/+$/, "") : null } : {}),
+    ...(allowedDomains !== undefined ? { allowedDomains } : {}),
+    ...(input.connector && typeof input.connector === "object" ? { connector: input.connector } : {}),
+    config: { ...prevCfg, active: prevCfg.active !== false, license: licenseCfg, ...(input.connector && typeof input.connector === "object" ? { connector: input.connector } : {}), ...(input.notes ? { notes: String(input.notes).slice(0, 1000) } : {}) },
+  };
+  if (created) {
+    row = await db.clientConfig.create({
+      data: {
+        clientKey, shopName: data.shopName || clientKey, shopApiBaseUrl: data.shopApiBaseUrl ?? null,
+        features: {}, licenseStatus: "TRIAL", validUntil: null,
+        allowedDomains: data.allowedDomains ?? [], connector: data.connector ?? null,
+        webcraftProjectId: projectId, config: data.config,
+      },
+    });
+  } else {
+    row = await db.clientConfig.update({ where: { id: row.id }, data });
+  }
+  // Optional licence payload rides along as a normal WebCraft push.
+  const licencePayload = input.licence || input.license;
+  let licenceApplied = false;
+  if (licencePayload && typeof licencePayload === "object") {
+    const parsed = parseSyncBody({ ...licencePayload, clientKey });
+    await applyLicenseSync(clientKey, parsed, "PUSH");
+    licenceApplied = true;
+    row = await safe(() => prisma.clientConfig.findUnique({ where: { clientKey } }), row);
+  }
+  // Owner invite (rotated on re-provision while still invited; an active
+  // owner is left untouched and no token is returned).
+  const ownerEmail = input.ownerEmail || input.owner?.email;
+  let owner: any = null;
+  if (ownerEmail) {
+    const invite = await createInvite(clientKey, String(ownerEmail), "owner", input.ownerName || input.owner?.name);
+    owner = {
+      email: invite.user.email, status: invite.user.status, alreadyActive: invite.alreadyActive,
+      inviteToken: invite.inviteToken,
+      invitePath: invite.inviteToken ? `/portal?invite=${invite.inviteToken}` : null,
+      inviteExpiresAt: (invite as any).inviteExpiresAt || null,
+    };
+  }
+  invalidateLicenseCache(clientKey); invalidateClientOverrides(clientKey); invalidateAllowedDomains(clientKey);
+  void audit({
+    clientKey, actorType: "webcraft", action: created ? "platform.provision.create" : "platform.provision.update",
+    entity: "ClientConfig", entityId: String(row.id),
+    metadata: { webcraftProjectId: projectId, licenceApplied, ownerInvited: !!owner?.inviteToken },
+    ip: req ? ipOf(req) : null,
+  });
+  return {
+    clientKey, created, webcraftProjectId: row.webcraftProjectId || projectId,
+    shopName: row.shopName || null, shopApiBaseUrl: row.shopApiBaseUrl || null,
+    allowedDomains: row.allowedDomains ?? [], connector: row.connector ?? row.config?.connector ?? null,
+    licenceApplied, licence: await licenceSummary(clientKey),
+    owner, portalPath: "/portal",
+  };
+}
+
+/** W-03: report back to WebCraft — usage, health, leads, conversations,
+ *  channels, knowledge. Read-only; contains no secrets or message bodies. */
+export async function report(clientKey: string) {
+  const row: any = await safe(() => prisma.clientConfig.findUnique({ where: { clientKey } }), null);
+  if (!row) throw new PlatformError(404, "Unknown client.");
+  const [used, cap, sessions, messages, leadsTotal, leadsByStatus, unansweredOpen, kb, channels, portalUsers, licence, dbOk] = await Promise.all([
+    monthlyUsed(clientKey).catch(() => 0),
+    LicenseService.getMessageCap(clientKey).catch(() => null),
+    safe(() => prisma.chatSession.count({ where: { clientKey } }), 0),
+    safe(() => prisma.chatMessage.count({ where: { session: { clientKey } } }), 0),
+    safe(() => db.lead.count({ where: { clientKey } }), 0),
+    safe(async () => Object.fromEntries((await db.lead.groupBy({ by: ["status"], where: { clientKey }, _count: { _all: true } })).map((g: any) => [g.status, g._count._all])), {} as Record<string, number>),
+    safe(() => prisma.unansweredQuestion.count({ where: { clientKey, resolved: false } }), 0),
+    KnowledgeBaseService.stats(clientKey),
+    channelsStatus(clientKey),
+    safe(() => db.portalUser.count({ where: { clientKey, status: "active" } }), 0),
+    licenceSummary(clientKey),
+    safe(async () => { await prisma.$queryRaw`SELECT 1`; return true; }, false),
+  ]);
+  const bk = bookkeepingOf(row);
+  return {
+    clientKey, webcraftProjectId: row.webcraftProjectId || null,
+    shopName: row.shopName || null, shopApiBaseUrl: row.shopApiBaseUrl || null,
+    allowedDomains: row.allowedDomains ?? [],
+    generatedAt: new Date().toISOString(),
+    health: {
+      database: dbOk ? "ok" : "down",
+      breakGlassUntil: row.breakGlassUntil ? new Date(row.breakGlassUntil).toISOString() : null,
+      breakGlassActive: !!(row.breakGlassUntil && new Date(row.breakGlassUntil).getTime() > Date.now()),
+      lastLicenceSyncAt: bk.lastSyncedAt || null, licenceSyncError: bk.syncError || null,
+    },
+    licence,
+    usage: { messagesThisMonth: used, monthlyMessageCap: cap, sessions, messages },
+    leads: { total: leadsTotal, byStatus: leadsByStatus },
+    conversations: { sessions, messages, unansweredOpen },
+    knowledge: kb, channels: channels.channels, channelsLicensed: channels.licensed,
+    portalUsersActive: portalUsers,
+  };
+}
+
+/* ── W-04 break-glass pause ─────────────────────────────────────────────── */
+/** Emergency pause despite licence read-only: stops chat for the client for
+ *  at most 24 hours, then auto-expires. Audited. Licence itself untouched —
+ *  WebCraft's next push does not clear the pause; resume or expiry does. */
+export async function setBreakGlassPause(idOrClientKey: string, opts: { hours?: number; reason?: string; actorType: "developer" | "admin"; actorId?: string; req?: Request }) {
+  const row: any = await safe(() => prisma.clientConfig.findUnique({ where: { id: idOrClientKey } }), null)
+    || await safe(() => prisma.clientConfig.findUnique({ where: { clientKey: idOrClientKey } }), null);
+  if (!row) throw new PlatformError(404, "Client not found.");
+  const requested = Number(opts.hours ?? 1);
+  const hours = Math.min(24, Math.max(0.05, Number.isFinite(requested) ? requested : 1));
+  const until = new Date(Date.now() + hours * 3600_000);
+  const next = await db.clientConfig.update({ where: { id: row.id }, data: { breakGlassUntil: until } });
+  invalidateLicenseCache(String(row.clientKey));
+  void audit({
+    clientKey: String(row.clientKey), actorType: opts.actorType, actorId: opts.actorId || null,
+    action: "break_glass.pause", entity: "ClientConfig", entityId: String(row.id),
+    metadata: { hours, clamped: requested > 24, until: until.toISOString(), reason: String(opts.reason || "").slice(0, 300) },
+    ip: opts.req ? ipOf(opts.req) : null,
+  });
+  return { clientKey: String(row.clientKey), breakGlassUntil: until.toISOString(), hours, clampedToMax24h: requested > 24, reason: String(opts.reason || "") || null, row: next };
+}
+export async function clearBreakGlassPause(idOrClientKey: string, opts: { actorType: "developer" | "admin"; actorId?: string; req?: Request }) {
+  const row: any = await safe(() => prisma.clientConfig.findUnique({ where: { id: idOrClientKey } }), null)
+    || await safe(() => prisma.clientConfig.findUnique({ where: { clientKey: idOrClientKey } }), null);
+  if (!row) throw new PlatformError(404, "Client not found.");
+  await db.clientConfig.update({ where: { id: row.id }, data: { breakGlassUntil: null } });
+  invalidateLicenseCache(String(row.clientKey));
+  void audit({
+    clientKey: String(row.clientKey), actorType: opts.actorType, actorId: opts.actorId || null,
+    action: "break_glass.resume", entity: "ClientConfig", entityId: String(row.id),
+    ip: opts.req ? ipOf(opts.req) : null,
+  });
+  return { clientKey: String(row.clientKey), breakGlassUntil: null };
+}

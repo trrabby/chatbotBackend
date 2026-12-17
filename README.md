@@ -1,0 +1,797 @@
+# WebCraft Chatbot Platform — V7
+
+**One platform, many clients.** A separate, resellable customer-chatbot
+service: each client (shop, school, apartment, any business) gets its own
+portal, knowledge base, settings, channels and licence — on one deployment.
+**WebCraft is the only commercial commander**: WebCraft provisions clients,
+pushes licence state, suspends/renews, and reads reports back. The chatbot
+is the executor; it never phones home on its own, and its admin console is
+technical-only with a read-only licence view.
+
+> **Property of WebCraft** (webcraft.com.bd). Private project — not for
+> redistribution.
+>
+> **Repositories (from 17 Dec 2026):** backend
+> [trrabby/chatbotBackend](https://github.com/trrabby/chatbotBackend) ·
+> frontend [trrabby/chatbotFrontend](https://github.com/trrabby/chatbotFrontend).
+> The old combined `trrabby/chatbot` repo is **frozen** — no further pushes;
+> all work continues in the frontend + backend repos.
+>
+> **Always-update rule:** this README is part of the deliverable. Every
+> version/round updates it in the same change — features, structure, env
+> keys (`.env.example` and the ENV KEYS table below must always match),
+> licence keys added (or explicitly "none"), and deploy notes. A change
+> that makes this file untrue is not done.
+
+**Licence keys added in V6: `whatsappChannel` (NEW — add it in the WebCraft
+catalog as BOOLEAN).** `chatbotMessenger` already existed.
+`chatbotMonthlyMessages` must be in the catalog as INT. Policy fields are
+first-class licence fields, never catalog keys. See
+[Licence keys](#licence-keys) and `WEBCRAFT-CONNECT.md`.
+
+**Port: 5200 (kept).** Node **≥ 22**. Build:
+`prisma generate && prisma migrate deploy && tsc`.
+
+---
+
+## Description
+
+Customers ask in Bangla or English — on the website widget, Facebook
+Messenger / Page comments, or WhatsApp — and the bot answers from **live
+client data first** (shop API products, price, stock, shipping, flash sales,
+orders), the client's own **knowledge base** second, and cached web facts
+only where allowed. The AI composes the answer from those facts alone; it
+never invents prices, stock, dates or reviews. Templates are the no-AI
+fallback and govern guided flows (cart, gift, returns, tracking).
+
+Each client is isolated by `clientKey`: settings, knowledge, leads,
+conversations, unanswered questions, channel tokens (encrypted at rest) and
+usage caps are per-client, and tenant queries are clientKey-filtered so one
+client can never read another's data. The public widget key is protected by
+a domain allowlist and rate limiting.
+
+## Features
+
+- **Client portal** (`/portal`, Bengali-first, Galada): owner/staff/viewer
+  login + WebCraft SSO, dashboard with monthly usage vs cap, knowledge
+  CRUD + file upload, settings within licence, leads, conversations,
+  unanswered questions (one click → knowledge), channel connect status with
+  Facebook connect, test-bot simulator showing the knowledge chunks used,
+  and copy-paste install snippets. Licence is read-only in the portal.
+- **Knowledge base / memory per client:** manual entries + TXT/MD/PDF/DOCX
+  upload + **website memory** (below), chunked and embedded (provider
+  embeddings or zero-cost local TF-IDF), publish/draft, expiry, language,
+  public/private, honest conversion/index status
+  (queued → processing → ready/failed), hash-based re-embed of changed
+  chunks only, top-k retrieval with token budget + cache, grounded into
+  chat answers. The developer console has an all-clients **Memory** page
+  (filter by client/source/status/search, open one client's memory,
+  memory audit log) — developer sign-in only.
+- **Website widget:** served by the chatbot itself (`/embed/widget.js`) so
+  every site always runs the deployed version — script embed, React/Next
+  package, or CLI scaffold. Picture search, tap-to-shop menu, quoted
+  replies, session resume, locked/maintenance/read-only/notice licence
+  behaviour with the exact copy "Please contact website service provider
+  WebCraft".
+- **Shopping in chat** (licence-gated): cart + totals incl. shipping,
+  coupons, checkout link; answers from real reviews; paid gift wrap charged
+  by the shop server as an order line (never free); returns + size/variant
+  exchange after order verification; stock alerts; value-first optional
+  lead capture that never blocks chat; exports per client.
+- **Problem → solution matching:** a per-shop product knowledge index
+  (enriched documents + embeddings in the chatbot's own PostgreSQL, no
+  pgvector needed) matches a customer's story against the whole catalogue;
+  price/stock are always re-fetched live before answering.
+- **Facebook channel per client:** OAuth Page connect (manual token =
+  operator-only fallback), Messenger chat/ordering, Page comment auto-reply
+  (private reply first, truthful public reply), webhook routed by Page id,
+  tokens encrypted at rest, health/activity visibility.
+- **WhatsApp channel per client** (NEW `whatsappChannel` licence key):
+  webhook routed by phone_number_id, send with template support and the
+  24-hour customer-service window guard, tokens encrypted at rest.
+- **Generic REST connector + knowledge-only mode:** non-shop businesses
+  connect any REST API by configuration, or run purely on their knowledge
+  base. Nothing about a client is hardcoded — endpoints and connection
+  details are config/env driven.
+- **WebCraft control:** idempotent provisioning + owner invite, flat
+  full-state licence push (status lifecycle, feature flags, INT message
+  cap, 15 policy fields + provisional), drift endpoint, usage/health/
+  leads/conversations/channels reporting, break-glass pause with audit.
+- **Public home** (`/`): Bengali-first marketing site (EN toggle) expressing the
+  chatbot, with live aggregate stats from `GET /api/public/stats` (real DB
+  counts only, no client names/PII; hidden when zero/unavailable) and every
+  CTA linking to WebCraft contact (`WEBCRAFT_CONTACT_URL`). The hero carries
+  an animated live-chat preview (gif-type CSS/JS loop, no image file):
+  three rotating illustrative scenarios — story/problem to the right
+  product, photo search, delivery/gift — with typing indicator, product
+  card and quick-reply tap; pauses off-screen, static under
+  prefers-reduced-motion, follows the BN/EN toggle, labelled illustrative
+  with no real shop data or prices.
+- **Fail-closed everywhere:** no server service key = service-key admin refused;
+  missing channel secrets = channel inert with honest setup text; locked
+  licence = chat refused with the WebCraft notice; secrets never returned
+  to a browser (only set/not-set).
+
+## Architecture
+
+```
+                        ┌─────────────────────────────────────────────┐
+   WebCraft (commander) │  provisions · pushes licence · suspends     │
+   webcraft.com.bd      │  reads reports        (one-way: WebCraft →) │
+                        └──────────────┬──────────────────────────────┘
+                                       │  HTTPS + licence key (Bearer)
+                                       ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│  Chatbot Platform V7  (Express 5 + Prisma 6.7 + PostgreSQL, port 5200) │
+│                                                                        │
+│   /              public marketing home + GET /api/public/stats        │
+│   /portal        client portal (Bengali-first)                         │
+│   /admin         technical console (licence READ-ONLY)                 │
+│   /setup         first-run checklist                                   │
+│   /embed/widget.js   widget bundle served to every site                │
+│   /api/chat/*        website chat (domain allowlist + rate limit)      │
+│   /api/portal/*      portal API (owner/staff/viewer, SSO)              │
+│   /api/internal/*    WebCraft provision / licence-sync / drift / report│
+│   /api/channels/*    Facebook + WhatsApp webhooks (HMAC, per-client)   │
+│   /api/connector/*   generic REST connector config/test                │
+│                                                                        │
+│   Per client (clientKey): settings · knowledge+chunks · leads ·        │
+│   conversations · unanswered · channel tokens (encrypted) · usage cap  │
+└──────┬───────────────┬──────────────────┬──────────────────┬───────────┘
+       │ shop APIs     │ AI provider      │ Meta Graph       │ storage
+       ▼               ▼                  ▼                  ▼
+  client shop /    chat + vision +    Facebook Page /    local temp /
+  generic REST     embeddings         WhatsApp Business  Cloudinary / S3
+  (live facts)     (or local TF-IDF)                     (images only)
+```
+
+Data flow for an answer: **live client/shop data → client knowledge base →
+cached web facts → honest "not available" + value-first lead capture.**
+Prices/stock/dates are always read live and quoted verbatim.
+
+## File structure
+
+```
+.
+├── prisma/                  schema + migrations (PostgreSQL)
+├── public/
+│   ├── home.html            public marketing home (Bengali-first)
+│   ├── portal.html          client portal UI (Bengali-first, Galada)
+│   ├── admin.html           technical console (licence read-only)
+│   ├── setup.html           first-run checklist
+│   └── embed/               built widget bundle (npm run build:widget)
+├── src/
+│   ├── app/modules/         Admin, Ai, Channels, Chat, Connector, Developer,
+│   │                        Embeddings, Exports, Facebook, Gift, ImageSearch,
+│   │                        Knowledge, KnowledgeBase, Leads, License, Menu,
+│   │                        Platform, Portal, ProductIndex, Public, Recommend,
+│   │                        Returns, Reviews, Settings, Setup, ShopConnector,
+│   │                        Shopping, Solution, StockAlerts, Verification
+│   ├── app/routes/          API route mounting
+│   ├── config/              env-driven configuration
+│   └── shared/              prisma client, AppError
+├── widget/                  widget source (built into public/embed)
+├── packages/
+│   ├── chatbot-widget/      @webcraft/chatbot-widget (React/Next)
+│   ├── chatbot-server/      @webcraft/chatbot-server (SDK + examples)
+│   └── chatbot-cli/         @webcraft/chatbot-cli (init + ping)
+├── store-integration/       drop-in embed component for shops
+├── shop-patch/              optional shop-side settings patch
+├── scripts/                 widget build, password hashing
+├── tests/                   smoke + version regression suites
+├── docs/                    AI SOP, licence-sync contract notes
+├── .env.example             every env key, safe placeholders only
+├── WEBCRAFT-CONNECT.md      WebCraft provisioning/licence/report guide
+├── FB-SETUP.md              Facebook/Meta setup guide
+├── SCHEMA.md / API-CONTRACT.md   V7 schema catalogue + frontend API contract
+└── V7-CHANGES.md            what changed in V7 (V6/V5.5 changes kept)
+```
+
+## Technologies
+
+TypeScript · Node.js ≥ 22 · Express 5 · Prisma 6.7 · PostgreSQL ·
+React 19 (widget build) · esbuild (widget bundle) · Zod · Multer.
+No pgvector, no Redis, no paid add-ons required: embeddings use the
+already-configured AI key (Gemini free tier / OpenAI-compatible) or the
+built-in local TF-IDF matcher.
+
+## Run locally
+
+```bash
+cp .env.example .env        # fill DATABASE_URL + keys (see ENV KEYS)
+npm install
+npx prisma migrate dev      # create tables in your local PostgreSQL
+npm run dev                 # http://localhost:5200  (public home at /, setup at /setup)
+```
+
+Then open `http://localhost:5200/setup` and work through the checklist
+(database, client key, licence, shop connection, AI keys). Public home: `/`. Portal:
+`/portal`. Technical console: `/admin`. Health: `GET /api/health`.
+
+For a first local chat test only, `LICENSE_MODE=open` disables licence
+enforcement — **never in production** (production is `enforce`; note that
+a *missing* `LICENSE_MODE` also behaves as open, so always set it).
+
+## Deploy
+
+Deployment is push-to-deploy: the operator connects the private GitHub repo
+to Hostinger/Dokploy; Muse/the developer only pushes tested code. Hostinger
+credentials are never shared with AI.
+
+- **Build command:** `npm run build`
+  (= `prisma generate && prisma migrate deploy && tsc` — pushes auto-migrate;
+  `DATABASE_URL` must be available at build time).
+- **Start command:** `npm start` (`node dist/server.js`). **Port 5200.**
+- Set every production env key from the ENV KEYS table in the Dokploy/
+  Hostinger env panel — especially `NODE_ENV=production`,
+  `LICENSE_MODE=enforce`, `DATABASE_URL`, `CHATBOT_ADMIN_KEY`,
+  `WEBCRAFT_LICENSE_KEY`, `PORTAL_SSO_SECRET`, `CHANNEL_ENCRYPTION_KEY` /
+  `SETTINGS_ENCRYPTION_KEY` (back these up separately; losing them makes
+  stored channel/settings secrets undecryptable).
+- After deploy: check `GET /api/health`, open `/setup`, then in WebCraft
+  **Save & Push** each client's licence and confirm the drift endpoint
+  agrees. Rebuild the widget bundle (`npm run build:widget`) whenever
+  `widget/` changes and commit `public/embed/`.
+- Frontend `NEXT_PUBLIC_*` values bake in at build time: after changing
+  them, rebuild/redeploy that frontend or the widget will not appear.
+
+## Public home
+
+Font rule (owner, 16 Dec 2026): headings may use Galada/display; all
+body, settings, portal, admin, form and table text uses the normal
+WebCraft-style font — Hind Siliguri (Bengali) + Plus Jakarta Sans
+(Latin). No serif/Galada-style body text.
+
+Small-device typography (owner, 16 Dec 2026): base sizes are for
+small devices and are kept smaller — public home body 14px
+(headings clamp from 27px/22px), portal body 13.5px, admin body
+13px, widget bubbles 13.5px — with current larger sizes restored
+at md and up (base + md pattern). Buttons keep >=40px tap targets;
+form inputs stay 16px on small devices to prevent iOS focus zoom,
+returning to normal size at md+.
+
+Portal/admin shell (owner, 16 Dec 2026): both pages have a sidebar
+close (✕) button and a header toggle — on small devices the sidebar
+is an overlay drawer (closed by default, backdrop tap or ✕ closes,
+nav tap closes); at md+ it collapses in place and the choice is
+remembered. Headers are compact with smaller title fonts on small
+devices (base + md), tables scroll horizontally with hidden
+scrollbars, content never overflows at 360px, and the admin/portal
+logo links back to the public home page (`/`).
+
+
+`GET /` serves the public marketing site (Bengali-first, EN toggle):
+what the chatbot does, how it works, channels, which businesses it
+serves, trust/isolation, FAQ — and every "own this chatbot" CTA links
+directly to WebCraft contact (`WEBCRAFT_CONTACT_URL`, default
+`https://webcraft.com.bd/contact`; owner: verify the exact contact
+path). Health stays at `/health` + `/api/health`; first-run setup
+stays at `/setup`; portal login `/portal`, technical console `/admin`
+(linked discreetly in the footer). Footer: Developed by webcraft.com.bd.
+
+| Call | Purpose |
+|---|---|
+| `GET /` | Public marketing home. |
+| `GET /api/public/stats` | Live aggregate counts only (clients/businesses, conversations, messages answered, active portal users). No client names/PII; cached 60s; DB down = `available:false` and the page hides stats — numbers are never invented. |
+
+## Settings master + connection line
+
+Chatbot settings (`chatbot_*` keys) have ONE master per client, shown as a
+connection status line at the top of Settings in both the client portal
+(`/portal`) and the technical console (`/admin`, global Settings and each
+client's Settings tab), with a per-setting source badge
+("From site settings" / "Chatbot override" / "Default"):
+
+- **WebCraft site client** — the client took a WebCraft site, so settings
+  live in that site's own database (its **Settings → Chatbot** /
+  SiteSettings). The chatbot reads them from the site (public keys via the
+  site's public settings, secrets server-to-server via the secret-guarded
+  chatbot-config endpoint; resolution: site → chatbot override → .env,
+  cached ~60s). While **not logged in to the site** as ADMIN/SUPER_ADMIN,
+  settings fields and Save are **disabled** in portal/admin and the backend
+  refuses override saves with 403 (audit-logged) — a chatbot-side edit would
+  silently lose to the site value. To edit: open chatbot settings from the
+  site dashboard while logged in to the site as ADMIN/SUPER_ADMIN (the site
+  passes its login token as `x-shop-jwt`; saves then **write through** to
+  the site's SiteSettings), or edit the site's Settings → Chatbot directly.
+  A non-admin site login does not enable editing. The line also reports
+  whether the site is reachable.
+- **Standalone client** — no WebCraft site connected (including a standalone
+  chatbot sale provisioned by WebCraft): portal/admin settings are the
+  master and work normally, saving per-client chatbot overrides.
+
+Classification rule (first match wins): operator override
+`ClientConfig.config.settingsMaster` = `"site"` | `"standalone"` (settable
+via the developer console client update, `""` = auto) → connector type
+`webcraft-app` → `shopApiBaseUrl` set on the client → legacy env shop
+(no client row, deployment client, `SHOP_API_BASE_URL` set) → otherwise
+standalone. `webcraftProjectId` / WebCraft-managed licence alone does NOT
+make a site client. API: `GET /api/admin/settings?clientKey=…` and
+`GET /api/portal/settings` return `connection`
+`{master, masterReason, siteBaseUrl, siteReachable, siteLogin{loggedIn,isAdmin,user}, editable, saveTarget, line, howToEnable}`;
+
+### Does the site need an upgrade?
+
+**Usually no.** An existing WebCraft site that already has Settings →
+Chatbot (`chatbot_*` keys in its SiteSettings), the secret-guarded
+`GET /site-settings/chatbot-config` endpoint, and the paired secret
+(site `CHATBOT_CONFIG_SECRET` = chatbot `SHOP_CONFIG_SECRET`) needs **no
+site upgrade** for the chatbot, portal, settings master rule, or licence.
+The read-only connection line in portal/admin is expected behaviour for
+such a client until a site ADMIN/SUPER_ADMIN login is present — it is not
+a sign the site is outdated.
+
+Upgrade the site only if a check below fails:
+
+- [ ] Settings → Chatbot exists and saving there changes the bot within
+      ~1 minute (keys present in the site settings registry).
+- [ ] `GET /site-settings/chatbot-config` exists and returns the secret
+      keys server-to-server with the paired secret (404 = secret unset on
+      site, 403 = secret mismatch).
+- [ ] The site's `CHATBOT_SETTING_KEYS` list includes every key the
+      chatbot reads — especially `chatbot_ai_vision_model`,
+      `chatbot_embedding_model`, `chatbot_ai_instructions` (older sites
+      listed only the original 12 keys, so those three never reached the
+      chatbot).
+- [ ] Widget is the served embed (`<ChatbotEmbed />` / script tag), not an
+      old copied `ChatWidget.tsx` frozen in the site frontend.
+- [ ] Optional: portal SSO button in the site dashboard
+      (`PORTAL_SSO_SECRET` paired) and the gift-wrap fee order line, if
+      those features are sold to this client.
+
+Portal login is **email + password only** — no clientKey. If the same
+email+password exists under more than one client, the portal asks which
+business to open after the password is verified. Registered/invited
+portal users are listed in admin → client → Portal invite and in the
+portal owner's Portal users page (resend / disable / enable).
+
+Admin console login (V7): **Developer/owner (operator)** = username +
+password from chatbot server `.env` (`DEV_USERNAME` / `DEV_PASSWORD_HASH`),
+full access to every client, licences and system — WebCraft/operator
+only; this is the only human console login. `CHATBOT_ADMIN_KEY` is now
+documented as the **server service key**: server-to-server header auth
+(`x-chatbot-admin-key`) for scripts/integrations, never typed into a
+login page (the old admin-key login tab and `/admin/classic` are removed).
+Clients never use either — they use the Client Portal (`/portal`).
+Static `/admin`, `/portal`, `/setup`, `/` pages are fallbacks until the
+separate frontend reaches parity; see `API-CONTRACT.md` + `SCHEMA.md`.
+saves: `POST /api/admin/settings`, `PUT/PATCH /api/portal/settings`,
+`PUT /api/dev/clients/:id/settings` (403 + audit when site-master and no
+verified site admin login).
+
+## WebCraft connection (one-way)
+
+WebCraft is the source of truth and the only commercial commander. The
+chatbot never initiates contact with WebCraft; every call below is
+WebCraft → chatbot, authenticated with the per-project **licence key**
+(`Authorization: Bearer <key>`), and the chatbot stores + enforces the
+result per client. Full step-by-step: **`WEBCRAFT-CONNECT.md`**.
+
+| Call | Purpose |
+|---|---|
+| `POST /api/internal/provision` | Create/ensure a client + owner invite (idempotent). |
+| `POST /api/internal/license-sync` | Push the full flat licence state (status, features, cap, policy, provisional). Suspend/renew = push again. |
+| `GET /api/internal/license-status?clientKey=…` | Drift check: what the chatbot currently enforces. |
+| `GET /api/internal/report/:clientKey` | Usage, health, leads, conversations, channels for WebCraft dashboards. |
+| `GET /api/health` | Service + database health (unauthenticated). |
+
+Licence semantics follow the canonical WebCraft licence contract: flat
+payload (no `features`/`tierKey` wrapper), tier is a filter only and never
+auto-applies features, policy fields are first-class licence fields (never
+catalog keys), PAST_DUE stays licensed (grace), SUSPENDED/EXPIRED/
+CANCELLED/past-`validUntil` locks, provisional renewal keeps service on
+with an "under review" notice. Locked copy always says **"Please contact
+website service provider WebCraft"** → webcraft.com.bd.
+
+## Client portal
+
+`/portal` — Bengali-first (Galada, English toggle). Roles: **owner**
+(everything for their client), **staff** (day-to-day), **viewer**
+(read-only). Login by email/password (hashed, session token) or one-click
+**SSO** from the client's WebCraft-built site (short-lived HMAC-SHA256 token
+signed with `PORTAL_SSO_SECRET`, expiry + single-use nonce replay guard). Pages: dashboard
+(usage vs cap, licence read-only), knowledge, settings (within licence;
+secrets set/not-set only), leads, conversations, unanswered → knowledge,
+channels (connect status, Facebook connect button, manual fallback),
+test-bot simulator (reply + chunks used), install snippets.
+
+**Portal invite — two paths.** Normal: WebCraft provisions the client and
+shows the invite link to send. Operator fallback: in the technical console
+(`/admin`) open the client → **Portal invite** tab → enter the client's
+email (role defaults to **owner**) → **Create / resend portal invite** →
+copy the link and send it. The link shows its expiry; if that email is
+already active in the portal, the console says so and creates no new link.
+This is a technical rescue only — it never changes licence or features.
+
+## Knowledge base / memory
+
+Per client: manual entries and TXT/MD/PDF/DOCX uploads are extracted,
+chunked and embedded; only changed chunks re-embed (content hash).
+Entries have publish/draft, expiry, language and public/private controls —
+private/expired/draft content never reaches customers. Every entry shows
+its source, page/route type (website entries), chunk count, updated time
+and honest conversion/index status (`queued → processing → ready`, or
+`failed` with the error; older entries derive `ready` only when they
+already have chunks). Chat retrieval is top-k with a token budget and
+cache; the portal **Test retrieval** box and the test-bot simulator show
+exactly which chunks grounded an answer. Unanswered customer questions
+collect in the portal and convert to knowledge entries in one click.
+
+**Make memory for AI from website** (portal Memory page, or developer
+console → Memory → open client): crawls the client's **own** site only —
+the URL host must match the client's `allowedDomains` or the
+connector/shop site domain (`shopApiBaseUrl` / `connector.baseUrl`,
+www/non-www equivalent); with neither configured the run is refused with
+a message telling the owner to add the domain / connect the shop first.
+SSRF-guarded (http/https only, no credentials, DNS answers checked
+against private/loopback/link-local/metadata ranges, redirects
+re-validated and refused cross-domain), `robots.txt` respected,
+sitemap.xml + same-domain link discovery, env-bounded pages/bytes/
+timeout/run-time (`MEMORY_WEBSITE_*`). Pages are classified
+product / category / about / delivery / return-policy / FAQ / contact /
+page; products (JSON-LD `Product`, OpenGraph product, `/product(s)/`
+routes) become `website-product` entries with name, description,
+category, brand, attributes, variants and usefulness. **Price/stock are
+stored only as a stale, fetched-at-labelled snapshot in metadata —
+never in the entry body and never answered as live; live price/stock
+always come from the shop API.** Refresh dedupes by canonical URL /
+product slug and updates only changed pages (hash compare; unchanged
+counted as skipped). Each run records status
+(queued/processing/ready/failed), pages fetched/skipped and
+created/updated/unchanged counts plus per-page errors
+(`memory_sources` / `memory_runs`). A source can carry a scheduled
+refresh (`scheduleHours` + `nextRunAt`): a server timer
+(`MEMORY_WEBSITE_SCHEDULER_INTERVAL_MIN`, 0 = off) runs due sources,
+with manual refresh and a due listing always available. Deleting a
+website source removes its entries and their chunks. API:
+`POST /api/portal/knowledge/website/run`,
+`GET …/website/sources|runs|due`,
+`POST …/website/sources/:id/refresh`, `PATCH|DELETE …/website/sources/:id`,
+`POST …/test-retrieval`; developer-only all-clients API under
+`/api/dev/memory` (alias `/api/admin/memory`, still developer-only).
+
+## Install (website widget)
+
+Any one method; the widget itself is always served by the chatbot, so
+widget fixes reach every site on chatbot deploy — never copy widget source
+into a shop.
+
+**Script embed (any website)** — from the portal Install page, or:
+
+```html
+<script src="https://chatbot.example.com/embed/widget.js" defer></script>
+<script>
+  window.addEventListener("load", function () {
+    window.ChatbotWidget && window.ChatbotWidget.mount({
+      clientKey: "<clientKey>",
+      apiUrl: "https://chatbot.example.com/api"
+    });
+  });
+</script>
+```
+
+**React / Next.js** — `npm install @webcraft/chatbot-widget`, set
+`NEXT_PUBLIC_CHATBOT_API_URL` + `NEXT_PUBLIC_CHATBOT_KEY`, render
+`<ChatbotWidget />` once in the public layout (not checkout). See
+`packages/chatbot-widget/README.md`.
+
+**CLI scaffold** — `chatbot init ./my-shop --framework next --client-key
+<key> --api-url https://chatbot.example.com/api`, and
+`chatbot ping https://chatbot.example.com --client-key <key>` to verify.
+See `packages/chatbot-cli/README.md`.
+
+**Server SDK** — `@webcraft/chatbot-server`: config from env, chat/health
+client, AI tool definitions, portal SSO token/URL helpers, WebCraft
+provisioning/licence/report helpers, with Express + Next examples. See
+`packages/chatbot-server/README.md`.
+
+## Channels
+
+- **Website** — widget above; domain allowlist + rate limit protect the
+  public clientKey.
+- **Facebook / Messenger** — per client: portal **Connect Facebook Page**
+  (OAuth; needs `FB_APP_ID`/`FB_APP_SECRET`/`FB_OAUTH_REDIRECT_URI` on the
+  service and the redirect URI registered in the Meta app), manual token
+  fallback is operator-only. Webhook: `GET|POST /api/channels/facebook/webhook`
+  (verify token `FB_WEBHOOK_VERIFY_TOKEN`, HMAC with the app secret, routed
+  by Page id). Gated by `chatbotMessenger` + master `chatbot` + monthly cap.
+  Setup detail: `FB-SETUP.md`.
+- **WhatsApp** — per client: phone_number_id + access token saved in the
+  portal (encrypted at rest), webhook `GET|POST /api/channels/whatsapp/webhook`
+  (verify token `WHATSAPP_VERIFY_TOKEN`, HMAC with `WHATSAPP_APP_SECRET`,
+  routed by phone_number_id), template sends + 24-hour window guard. Gated
+  by the NEW **`whatsappChannel`** licence key.
+
+Channel tokens are never stored in plaintext and never returned to a
+browser; without `CHANNEL_ENCRYPTION_KEY`/`SETTINGS_ENCRYPTION_KEY` the
+service refuses to store them.
+
+## Licence keys
+
+Add these to the WebCraft product-type catalog (import JSON is available in
+the admin console Connect panel, generated from the same catalog the code
+gates on). Missing key = feature off; no migration needed for new keys.
+
+| Key | Type | Gates |
+|---|---|---|
+| `chatbot` | BOOLEAN | Master switch — widget + all chat. |
+| `chatbotImageSearch` | BOOLEAN | Search by picture. |
+| `chatbotShopping` | BOOLEAN | Add to cart & buy in chat. |
+| `chatbotReturns` | BOOLEAN | Returns & exchanges in chat. |
+| `chatbotGift` | BOOLEAN | Gift orders (wrap is paid, shop-charged). |
+| `chatbotStockAlerts` | BOOLEAN | Back-in-stock alerts. |
+| `chatbotMessenger` | BOOLEAN | Facebook Messenger + Page comments. |
+| `whatsappChannel` | BOOLEAN | **NEW in V6** — WhatsApp channel. |
+| `chatbotMonthlyMessages` | INT | Monthly customer-message cap (null = unlimited). |
+
+Policy fields (lock behaviour, notice text/language, maintenance, renewal
+URL, branding, export-when-locked, provisional…) are first-class licence
+fields pushed flat by WebCraft — **never** add them as catalog keys.
+
+## ENV KEYS (complete)
+
+Every key in `.env.example` appears in the tables below and vice versa
+(170 keys, verified by script — re-verified in V7, no new keys). "Conditional" =
+required only when that feature/mode is used. Placeholder examples only —
+never commit real values. The three pairings that cause most setup
+failures:
+
+- `WEBCRAFT_LICENSE_KEY` (chatbot) **↔** the per-project **licence key**
+  WebCraft generates for the project.
+- `SHOP_CONFIG_SECRET` (chatbot) **↔** `CHATBOT_CONFIG_SECRET` (shop server)
+  — identical value.
+- `CHATBOT_CLIENT_KEY` / portal client key **↔** widget
+  `NEXT_PUBLIC_CHATBOT_KEY` — identical value (public embed value).
+- `PORTAL_SSO_SECRET` (chatbot) **↔** `PORTAL_SSO_SECRET` (host app server)
+  — identical value, server-only.
+
+### Core / database
+
+| Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
+|---|---|---|---|---|---|---|---|
+| `PORT` | Optional | Chatbot server .env | Operator | — | Public | `5200` | Defaults to 5200. Wrong port = Dokploy/proxy cannot reach the service; keep 5200. |
+| `NODE_ENV` | Optional | Chatbot server .env | Operator | — | Public | `development` | Unset = development behaviour (looser guards). Production must be `production`. |
+| `DATABASE_URL` | Required | Chatbot server .env | Operator | — | Secret | `"postgresql://user:password@localhost:5432/chatbot?schema=public"` | No database = service cannot start / health 503. Wrong credentials = same. |
+| `PUBLIC_BASE_URL` | Optional | Chatbot server .env | Operator | — | Public | `https://chatbot.example.com` | Embed/install snippets guess the origin from the request; wrong value = snippets point at the wrong host. |
+| `PUBLIC_RATE_LIMIT_PER_MIN` | Optional | Chatbot server .env | Operator | — | Public | `300` | Default 300/min per client/IP. Too low = real customers get 429; too high = weaker abuse guard. |
+| `DOMAIN_ALLOWLIST_STRICT` | Optional | Chatbot server .env | Operator | — | Public | `false` | Default off: unknown Origin is logged/allowed for non-browser callers. On = stricter, may block server-side callers without Origin. |
+| `CHATBOT_TIMEZONE` | Optional | Chatbot server .env | Operator | — | Public | `Asia/Dhaka` | Default Asia/Dhaka. Wrong zone = flash-sale/delivery dates quoted in the wrong timezone. |
+| `SUPPORT_CONTACT_TEXT` | Optional | Chatbot server .env | Operator | — | Public | `Please contact our support team for help with this.` | Fallback human-handoff text is generic/empty. |
+| `SUPPORT_CONTACT_URL` | Optional | Chatbot server .env | Operator | — | Public | `(blank)` | Handoff message has no contact link. |
+
+### Admin / security
+
+| Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
+|---|---|---|---|---|---|---|---|
+| `CHATBOT_ADMIN_KEY` | Conditional | Chatbot server .env | Operator | — | Secret | `change-me-long-random` | Server service key (server-to-server header auth; no human login UI since V7). Service-key admin fails closed (503) when blank — by design. Wrong key = admin API 401. |
+| `CHATBOT_ALLOW_INSECURE_ADMIN` | Optional | Chatbot server .env | Operator | — | Public | `false` | Local-dev-only escape hatch. `true` in production is ignored/refused; never enable live. |
+| `DEV_USERNAME` | Conditional | Chatbot server .env | Operator | — | Public | `developer` | Developer console login stays off until username + password hash + token secret are set. |
+| `DEV_PASSWORD_HASH` | Conditional | Chatbot server .env | Operator | Generate: `npm run dev:hash-password` | Secret | `scrypt$<hash-from-npm-run-dev-hash-password>` | Preferred developer credential (scrypt hash). Missing/wrong = developer login refused. |
+| `DEV_PASSWORD` | Optional | Chatbot server .env | Operator | — | Secret | `(blank)` | Plaintext fallback for developer login; flagged in System status. Prefer DEV_PASSWORD_HASH. |
+| `DEV_TOKEN_SECRET` | Conditional | Chatbot server .env | Operator | — | Secret | `<long-random-secret>` | Developer session tokens cannot be signed/verified = developer login off. |
+| `DEV_TOKEN_TTL_HOURS` | Optional | Chatbot server .env | Operator | — | Public | `8` | Default 8h developer session lifetime. |
+| `SETTINGS_ENCRYPTION_KEY` | Conditional | Chatbot server .env | Operator | Pair: same value must stay for the life of stored secrets; back it up separately | Secret | `<64-hex-chars-or-long-random-secret>` | Production refuses to store channel/settings secrets without it (or CHANNEL_ENCRYPTION_KEY). Changing it later = previously stored secrets cannot be decrypted; re-enter them. |
+| `CHANNEL_ENCRYPTION_KEY` | Conditional | Chatbot server .env | Operator | Pair: keep stable; back up separately from DB | Secret | `<64-hex-chars-or-long-random-secret>` | Per-client Facebook/WhatsApp tokens cannot be stored (never plaintext). Falls back to SETTINGS_ENCRYPTION_KEY. Changing it = stored channel tokens undecryptable; reconnect channels. |
+
+### WebCraft licence
+
+| Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
+|---|---|---|---|---|---|---|---|
+| `WEBCRAFT_LICENSE_KEY` | Conditional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | **Pair: the per-project licence key WebCraft generates for this project** (or per-client key stored hashed in the chatbot) | Secret | `<licence-key-issued-by-webcraft>` | Licence push/drift/provision/report endpoints answer 503. Wrong key = WebCraft push 401, licence never updates. |
+| `WEBCRAFT_AUTO_PROVISION` | Optional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `true` | Default true: first push for an unknown clientKey creates the client. False = client must be created first or pushes are refused. |
+| `WEBCRAFT_CONTACT_URL` | Optional | Chatbot server .env | Operator | — | Public | `https://webcraft.com.bd/contact` | Blank/invalid (non-http) = default https://webcraft.com.bd/contact used for the public-home CTA. Owner: verify exact WebCraft contact path. |
+| `CHATBOT_LOCK_UNTIL_FIRST_SYNC` | Optional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `true` | Default true: WebCraft-managed client stays locked until first push. False = may serve before WebCraft grants anything. |
+| `LICENSE_MODE` | Required | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `enforce` | **Missing = `open` in code (chatbot always on) — dangerous.** Production must be `enforce`. |
+| `LICENSE_FEATURES` | Conditional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `chatbot,chatbotImageSearch,chatbotReturns,chatbotStockAlerts,chatbotShopping,chatbotGift,chatbotMessenger,whatsappChannel` | Single-client .env licence: features not listed are off (incl. master `chatbot`). Managed clients get features from the WebCraft push instead. |
+| `LICENSE_STATUS` | Conditional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `ACTIVE` | Single-client .env licence status. Not ACTIVE/TRIAL/PAST_DUE = locked. |
+| `LICENSE_VALID_UNTIL` | Optional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `(blank)` | Single-client .env expiry. Past date = locked (PAST_DUE grace excepted). Blank = no expiry. |
+| `LICENSE_CACHE_TTL_MS` | Optional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `30000` | Default 30000. Licence rows cached this long; a WebCraft push clears the cache instantly. |
+| `CHATBOT_CLIENT_KEY` | Conditional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | **Pair: widget `NEXT_PUBLIC_CHATBOT_KEY` must equal this clientKey** (per-client keys live in DB in multi-client mode) | Public | `demo-client-key-change-me` | Default/single client key the widget sends. Wrong value = widget refused for that client. |
+
+### Shop connector
+
+| Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
+|---|---|---|---|---|---|---|---|
+| `SHOP_API_BASE_URL` | Conditional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `http://localhost:5100/api` | No shop API = no live products/prices/stock/shipping; knowledge-only clients may leave the connector unconfigured. |
+| `SHOP_API_KEY` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Secret | `(blank)` | Only if the shop API requires a key; wrong key = shop calls 401 and answers degrade. |
+| `SHOP_CONFIG_SECRET` | Conditional | Chatbot server .env; values from the shop API | Operator | **Pair: shop server `CHATBOT_CONFIG_SECRET` must be the identical value** | Secret | `(blank)` | Secret chatbot_* settings cannot be fetched from the shop; AI/search secrets fall back to DB/.env. |
+| `SETTINGS_CACHE_TTL_MS` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `60000` | Default 60000. Longer = settings changes take longer to appear. |
+| `SHOP_CHATBOT_CONFIG_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/site-settings/chatbot-config` | Wrong path = secret settings fetch 404s (falls back to DB/.env). |
+| `SHOP_SETTINGS_ADMIN_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/site-settings/admin` | Wrong path = admin settings write-through to the shop fails (shown as error, not saved locally). |
+| `SHOP_AUTH_ME_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/auth/me` | Wrong path = shop-JWT admin login cannot be verified. |
+| `SHOP_PRODUCT_SEARCH_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/products?search={query}` | Wrong path/shape = product search finds nothing. |
+| `SHOP_PRODUCT_DETAIL_SLUG_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/products/slug/{slug}` | Product detail by slug fails. |
+| `SHOP_PRODUCT_DETAIL_ID_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/products/publicId/{id}` | Product detail by id fails (cards/reviews/tracking context degrade). |
+| `SHOP_CATEGORIES_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/categories/tree` | Category browsing/menu answers degrade. |
+| `SHOP_BRANDS_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/brands` | Brand answers degrade. |
+| `SHOP_FLASH_SALES_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/flash-sales` | Flash-sale answers missing/wrong. |
+| `SHOP_COUPONS_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/coupons` | Legacy coupon list path; per-code eligibility below is what V4.3+ uses. |
+| `SHOP_COUPON_ELIGIBILITY_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/coupons/coupon-eligibility/{code}` | Logged-in coupon validation fails. |
+| `SHOP_COUPON_GUEST_ELIGIBILITY_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/coupons/guest/coupon-eligibility/{code}` | Guest coupon validation fails. |
+| `SHOP_TRACKING_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/shipments/track/{trackingNumber}` | Public shipment tracking fails. |
+| `SHOP_SETTINGS_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/site-settings` | Public shop settings (shipping/contact/chatbot_*) cannot be read; .env fallbacks used. |
+| `SHOP_ORDER_TRACKING_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/orders/my-orders/track/{orderNumber}` | Logged-in order tracking fails. |
+| `SHOP_PHONE_VERIFICATION_ENABLED` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `false` | Default false. True only if the shop really implements phone+order verification; wrongly true = guests hit a dead verify path. |
+| `SHOP_ORDER_VERIFY_PATH` | Conditional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/orders/verify-track/{orderNumber}?phone={phone}` | Used only when phone verification is enabled. |
+| `CART_ACTIONS_ENABLED` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `true` | Default true for the verified reference cart contract. False = chat degrades to product-page links, never a fake add. |
+| `FIELD_MAP_JSON` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `(blank)` | Only for shops with different field names. Wrong map = blank product fields. |
+| `SHIPPING_FALLBACK_INSIDE` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `70` | Fallback inside-city delivery fee when shop settings have none. Wrong = wrong fee quoted. |
+| `SHIPPING_FALLBACK_OUTSIDE` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `130` | Fallback outside-city delivery fee. |
+| `SHIPPING_FALLBACK_FREE_THRESHOLD` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `4000` | Fallback free-delivery threshold. |
+| `SHOP_CURRENCY` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `BDT` | Default BDT. Wrong currency label on quoted prices. |
+| `SHOP_TIMEOUT_MS` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `8000` | Default 8000. Too low = slow shop looks down; too high = chat hangs. |
+| `SHOP_PRODUCT_STATUS_FILTER` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `ACTIVE` | Default ACTIVE. Empty/wrong = draft/archived products may be offered to customers. |
+| `SHOP_PRODUCT_OOS_STATUS` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `OUT_OF_STOCK` | Status queried for out-of-stock/notify-me matching. |
+| `SHOP_PARAM_STATUS` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `status` | Query-param name for status filter; wrong = filter ignored by that shop. |
+| `SHOP_PARAM_CATEGORY` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `categoryName` | Query-param name for category filter. |
+| `SHOP_PARAM_BRAND` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `brandName` | Query-param name for brand filter. |
+| `SHOP_PARAM_MIN_PRICE` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `minPrice` | Query-param name for minimum price. |
+| `SHOP_PARAM_MAX_PRICE` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `maxPrice` | Query-param name for maximum price. |
+| `SHOP_PARAM_SORT` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `sortBy` | Query-param name for sorting. |
+| `SHOP_PARAM_LIMIT` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `limit` | Query-param name for page size. |
+| `SHOP_PRODUCT_LIST_LIMIT` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `12` | Products fetched per list call. |
+| `SHOP_PARAM_PAGE` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `page` | Query-param name for pagination. |
+| `SHOP_SOLUTION_CATALOG_LIMIT` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `100` | Catalogue snapshot ceiling for problem→solution matching. |
+| `SHOP_SOLUTION_PAGE_SIZE` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `50` | Snapshot page size. |
+| `SHOP_SOLUTION_DETAIL_CONCURRENCY` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `5` | Parallel detail fetches during snapshot; too high can overload the shop. |
+| `SHOP_SOLUTION_FACTS_LIMIT` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `60` | Facts sent to the AI judge per question. |
+| `SHOP_CATALOG_CACHE_MS` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `300000` | Catalogue snapshot cache lifetime. |
+| `SHOP_RETURN_CREATE_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/return-requests/create` | Return-request creation endpoint on the shop. |
+| `RETURN_CREATE_ENABLED` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `false` | Default false: returns recorded locally for support. True only when the shop endpoint + licence feature are live. |
+| `SHOP_MY_ORDERS_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/orders/my-orders` | Reorder/my-orders lookup fails. |
+| `SHOP_STOREFRONT_URL` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `(blank)` | Product-page links in reorder summaries are missing/relative. |
+| `STOCK_ALERT_NOTIFY_ENABLED` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `false` | Default false: alerts are marked ready, not sent. |
+| `STOCK_ALERT_NOTIFY_CHANNEL` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `log` | log|sms|email notifier channel. |
+| `SHOP_CART_GET_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/cart` | Cart-in-chat cannot read the cart. |
+| `SHOP_CART_ADD_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/cart/addItems` | Cart-in-chat cannot add items. |
+| `SHOP_REVIEWS_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/reviews/product/{id}` | Review-based answers unavailable (bot says so, never invents). |
+| `SHOP_GUEST_ORDER_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/guest-checkout/place` | Messenger/guest ordering cannot place orders (lead + phone confirmation instead). |
+| `SHOP_CHECKOUT_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/checkout` | Checkout link in chat is wrong/missing. |
+| `REVIEWS_CACHE_TTL_HOURS` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `12` | Review summary cache lifetime. |
+| `CHATBOT_MENU_ENABLED` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `true` | .env fallback for tap-to-shop menu toggle. |
+| `CHATBOT_MENU_JSON` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `(blank)` | Optional full menu override JSON. Invalid JSON = built-in menu. |
+| `CHATBOT_GIFT_WRAP_STANDARD_FEE` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `(blank)` | Fallback standard wrap fee quote; shop server charges the real fee as an order line. |
+| `CHATBOT_GIFT_WRAP_PREMIUM_FEE` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `(blank)` | Fallback premium wrap fee quote. |
+| `SHOP_GIFT_ORDER_ENABLED` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `false` | Deprecated fallback only; the shop setting `chatbot_gift_order_enabled` wins. Gift wrap is always paid, never free. |
+| `CHATBOT_LEAD_CAPTURE_ENABLED` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `true` | .env fallback for value-first lead capture toggle. |
+| `CONNECTOR_TIMEOUT_MS` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `8000` | Generic REST connector fetch timeout (default 8000). |
+| `CONNECTOR_ALLOW_PRIVATE` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `false` | Default false: connector baseUrl to private/local addresses blocked in production (SSRF guard). True only for a trusted internal service. |
+
+### AI / embeddings / vision
+
+| Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
+|---|---|---|---|---|---|---|---|
+| `AI_PROVIDER` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `openai-compatible` | openai-compatible|gemini|anthropic. Wrong provider = AI calls fail, template fallback answers. |
+| `AI_MODEL` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `gpt-4o-mini` | Chat model name. Wrong model = provider errors, template fallback. |
+| `AI_API_KEY` | Conditional | Chatbot server .env; key from AI provider console | Operator | Pair: provider account key; also used for embeddings/vision derivation | Secret | `(blank)` | Blank = deterministic template answers from shop data (no AI composition, no provider embeddings). Wrong key = same fallback after errors. |
+| `AI_BASE_URL` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `https://api.openai.com/v1` | OpenAI-compatible base URL. Wrong = AI calls 404/fail. |
+| `AI_VISION_MODEL` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `(blank)` | Optional picture-search override; blank = derived from AI_PROVIDER/AI_MODEL. |
+| `AI_TIMEOUT_MS` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `25000` | Default 25000. Too low = slow AI answers cut off to fallback. |
+| `AI_429_COOLDOWN_MS` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `60000` | After a provider 429, template fallback for this long (quota guard). |
+| `CHATBOT_EMBEDDING_MODEL` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `(blank)` | Optional embedding override; blank = derived (Gemini/OpenAI) or local TF-IDF. |
+| `EMBEDDING_DIMENSIONS` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `768` | Stored vector size; 0 = provider default. Changing it requires re-embedding. |
+| `EMBEDDING_RETRY_MS` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `3600000` | After an embeddings failure, provider left alone this long (local matcher meanwhile). |
+| `EMBEDDING_TIMEOUT_MS` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `30000` | Embedding request timeout. |
+| `PRODUCT_INDEX_SYNC_INTERVAL_MS` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `1800000` | Product-index background re-sync interval. |
+| `PRODUCT_INDEX_SYNC_CEILING` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `5000` | Runaway guard for one sync, not a feature limit. |
+| `PRODUCT_INDEX_CANDIDATES` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `30` | Top index candidates sent toward the AI judge. |
+| `PRODUCT_INDEX_AI_ENRICH` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `false` | Optional AI 'helps with' enrichment during sync; off = deterministic extraction. |
+| `PRODUCT_INDEX_JUDGE_LIMIT` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `10` | Candidates the AI judge reads per question. |
+| `PRODUCT_INDEX_VERIFY_MS` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `21600000` | Re-read product detail at most this often for description-only edits. |
+| `PRODUCT_INDEX_VERIFY_BATCH` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `50` | Max products verified per sync. |
+| `PRODUCT_INDEX_MIN_SYNC_GAP_MS` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `60000` | Chat traffic never re-triggers a sync inside this gap. |
+| `SOLUTION_CACHE_MS` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `600000` | Need-brief/judge cache; prices/stock always re-read live. 0 = off. |
+| `WEB_SEARCH_PROVIDER` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `none` | none|tavily|brave for product-usefulness web facts. none = graceful fallback. |
+| `WEB_SEARCH_API_KEY` | Conditional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Secret | `(blank)` | Required only when a web-search provider is chosen. |
+| `WEB_SEARCH_API_URL` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `(blank)` | Provider endpoint override. |
+| `USEFULNESS_CACHE_TTL_DAYS` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `30` | Cached usefulness text lifetime. |
+| `CHATBOT_AI_INSTRUCTIONS` | Optional | Chatbot server .env; key from AI provider console | Operator | AI provider account | Public | `(blank)` | Owner instructions appended to the AI SOP; can never override grounding/privacy/verification. |
+
+### Facebook
+
+| Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
+|---|---|---|---|---|---|---|---|
+| `META_APP_ID` | Optional | Chatbot server .env; values from Meta app console | Operator (client owns the Page) | Pair: identical value in FB_APP_ID | Public | `<meta-app-id>` | Meta-console naming. The service reads FB_APP_ID — set FB_APP_ID to this same value or Facebook connect stays unconfigured. |
+| `META_APP_SECRET` | Optional | Chatbot server .env; values from Meta app console | Operator (client owns the Page) | Pair: identical value in FB_APP_SECRET | Secret | `<meta-app-secret>` | Meta-console naming. The service reads FB_APP_SECRET — set FB_APP_SECRET to this same value or webhook HMAC/OAuth fail. |
+| `FB_APP_ID` | Conditional | Chatbot server .env; values from Meta app console | Operator (client owns the Page) | Pair: Meta app ID (= META_APP_ID) | Public | `<same-as-META_APP_ID>` | Facebook OAuth connect cannot start (503 with fix text). |
+| `FB_APP_SECRET` | Conditional | Chatbot server .env; values from Meta app console | Operator (client owns the Page) | Pair: Meta app secret (= META_APP_SECRET) | Secret | `(blank)` | Webhook signature verification + OAuth code exchange fail; channel inert/fail-closed. |
+| `FB_OAUTH_REDIRECT_URI` | Conditional | Chatbot server .env; values from Meta app console | Operator (client owns the Page) | Meta app / Facebook Page | Public | `https://chatbot.example.com/portal` | OAuth connect needs it; must exactly match the Meta app's Valid OAuth Redirect URIs or Meta refuses the dialog. |
+| `FB_OAUTH_DIALOG_BASE_URL` | Optional | Chatbot server .env; values from Meta app console | Operator (client owns the Page) | Meta app / Facebook Page | Public | `https://www.facebook.com/v21.0/dialog/oauth` | OAuth dialog base override (Graph version). |
+| `FB_PAGE_ID` | Optional | Chatbot server .env; values from Meta app console | Operator (client owns the Page) | Meta app / Facebook Page | Public | `(blank)` | Legacy single-Page fallback. V6 per-client Pages are connected in the portal and stored encrypted; wrong legacy value can misroute the fallback. |
+| `FB_PAGE_ACCESS_TOKEN` | Optional | Chatbot server .env; values from Meta app console | Operator (client owns the Page) | Meta app / Facebook Page | Secret | `(blank)` | Legacy single-Page token fallback. Prefer per-client portal connect (encrypted at rest). Never put in shop settings. |
+| `FB_WEBHOOK_VERIFY_TOKEN` | Conditional | Chatbot server .env; values from Meta app console | Operator (client owns the Page) | Pair: identical value typed into the Meta app webhook settings | Secret | `(blank)` | Meta webhook verification fails; no comment/Messenger events. |
+| `FB_GRAPH_BASE_URL` | Optional | Chatbot server .env; values from Meta app console | Operator (client owns the Page) | Meta app / Facebook Page | Public | `https://graph.facebook.com/v21.0` | Graph API base/version override. |
+| `FB_AUTO_REPLY_ENABLED` | Optional | Chatbot server .env; values from Meta app console | Operator (client owns the Page) | Meta app / Facebook Page | Public | `true` | Default true: comment replies on. False = no comment replies at all (Messenger still needs chatbot_fb_enabled). |
+| `CHATBOT_FB_ENABLED` | Optional | Chatbot server .env; values from Meta app console | Operator (client owns the Page) | Meta app / Facebook Page | Public | `false` | .env fallback for Messenger channel master toggle; default false until explicitly enabled. |
+| `MESSENGER_ORDER_ENABLED` | Optional | Chatbot server .env; values from Meta app console | Operator (client owns the Page) | Meta app / Facebook Page | Public | `false` | Default false: Messenger orders become lead + phone confirmation, never a fake order. |
+| `CHANNEL_GRAPH_TIMEOUT_MS` | Optional | Chatbot server .env; values from Meta app console | Operator (client owns the Page) | Meta app / Facebook Page | Public | `10000` | Meta Graph request timeout for channel calls. |
+
+### WhatsApp
+
+| Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
+|---|---|---|---|---|---|---|---|
+| `WHATSAPP_APP_SECRET` | Conditional | Chatbot server .env or per-client in portal; values from Meta console | Operator / client | Pair: Meta app secret for the WhatsApp app | Secret | `<whatsapp-app-secret>` | WhatsApp webhook HMAC verification fails/inert. Falls back to FB_APP_SECRET when the same Meta app serves both. |
+| `WHATSAPP_VERIFY_TOKEN` | Conditional | Chatbot server .env or per-client in portal; values from Meta console | Operator / client | Pair: identical value typed into Meta WhatsApp webhook settings | Secret | `<random-verify-token-you-invent>` | WhatsApp webhook verification fails. Falls back to FB_WEBHOOK_VERIFY_TOKEN. |
+| `WHATSAPP_PHONE_NUMBER_ID` | Optional | Chatbot server .env or per-client in portal; values from Meta console | Operator / client | Meta WhatsApp Business account | Public | `<whatsapp-phone-number-id>` | Reference/single-number value. V6 routing is per-client: each client's phone_number_id is saved in the portal; webhook events route by it. |
+| `WHATSAPP_ACCESS_TOKEN` | Optional | Chatbot server .env or per-client in portal; values from Meta console | Operator / client | Meta WhatsApp Business account | Secret | `<whatsapp-access-token>` | Reference only — per-client tokens are entered in the portal and stored encrypted (CHANNEL_ENCRYPTION_KEY). Do not rely on a shared env token for multi-client. |
+
+### Portal / SSO
+
+| Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
+|---|---|---|---|---|---|---|---|
+| `PORTAL_SESSION_TTL_HOURS` | Optional | Chatbot server .env + host app server env | Operator / WebCraft | Host app (WebCraft-built site) server | Public | `168` | Portal login session lifetime (default 24h). Shorter = owners log in more often; longer = stolen-token window grows. |
+| `PORTAL_INVITE_TTL_HOURS` | Optional | Chatbot server .env + host app server env | Operator / WebCraft | Host app (WebCraft-built site) server | Public | `72` | Owner/staff invite link lifetime (default 168h = 7 days). Expired invite = re-provision/re-invite to get a fresh link. |
+| `PORTAL_SSO_SECRET` | Conditional | Chatbot server .env + host app server env | Operator / WebCraft | **Pair: host app server `PORTAL_SSO_SECRET` must be identical** (signs HS256 tokens; never in browser) | Secret | `<long-random-secret>` | Portal SSO from the host app cannot be verified = SSO login refused (email/password portal login still works). Wrong value = every SSO token rejected. |
+
+### Storage / media
+
+| Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
+|---|---|---|---|---|---|---|---|
+| `IMAGE_STORAGE_PROVIDER` | Optional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Public | `local` | local|cloudinary|s3 for picture-search uploads. Unknown/unconfigured cloud falls back to local temp. |
+| `IMAGE_STORAGE_DIR` | Optional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Public | `storage/images` | Local temp folder for uploaded images (auto-deleted). |
+| `IMAGE_RETENTION_HOURS` | Optional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Public | `24` | Default 24h temp-image retention. Image files never go into the database. |
+| `IMAGE_MAX_BYTES` | Optional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Public | `5242880` | Upload size cap; larger pictures rejected (413). |
+| `CLOUDINARY_CLOUD_NAME` | Conditional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Public | `(blank)` | Required only for IMAGE_STORAGE_PROVIDER=cloudinary. |
+| `CLOUDINARY_API_KEY` | Conditional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Secret | `(blank)` | Required only for Cloudinary storage. |
+| `CLOUDINARY_API_SECRET` | Conditional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Secret | `(blank)` | Required only for Cloudinary storage. |
+| `CLOUDINARY_UPLOAD_FOLDER` | Optional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Public | `chatbot-image-search` | Cloudinary folder for chatbot uploads. |
+| `S3_ENDPOINT` | Conditional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Public | `(blank)` | Required only for IMAGE_STORAGE_PROVIDER=s3 (S3-compatible endpoint). |
+| `S3_BUCKET` | Conditional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Public | `(blank)` | Required only for S3 storage. |
+| `S3_ACCESS_KEY_ID` | Conditional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Secret | `(blank)` | Required only for S3 storage. |
+| `S3_SECRET_ACCESS_KEY` | Conditional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Secret | `(blank)` | Required only for S3 storage. |
+
+### Memory module (website memory)
+
+| Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
+|---|---|---|---|---|---|---|---|
+| `MEMORY_WEBSITE_MAX_PAGES` | Optional | Chatbot server .env | Operator | — | Public | `50` | Max pages per website-memory run (default 50). Portal/admin can ask for fewer, never more. |
+| `MEMORY_WEBSITE_MAX_BYTES` | Optional | Chatbot server .env | Operator | — | Public | `1000000` | Max bytes per fetched page (default 1 MB); larger pages skipped with a run-record error. |
+| `MEMORY_WEBSITE_TIMEOUT_MS` | Optional | Chatbot server .env | Operator | — | Public | `10000` | Per-page fetch timeout (default 10 s). |
+| `MEMORY_WEBSITE_MAX_RUN_MS` | Optional | Chatbot server .env | Operator | — | Public | `120000` | Whole-run time budget (default 120 s); remaining pages reported, not fetched. |
+| `MEMORY_WEBSITE_USER_AGENT` | Optional | Chatbot server .env | Operator | Client website robots.txt | Public | `WebCraftChatbotMemory/1.0 (+https://webcraft.com.bd)` | Sent to the client's own site; robots.txt group matching uses its first token. |
+| `MEMORY_WEBSITE_ALLOW_PRIVATE` | Optional | Chatbot server .env | Operator | — | Public | `false` | DANGER: `true` disables the private/loopback SSRF block. Local test/dev only — never production. |
+| `MEMORY_WEBSITE_SCHEDULER_INTERVAL_MIN` | Optional | Chatbot server .env | Operator | — | Public | `60` | Minutes between scheduled-refresh checks (default 60); `0` disables the timer (manual refresh + due listing still work). |
+
+### Widget / install
+
+| Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
+|---|---|---|---|---|---|---|---|
+| `NEXT_PUBLIC_CHATBOT_API_URL` | Required | Shop frontend .env (or portal settings) | Operator / client developer | Pair: chatbot origin + `/api` | Public | `https://chatbot.example.com/api` | Shop frontend: widget cannot find the chatbot. Bakes in at build time — rebuild/redeploy after changing. |
+| `NEXT_PUBLIC_CHATBOT_KEY` | Required | Shop frontend .env (or portal settings) | Operator / client developer | **Pair: equals the client's clientKey (CHATBOT_CLIENT_KEY / portal client key)** | Public | `<clientKey-from-webcraft-or-portal>` | Shop frontend: widget refused / wrong client. Bakes in at build time — rebuild/redeploy after changing. |
+| `CHATBOT_BASE_URL` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `https://chatbot.example.com` | Server SDK/CLI base origin (no /api). Wrong = SDK calls the wrong host. |
+| `CHATBOT_SHOW` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `true` | .env fallback for widget visibility; false hides the widget. |
+| `CHATBOT_BACKEND_URL` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | .env fallback for the chatbot backend URL the widget uses. |
+| `CHATBOT_TITLE` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | .env fallback chat window title. |
+| `CHATBOT_GREETING` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | .env fallback first message. |
+| `CHATBOT_PRIMARY_COLOR` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | .env fallback brand colour. |
+| `CHATBOT_DEFAULT_LANGUAGE` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | en|bn fallback; blank = auto-detect from the customer's message. |
+| `CHATBOT_SUPPORT_EMAIL` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | Fallback human-contact email when the shop exposes none. |
+| `CHATBOT_SUPPORT_PHONE` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | Fallback human-contact phone. |
+| `CHATBOT_SUPPORT_WHATSAPP` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | Fallback human-contact WhatsApp number/link. |
+| `CHATBOT_SUPPORT_MESSENGER_URL` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | Fallback Messenger link. |
+
+## Security rules
+
+- No real secrets in the repo, zips or pushes — `.env.example` placeholders
+  only; settings/channel secrets are never returned to a browser.
+- Admin/portal/channel management fails closed; licence state changes only
+  by WebCraft push (break-glass pause is audited).
+- Order data needs verification (shop JWT, or phone + order number where
+  the shop supports it) — never an order number alone.
+- Lead capture is value-first, always optional, never blocks chat. Gift
+  wrapping is paid and shop-server-calculated as an order line.
+- A chatbot outage must never break a client's site: the widget load
+  failure is silent on the storefront.
+
+## Docs index
+
+`WEBCRAFT-CONNECT.md` (provisioning/licence/report) · `FB-SETUP.md`
+(Facebook/Meta) · `V7-CHANGES.md` (this version; V6/V5.5 kept) ·
+`SCHEMA.md` (tables/migration/retention) · `API-CONTRACT.md` (routes/auth
+for the separate frontend) · `FEATURE-CHECKLIST.md` (§17 checklist) ·
+`docs/AI-SOP.md` (how the AI must answer) · `widget/INSTALL.md` ·
+`packages/*/README.md`. V3.x–V5.4 change docs were removed in V7.
+
+---
+
+Developed by: webcraft.com.bd

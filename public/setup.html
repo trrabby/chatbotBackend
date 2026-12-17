@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Chatbot Setup — is this install ready?</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:24px;background:#f9fafb;color:#111827}
+  h1{font-size:20px;margin-bottom:4px}
+  .card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:14px;margin:10px 0}
+  .muted{color:#6b7280;font-size:12px}
+  .overall{font-size:16px;font-weight:700;padding:12px 14px;border-radius:12px;margin:12px 0}
+  .overall.ready{background:#ecfdf5;border:1px solid #6ee7b7;color:#065f46}
+  .overall.needed{background:#fef2f2;border:1px solid #fca5a5;color:#991b1b}
+  .row{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid #f3f4f6}
+  .row:last-child{border-bottom:none}
+  .tick{font-size:16px;font-weight:700;width:22px;text-align:center;flex:none}
+  .ok{color:#059669}.warn{color:#d97706}.error{color:#dc2626}
+  .label{font-weight:600;font-size:14px}
+  .detail{font-size:13px;margin-top:2px}
+  .fix{font-size:13px;margin-top:4px;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:7px 9px}
+  a{color:#2563eb}
+</style>
+</head>
+<body>
+<h1>Chatbot Setup</h1>
+<p class="muted">This page checks your installation live — database, licence, shop connection and keys.
+It re-checks every 5 seconds, so fix an item, save, and watch it turn green. No secret values are ever shown.</p>
+
+<div id="overall" class="overall needed">Checking setup…</div>
+<p class="muted">Last checked: <span id="checkedAt">—</span> · <a href="/admin">Admin panel</a> · <a href="/health">Health check</a></p>
+
+<div class="card" id="checks">Loading checks…</div>
+
+<div class="card">
+  <div class="label">Test the AI connection — for real</div>
+  <div class="detail">The checklist above only proves an AI key <em>exists</em>. This button sends an actual
+  prompt (“Reply with a one-line greeting for a customer named Test.”) to your configured AI provider and
+  shows you its genuine reply — or the provider's real error.</div>
+  <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <button id="testAiBtn" type="button" style="background:#111827;color:#fff;border:none;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:13px">Test AI connection</button>
+    <input id="testAiKey" type="password" placeholder="Server service key (only if CHATBOT_ADMIN_KEY is set)" style="flex:1;min-width:220px;padding:8px;border:1px solid #e5e7eb;border-radius:8px;font-size:13px" />
+  </div>
+  <div id="testAiResult" class="detail" style="margin-top:10px"></div>
+</div>
+
+<script>
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  var SYMBOL = { ok: "✓", warn: "!", error: "✗" };
+
+  function render(data) {
+    var overall = document.getElementById("overall");
+    if (data.overall === "ready") {
+      overall.className = "overall ready";
+      overall.textContent = "✓ Ready — no blocking setup problems (warnings are optional).";
+    } else {
+      overall.className = "overall needed";
+      overall.textContent = "✗ Setup needed — fix the red items below to make the chatbot work.";
+    }
+    document.getElementById("checkedAt").textContent = new Date().toLocaleTimeString();
+    var html = "";
+    (data.checks || []).forEach(function (c) {
+      html += '<div class="row"><div class="tick ' + esc(c.status) + '">' + esc(SYMBOL[c.status] || "?") + '</div>' +
+        '<div><div class="label">' + esc(c.label) + '</div>' +
+        '<div class="detail">' + esc(c.detail) + '</div>' +
+        (c.fix && c.status !== "ok" ? '<div class="fix"><strong>Fix:</strong> ' + esc(c.fix) + '</div>' : "") +
+        "</div></div>";
+    });
+    document.getElementById("checks").innerHTML = html || "No checks returned.";
+  }
+
+  function load() {
+    fetch("/api/setup/status")
+      .then(function (r) { return r.json(); })
+      .then(render)
+      .catch(function () {
+        document.getElementById("overall").textContent = "✗ Could not load /api/setup/status — is the server running?";
+        document.getElementById("checkedAt").textContent = new Date().toLocaleTimeString();
+      });
+  }
+  load();
+  setInterval(load, 5000);
+
+  // V4.6: real AI round-trip test.
+  document.getElementById("testAiBtn").addEventListener("click", function () {
+    var out = document.getElementById("testAiResult");
+    var key = document.getElementById("testAiKey").value.trim();
+    out.textContent = "Asking the AI…";
+    fetch("/api/setup/test-ai", { method: "POST", headers: key ? { "x-chatbot-admin-key": key } : {} })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j }; }); })
+      .then(function (res) {
+        var j = res.j || {};
+        if (res.status === 401 || res.status === 403) {
+          out.innerHTML = '<span class="error">✗ ' + esc(j.message || "Authentication required — paste the server service key (CHATBOT_ADMIN_KEY) above, or sign in at /admin as developer and use the test button there.") + "</span>";
+        } else if (j.ok) {
+          out.innerHTML = '<span class="ok">✓ AI replied</span> <span class="muted">(' + esc(j.provider) + " · " + esc(j.model) + " · " + esc(j.latencyMs) + ' ms)</span><div class="fix" style="background:#ecfdf5;border-color:#6ee7b7">“' + esc(j.reply) + '”</div>';
+        } else {
+          out.innerHTML = '<span class="error">✗ AI test failed</span> <span class="muted">(' + esc(j.provider) + " · " + esc(j.model) + ')</span><div class="fix">' + esc(j.error || "Unknown error") + "</div>";
+        }
+      })
+      .catch(function () { out.innerHTML = '<span class="error">✗ Could not reach /api/setup/test-ai — is the server running?</span>'; });
+  });
+</script>
+<p style="text-align:center;font-size:12px;opacity:.65;padding:12px">Fallback setup page — kept until the separate frontend reaches parity; API contracts unchanged (API-CONTRACT.md).</p>
+</body>
+</html>

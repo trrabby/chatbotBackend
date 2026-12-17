@@ -1,0 +1,56 @@
+/**
+ * V4 lead capture — pure helpers.
+ *
+ * The value-first rule lives in the chat flow (the bot explains the benefit
+ * BEFORE asking); this file only parses and merges what the customer
+ * freely chose to share afterwards.
+ */
+/** Normalise a phone for dedupe comparison: digits + one leading +. */
+export function normalisePhone(raw?: string): string {
+  if (!raw) return "";
+  const cleaned = String(raw).replace(/[\s\-()]/g, "");
+  const plus = cleaned.startsWith("+") ? "+" : "";
+  return plus + cleaned.replace(/\+/g, "").replace(/\D/g, "");
+}
+const EMAIL_RE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+const PHONE_RE = /\+?\d[\d\s-]{8,16}\d/;
+export interface LeadDetails { name?: string; phone?: string; email?: string }
+/**
+ * Loose-parse a free-text reply like "I'm Rahim, phone 01712345678,
+ * email rahim@mail.com" (any subset, any order). Whatever is left after
+ * removing the email/phone and filler phrases is treated as the name.
+ */
+export function parseLeadDetails(text: string): LeadDetails {
+  const out: LeadDetails = {};
+  let rest = ` ${String(text || "")} `;
+  const email = rest.match(EMAIL_RE);
+  if (email) { out.email = email[0].toLowerCase(); rest = rest.replace(email[0], " "); }
+  const phone = rest.match(PHONE_RE);
+  if (phone) { out.phone = phone[0].replace(/[^\d+]/g, ""); rest = rest.replace(phone[0], " "); }
+  const name = rest
+    .replace(/\b(my name is|i am|i'm|this is|name|phone|number|email|mail|call me)\b/gi, " ")
+    .replace(/[,:;]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  // A name is at least one word of letters; pure digits/punctuation don't count.
+  if (name && /[A-Za-z\u0980-\u09FF]/.test(name) && name.length <= 60) out.name = name;
+  return out;
+}
+/** The customer declining a lead ask — always respected, never argued with. */
+export function isLeadDecline(text: string): boolean {
+  const t = String(text || "").trim().toLowerCase();
+  if (/^(no|nope|skip|not now|no thanks|stop|না|লাগবে না|দরকার নেই)/.test(t)) return true;
+  return /(don'?t|do not) (want|share|give)|not interested/.test(t);
+}
+/** Merge an incoming lead into an existing one: incoming non-empty wins,
+ *  except optIn — once a customer opted in, a later sparse record must not
+ *  silently opt them out. Pure. */
+export function mergeLeadFields<T extends Record<string, any>>(existing: T, incoming: Record<string, any>): T {
+  const out: Record<string, any> = { ...existing };
+  for (const [k, v] of Object.entries(incoming)) {
+    if (v === undefined || v === null || v === "") continue;
+    if (k === "optIn") { out.optIn = existing.optIn === true || v === true; continue; }
+    out[k] = v;
+  }
+  return out as T;
+}

@@ -1,0 +1,46 @@
+/**
+ * V4.8 — contextual suggestion chips (replaces the fixed six "quick replies").
+ *
+ * The customer asked for FEWER quick replies, and for every button to be
+ * functional and aligned with what is being discussed. So: at most THREE
+ * suggestions, chosen from the state of THIS reply (what was just shown, which
+ * flow is waiting for an answer), and every label is a sentence the bot
+ * already handles with a concrete answer — tests/v48-quality.mjs sends each
+ * label through detectIntent and fails if one would land in the unknown /
+ * product-search-of-a-label path. Messenger quick replies use the same list.
+ */
+import { Lang, txt } from "../Language/language";
+export interface SuggestInput {
+  lang: Lang; intent: string;
+  /** product cards attached to this reply */ productCount: number; firstProductOutOfStock?: boolean;
+  /** something is waiting for the customer's answer */ pending?: "buy" | "tracking" | "order_tracking" | "lead" | "gift" | "return";
+  shoppingEnabled?: boolean; leadAsked?: boolean; hadNoResults?: boolean; shopUnavailable?: boolean; loggedIn?: boolean;
+}
+const L = (lang: Lang, en: string, bn: string) => txt(lang, en, bn);
+export function suggestionsFor(c: SuggestInput): string[] {
+  const { lang } = c; const out: string[] = [];
+  const push = (en: string, bn: string) => { const v = L(lang, en, bn); if (!out.includes(v)) out.push(v); };
+  // Waiting for an answer → offer the answers themselves (each is consumed by the pending step).
+  if (c.pending === "buy") { push("Inside the city", "শহরের ভিতরে"); push("Outside the city", "শহরের বাইরে"); return out; }
+  if (c.pending === "tracking" || c.pending === "order_tracking" || c.pending === "gift" || c.pending === "return" || c.pending === "lead") return out; // free-text answer expected — no chips
+  if (c.shopUnavailable) { push("Talk to support", "সাপোর্টে কথা বলুন"); push("Show me products", "পণ্য দেখান"); return out; }
+  if (c.hadNoResults) { push("Show me products", "পণ্য দেখান"); push("Talk to support", "সাপোর্টে কথা বলুন"); return out; }
+  switch (c.intent) {
+    case "product_search": case "browse": case "recommend": case "usefulness": case "reviews": case "product_details": case "buy": case "add_to_cart": case "solution":
+      if (c.productCount > 0) {
+        if (c.firstProductOutOfStock) push("Notify me when it's back in stock", "স্টকে এলে জানান");
+        else { if (c.intent !== "product_details") push("Tell me about this product", "এই পণ্যটি সম্পর্কে বলুন"); else push("Reviews of this product", "এই পণ্যের রিভিউ কেমন?"); }
+        if (!c.firstProductOutOfStock) push(c.shoppingEnabled ? "I want to buy this" : "What is the delivery charge?", c.shoppingEnabled ? "আমি এটা কিনতে চাই" : "ডেলিভারি চার্জ কত?");
+        push("Any offers running?", "কোন অফার চলছে?");
+      } else { push("Show me products", "পণ্য দেখান"); push("Any offers running?", "কোন অফার চলছে?"); }
+      return out.slice(0, 3);
+    case "shipping": case "cart_help": push("Show me products", "পণ্য দেখান"); push("Any offers running?", "কোন অফার চলছে?"); push("Track my order", "অর্ডার ট্র্যাক করুন"); return out.slice(0, 3);
+    case "offers": case "coupons": case "flash_sale": push("Show me products", "পণ্য দেখান"); push("What is the delivery charge?", "ডেলিভারি চার্জ কত?"); return out;
+    case "tracking": case "order_tracking": case "reorder": push("Show me products", "পণ্য দেখান"); push("Talk to support", "সাপোর্টে কথা বলুন"); return out;
+    case "human": return out;                       // the contact details ARE the answer
+    case "return_policy": push("I want to return an item", "আমি পণ্য ফেরত দিতে চাই"); push("Talk to support", "সাপোর্টে কথা বলুন"); return out;
+    case "smalltalk": return out;
+    case "greeting": case "menu": case "about": return [];  // the tap-to-shop menu is the starting point
+    default: push("Show me products", "পণ্য দেখান"); push("Delivery charges", "ডেলিভারি চার্জ কত?"); push("Talk to support", "সাপোর্টে কথা বলুন"); return out.slice(0, 3);
+  }
+}

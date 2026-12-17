@@ -1,0 +1,99 @@
+# API Contract — for the separate frontend (V7)
+
+Backend base: same origin in production, port **5200** locally.
+All JSON responses use `{ success: boolean, data?: …, message?: string }`
+unless noted (webhooks, health, exports, SSE stream). **V7 changed no
+route, method, or response shape** — only additive fields (dev-login
+`user.id`/`user.role`) and the removals listed at the end. Static pages
+(`/`, `/admin`, `/portal`, `/setup`) are fallbacks until frontend parity.
+
+## Auth modes
+
+| Caller | Credential | Notes |
+|---|---|---|
+| Owner/developer (human) | `POST /api/dev/login` {username,password} → Bearer token (8h, `x-dev-token` also accepted) | Env `DEV_USERNAME`/`DEV_PASSWORD_HASH`. Only human console login. |
+| Client portal user | `POST /api/portal/login` {email,password} → Bearer session; or SSO `POST /api/portal/sso`; invite `POST /api/portal/invite/accept` | Roles owner/staff/viewer; multi-client picker after password verify. |
+| Shop admin (integrated) | header `x-shop-jwt` | Verified against the shop; ADMIN/SUPER_ADMIN only; bound to its client. |
+| Server service key | header `x-chatbot-admin-key` (or `x-admin-key` on channels/connector) = `CHATBOT_ADMIN_KEY` | **Server-to-server only — no human login UI (removed V7).** Fail-closed 503 when unset. |
+| WebCraft | `Authorization: Bearer <licence key>` on `/api/internal/*` + `/api/platform/*` | WebCraft is the only commercial commander; licence read-only elsewhere. |
+| Public widget | `clientKey` (+ domain allowlist/rate limit guard) | Never a secret; licence enforced server-side. |
+| Meta webhooks | HMAC `x-hub-signature-256` + verify token handshake | Always fast 200; V7 durable idempotency dedupes exact retries. |
+
+## Routes
+
+### Public / widget
+`GET /health`, `GET /api/health` · `GET /api/public/stats` ·
+`GET /api/config` · `GET /api/license/public-config` ·
+`POST /api/chat/message` · `POST /api/chat/stream` (SSE) ·
+`POST /api/chat/image-search` · `POST /api/chat/stock-alerts` ·
+`GET /api/knowledge/usefulness` · `GET /api/setup/status`
+(setup status is public, never secrets; `POST /api/setup/test-ai` is admin-guarded)
+
+### Owner/developer (`/api/dev`, Bearer dev token)
+`POST /login` (public) · `GET /me` · `GET /catalog` ·
+`GET|POST /clients` · `PATCH|DELETE /clients/:id` ·
+`POST /clients/:id/rotate-key` · `PUT /clients/:id/settings` ·
+`POST /clients/:id/break-glass-pause|break-glass-resume` · `GET /system` ·
+Memory (all clients): `GET /api/dev/memory`, `/clients`, `/audit`,
+`GET /clients/:clientKey`, `POST /clients/:clientKey/website/run`,
+`POST /clients/:clientKey/test-retrieval` (developer-only).
+
+### Admin (`/api/admin`, dev token OR shop JWT OR server service key)
+`GET /analytics` · `GET /unanswered` · `GET|POST /clients` ·
+`POST /clients/:id/break-glass-pause|break-glass-resume` ·
+`POST /clients/:id/portal-invite` · `GET /clients/:id/portal-users` ·
+`PATCH /clients/:id/portal-users/:userId` ·
+`GET /settings/catalog` · `GET|POST /settings` ·
+`GET|POST /stock-alerts`, `POST /stock-alerts/check` ·
+`GET /leads`, `PATCH /leads/:id` · `GET /exports/:dataset`, `/exports/backup` ·
+`GET /product-index/status`, `POST /product-index/rebuild`
+Settings responses carry the `connection` master/line object; site-master
+clients refuse override saves with 403 + audit (see README).
+
+### Portal (`/api/portal`, Bearer portal session)
+`POST /login|sso|invite/accept|logout` · `GET /me|dashboard|usage|licence`
+(alias `/license`) · `GET /leads`, `PATCH /leads/:id` (staff+) ·
+`GET /conversations[/:id]` · `GET /unanswered`,
+`PATCH /unanswered/:id`, `POST /unanswered/:id/suggest-knowledge` (staff+) ·
+`GET|PUT|PATCH /settings` (staff+ to write) · `GET /channels` ·
+`GET /install-snippet` · `POST /test-bot` ·
+`GET /users`, `POST /users/invite`, `PATCH /users/:id` (owner) ·
+Knowledge: `GET|POST /knowledge`, `POST /knowledge/upload`,
+`GET|PUT|PATCH|DELETE /knowledge/:id` (also mounted `/api/knowledge-base`) ·
+Memory (mounted on the knowledge router): `GET /knowledge/website/sources|runs|due`,
+`POST /knowledge/website/run`, `POST /knowledge/website/sources/:id/refresh`,
+`PATCH|DELETE /knowledge/website/sources/:id`,
+`POST /knowledge/website/delete-source`, `POST /knowledge/test-retrieval`
+(aliases `/knowledge/sources`, `/knowledge/runs`).
+
+### Channels / connector
+`GET|POST /api/channels/config` · `GET /api/channels/health|activity` ·
+`GET /api/channels/facebook/connect-url` ·
+`POST /api/channels/facebook/oauth|manual-token` ·
+`GET|POST /api/channels/facebook/webhook` ·
+`GET|POST /api/channels/whatsapp/webhook` · `POST /api/channels/whatsapp/send` ·
+Legacy single-page: `GET|POST /api/facebook/webhook`, `GET /api/facebook/activity` ·
+`GET|POST /api/connector/config`, `POST /api/connector/test`
+(auth: portal session bound to client, or server service key).
+
+### WebCraft (licence key)
+`POST /api/internal/provision` (also `/api/platform/provision`) ·
+`POST /api/internal/license-sync[/:clientKey]` ·
+`GET /api/internal/license-sync/:clientKey` ·
+`GET /api/internal/license-status[/:clientKey]` ·
+`GET /api/platform/report/:clientKey` (also `/api/internal/report/:clientKey`).
+Flat licence payload, policy fields first-class — see
+`WEBCRAFT-CONNECT.md` + `docs/WEBCRAFT-LICENSE-SYNC.md`.
+
+## Deprecated / removed
+
+| Item | State |
+|---|---|
+| `GET /api/admin/memory…` | **Deprecated alias** of `/api/dev/memory…`, kept for contract compat; still developer-only (service key refused). New frontend: use `/api/dev/memory`. |
+| `GET /api/portal/license` | Alias of `/licence`, kept. |
+| `/api/knowledge-base…` | Alias mount of portal knowledge, kept. |
+| `GET /admin/classic` + `public/admin-classic.html` | **Removed in V7** (was a fallback console; `/admin` remains). |
+| Admin-key human login tab in `/admin` | **Removed in V7.** Service-key header auth above is unchanged for servers/scripts/tests. |
+| V3.x–V5.4 `*-CHANGES.md`, `INTEGRATION-TEST-CHECKLIST.md` | **Removed in V7** (history superseded by README/V5.5/V6/V7 changes). |
+
+**Licence keys added in V7: none.**

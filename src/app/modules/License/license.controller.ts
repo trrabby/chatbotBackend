@@ -1,0 +1,62 @@
+import { Request, Response } from "express";
+import { detectLanguage, Lang, quickRepliesFor } from "../Language/language";
+import { menuFor } from "../Menu/menu";
+import { noteWidgetVersion } from "../Developer/dev.service";
+import { SettingsService } from "../Settings/settings.service";
+import { LicenseService } from "./license.service";
+// Public config the widget calls before rendering: renders nothing if disabled.
+export const LicenseController = {
+  publicConfig: async (req: Request, res: Response) => {
+    const clientKey = String(req.query.clientKey || req.header("x-chatbot-client-key") || "");
+    if (req.query.wv) void noteWidgetVersion(clientKey, String(req.query.wv));   // V5.4: which widget build is this shop running?
+    const d = await LicenseService.isChatbotEnabled(clientKey);
+    const image = await LicenseService.isFeatureEnabled(clientKey, "chatbotImageSearch");
+    const returns = await LicenseService.isFeatureEnabled(clientKey, "chatbotReturns");
+    const stockAlerts = await LicenseService.isFeatureEnabled(clientKey, "chatbotStockAlerts");
+    // V4 sub-features
+    const shopping = await LicenseService.isFeatureEnabled(clientKey, "chatbotShopping");
+    const gift = await LicenseService.isFeatureEnabled(clientKey, "chatbotGift");
+    const messenger = await LicenseService.isFeatureEnabled(clientKey, "chatbotMessenger");
+    const lang: Lang = String(req.query.lang || "") === "bn" ? "bn" : detectLanguage(String(req.query.lang || ""));
+    // V3.2: resolved shop settings ride along (public keys only — never
+    // secrets); chatbot_show=false disables the widget just like a licence off.
+    const pub = await SettingsService.getPublicConfig(clientKey).catch(() => null);   // V5.4: per-client overrides
+    const resolved = await SettingsService.getResolved(clientKey).catch(() => null);
+    const eff = await LicenseService.getEffective(clientKey).catch(() => null);
+    const pol = eff?.policy;
+    const locked = eff?.mode === "LOCKED";
+    const maintenance = !!pol?.maintenanceMode;
+    const noticeLang = pol?.noticeLanguage || lang;
+    const showNotice = pol ? pol.showLicenseNoticeOnFrontend : true;
+    const licenceState = {
+      mode: eff?.mode || (d.enabled ? "LICENSED" : "LOCKED"), status: eff?.status || d.status, locked, maintenance,
+      lockBehaviour: pol?.lockBehaviour || "FULL_LOCK", provisional: !!pol?.provisional, provisionalValidUntil: pol?.provisionalValidUntil || null,
+      pastDue: eff?.status === "PAST_DUE",
+      notice: (locked || maintenance) ? {
+        show: showNotice,
+        title: showNotice ? (pol?.licenseNoticeTitle || (maintenance ? (noticeLang === "bn" ? "রক্ষণাবেক্ষণ চলছে" : "Maintenance in progress") : (noticeLang === "bn" ? "সেবাটি সাময়িকভাবে বন্ধ আছে" : "This service is temporarily unavailable"))) : (noticeLang === "bn" ? "সেবাটি সাময়িকভাবে বন্ধ আছে" : "This service is temporarily unavailable"),
+        message: showNotice ? (pol?.licenseNoticeMessage || (maintenance ? pol?.maintenanceMessage : null) || (noticeLang === "bn" ? "অনুগ্রহ করে ওয়েবসাইট সেবা প্রদানকারী WebCraft-এর সাথে যোগাযোগ করুন" : "Please contact website service provider WebCraft")) : (noticeLang === "bn" ? "অনুগ্রহ করে পরে আবার চেষ্টা করুন।" : "Please try again later."),
+        language: noticeLang, renewalUrl: showNotice ? pol?.renewalUrl || null : null,
+        supportContact: showNotice ? pol?.supportContactOverride || null : null,
+        contactLabel: "Please contact website service provider WebCraft", contactUrl: "https://webcraft.com.bd",
+      } : (pol?.provisional ? { show: true, title: noticeLang === "bn" ? "নবায়ন পর্যালোচনাধীন" : "Renewal under review", message: noticeLang === "bn" ? "আপনার নবায়ন পর্যালোচনাধীন আছে; সেবা চালু আছে।" : "Your renewal is under review; the service stays on.", language: noticeLang, renewalUrl: pol.renewalUrl, supportContact: pol.supportContactOverride, contactLabel: "Please contact website service provider WebCraft", contactUrl: "https://webcraft.com.bd" } : null),
+      showPoweredByBranding: pol ? pol.showPoweredByBranding : true,
+      isUnlicensedFeaturesHidden: !!pol?.isUnlicensedFeaturesHidden,
+    };
+    const enabled = d.enabled && (pub ? pub.show : true);
+    const menuEnabled = enabled && (resolved ? resolved.menuEnabled !== false : true);
+    res.json({ success: true, data: { enabled, licenceState, showWidget: enabled || locked || maintenance, reason: !d.enabled ? d.reason : (pub && !pub.show ? "chatbot_show=false in settings" : undefined),
+      show: pub?.show ?? true, title: pub?.title || undefined, greeting: pub?.greeting || undefined,
+      primaryColor: pub?.primaryColor || undefined, defaultLanguage: pub?.defaultLanguage || undefined,
+      backendUrl: pub?.backendUrl || undefined,
+      imageSearchEnabled: enabled && image.enabled,
+      returnsEnabled: enabled && returns.enabled,
+      stockAlertsEnabled: enabled && stockAlerts.enabled,
+      // V4
+      shoppingEnabled: enabled && shopping.enabled,
+      giftEnabled: enabled && gift.enabled,
+      messengerEnabled: enabled && messenger.enabled,
+      menu: menuEnabled ? menuFor(lang) : [],
+      quickReplies: quickRepliesFor(lang), quickRepliesBn: quickRepliesFor("bn"), quickRepliesEn: quickRepliesFor("en") } });
+  },
+};

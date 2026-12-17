@@ -1,0 +1,821 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// The chatbot's OWN tables only. It never writes to a shop's database.
+//
+// ── V7 schema map (see SCHEMA.md) ─────────────────────────────────────────
+// Tenant core: ClientConfig (clientKey is the tenant key everywhere; loose
+// clientKey columns, no FK, so env/default clients without a row still work).
+// Identity: OwnerUser/OwnerSession (operator), PortalUser/PortalSession
+// (client), ChannelIdentity (customer on a channel), ApiKey (service).
+// Licence: LicenceSnapshot (current) + LicenceHistory (every push).
+// Knowledge: MemorySource -> KnowledgeEntry -> KnowledgeChunk.
+// Conversation: ChatSession -> ChatMessage, OrderIntent, Lead, StockAlert.
+// Ops: WebhookEvent (idempotency), BackgroundJob (outbox/queue), ExportJob,
+// RateLimitBucket, UsageDaily/UsageMonthly, AuditLog.
+// Conventions: status strings (not enums, migration-safe), deletedAt soft
+// delete where a row is user-visible, Json for provider payloads/config.
+
+model ChatSession {
+  id         String        @id @default(cuid())
+  clientKey  String
+  channel    String        @default("web") // V4: "web" | "messenger"
+  visitorId  String?
+  userId     String?
+  // V4.7: structured conversation memory (SessionMemoryService) — the
+  // product in focus, last shown products, any flow in progress, captured
+  // customer details, language, cart snapshot, topics and the recent
+  // history window. Injected into every AI prompt; see docs/AI-SOP.md §5.
+  memory     Json?
+  // V7 conversation linkage: external channel thread/user id, lifecycle,
+  // last activity (backfilled from messages), soft delete, identity link.
+  externalId        String?
+  channelIdentityId String?
+  channelIdentity   ChannelIdentity? @relation(fields: [channelIdentityId], references: [id], onDelete: SetNull)
+  status            String    @default("active") // active | closed | archived
+  lastMessageAt     DateTime?
+  deletedAt         DateTime?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  messages   ChatMessage[]
+  orderIntents OrderIntent[]
+
+  @@index([clientKey, createdAt])
+  @@index([clientKey, status, lastMessageAt])
+  @@index([channel, externalId])
+  @@index([channelIdentityId])
+  @@map("chat_sessions")
+}
+
+model ChatMessage {
+  id        String      @id @default(cuid())
+  sessionId String
+  session   ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role      String // "user" | "assistant" | "system"
+  content   String
+  intent    String?
+  metadata  Json?
+  deletedAt DateTime? // V7 soft delete
+  createdAt DateTime    @default(now())
+
+  @@index([sessionId, createdAt])
+  @@map("chat_messages")
+}
+
+model ProductUsefulnessCache {
+  id          String   @id @default(cuid())
+  clientKey   String
+  productKey  String // shop product publicId / slug / normalised name
+  productName String
+  question    String   @default("usefulness")
+  summary     String
+  sources     Json     @default("[]") // [{title,url,snippet}]
+  fetchedAt   DateTime @default(now())
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([clientKey, productKey, question])
+  @@index([expiresAt])
+  @@map("product_usefulness_cache")
+}
+
+// V3.2: standalone-mode settings overrides, written by the chatbot admin
+// page when there is no shop write-through (other shops). One row per
+// chatbot_* key; value is stored as text (booleans as "true"/"false").
+// Resolution: shop SiteSettings > these rows > .env. An absent row (or a
+// row deleted by saving an empty value) means "no override".
+model ChatbotSetting {
+  // V6 (T-01): per-client settings isolation. Legacy/global rows live under
+  // clientKey "default" (migration backfills them); a client's own row wins
+  // over the default row for the same key (see Settings service).
+  clientKey String   @default("default")
+  key       String
+  value     String
+  // V7: who/what last wrote this override (site | chatbot | portal |
+  // developer | webcraft | env) + actor id, for source badges/audit.
+  source    String   @default("chatbot")
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  @@id([clientKey, key])
+  @@index([clientKey])
+  @@map("chatbot_settings")
+}
+
+model ClientConfig {
+  id            String    @id @default(cuid())
+  clientKey     String    @unique
+  shopName      String?
+  shopApiBaseUrl String?
+  features      Json      @default("{}") // WebCraft-style flat map, e.g. {"chatbot": true, "chatbotMonthlyMessages": 5000}
+  licenseStatus String    @default("TRIAL") // TRIAL | ACTIVE | PAST_DUE | SUSPENDED | CANCELLED | EXPIRED
+  validUntil    DateTime?
+  config        Json      @default("{}") // endpoint paths / field map overrides per client
+  // V6 platform fields (T-03/W-01/W-04): WebCraft project link (provisioning
+  // idempotency key), public-widget domain allowlist, emergency break-glass
+  // pause expiry (auto-expires, max 24h), generic connector config.
+  webcraftProjectId String?  @unique
+  allowedDomains    Json     @default("[]")
+  breakGlassUntil   DateTime?
+  connector         Json?    // null = unset (falls back to config.connector); V7 normalised copy in ClientConnector
+  // V7 tenant core (ClientConfig IS the client/tenant row — no separate
+  // Client table, so every existing clientKey reference stays valid).
+  status        String    @default("active") // active | suspended | archived (operational; licence is licenseStatus)
+  businessType  String?   // shop | school | apartment | service | other …
+  timezone      String    @default("Asia/Dhaka")
+  locale        String    @default("bn") // bn | en
+  deletedAt     DateTime? // soft delete; licence/history rows are kept
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, licenseStatus])
+  @@index([deletedAt])
+  @@map("client_configs")
+}
+
+// V2 picture search: METADATA ONLY. The image file itself is never stored
+// in PostgreSQL - it lives in file storage (local temp by default, or the
+// shop's Cloudinary / S3-compatible storage) and is auto-deleted after
+// IMAGE_RETENTION_HOURS (default 24). expiresAt mirrors that retention.
+model ImageSearchLog {
+  id               String   @id @default(cuid())
+  clientKey        String
+  sessionId        String?
+  storageProvider  String // "local" | "cloudinary" | "s3"
+  storageKey       String // storage key / public id - NOT the file contents
+  storageUrl       String?
+  visionTerms      String? // keywords the vision model extracted, if configured
+  matchedProductIds Json    @default("[]")
+  createdAt        DateTime @default(now())
+  expiresAt        DateTime
+
+  @@index([clientKey, createdAt])
+  @@index([expiresAt])
+  @@map("image_search_logs")
+}
+
+model UnansweredQuestion {
+  id         String   @id @default(cuid())
+  clientKey  String
+  sessionId  String?
+  question   String
+  intent     String?
+  resolved   Boolean  @default(false)
+  // V7 lifecycle (resolved kept for contract compat; status mirrors it).
+  status          String    @default("open") // open | resolved | ignored
+  occurrenceCount Int       @default(1)
+  lastSeenAt      DateTime?
+  resolvedAt      DateTime?
+  resolvedBy      String?
+  deletedAt       DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  @@index([clientKey, resolved, createdAt])
+  @@index([clientKey, status, lastSeenAt])
+  @@map("unanswered_questions")
+}
+
+// V3: return requests recorded locally when shop creation is disabled or
+// fails (RETURN_CREATE_ENABLED=false by default) — support follows these up.
+model PendingReturnRequest {
+  id            String   @id @default(cuid())
+  referenceId   String   @unique
+  clientKey     String
+  sessionId     String?
+  orderNumber   String
+  phone         String?
+  item          String
+  reason        String
+  kind          String   @default("RETURN") // V4: "RETURN" | "EXCHANGE"
+  replacementProduct String? // V4 EXCHANGE: product the customer wants instead
+  replacementVariant String? // V4 EXCHANGE: variant (label/id) the customer picked
+  status        String   @default("PENDING_SUPPORT_FOLLOWUP") // or CREATED_IN_SHOP
+  shopReference String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([clientKey, status, createdAt])
+  @@map("pending_return_requests")
+}
+
+// V4: value-first lead capture. A lead is created ONLY after the bot has
+// offered something concrete in return (a back-in-stock alert, a
+// notify-when-available for a product the shop does not carry yet, or an
+// order/gift follow-up) and the customer chose to share their details.
+// Deduped by phone per clientKey (email is the fallback key). Feeds from
+// every channel — website chat and Messenger.
+model Lead {
+  id              String   @id @default(cuid())
+  clientKey       String
+  name            String   @default("")
+  phone           String   @default("")
+  email           String   @default("")
+  address         String?
+  channel         String   @default("web") // "web" | "messenger"
+  source          String? // e.g. "stock_alert" | "not_listed" | "gift" | "messenger_order" | campaign/post ref
+  productInterest String? // product asked about (also the demand log for not-carried products)
+  optIn           Boolean  @default(true)
+  status          String   @default("NEW") // NEW | CONTACTED | CONVERTED | CLOSED
+  linkedOrderRef  String? // shop order number/id when the lead led to an order
+  assignedTo      String? // V7 portal user id / name
+  lastContactedAt DateTime?
+  deletedAt       DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([clientKey, phone])
+  @@index([clientKey, email])
+  @@index([clientKey, status, createdAt])
+  @@index([clientKey, deletedAt])
+  @@map("leads")
+}
+
+// V5.0: the product knowledge index for problem→solution matching at ANY
+// catalogue size. One row per shop product per clientKey: the enriched
+// document (name + descriptions + tags + attributes + category + brand +
+// extracted "helps with" phrases + cached usefulness text), a content hash
+// for change detection, and the embedding vector for semantic retrieval.
+// Vectors live in plain JSON (Float arrays) — NO pgvector extension is
+// required, so this works on shared hosting; cosine ranking happens in
+// the app (see ProductIndex module). Price/stock are deliberately NOT
+// stored here as answer data: the stored productJson has them stripped,
+// and final answers always re-fetch price/stock live from the shop.
+model ProductIndexEntry {
+  id            String   @id @default(cuid())
+  clientKey     String
+  shopProductId String // the shop product's normalised id (publicId)
+  slug          String?
+  name          String
+  document      String // enriched semantic document the embedding was built from
+  helpsWith     Json     @default("[]") // string[] — benefit/use phrases extracted from the document
+  productJson   Json // normalised ShopProduct WITHOUT price/stock (evidence for the AI judge)
+  contentHash   String // sha256 of the document — only changed products are re-embedded
+  embedding     Json? // number[] when provider-embedded; null in local TF-IDF mode
+  embeddingId   String // "gemini:<model>" | "openai-compatible:<model>" | "local:tfidf-v1"
+  indexedAt     DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([clientKey, shopProductId])
+  @@index([clientKey])
+  @@map("product_index_entries")
+}
+
+// V3: back-in-stock subscriptions. Only the contact + product ref are kept —
+// no customer files or images are involved in this feature.
+model StockAlertSubscription {
+  id            String   @id @default(cuid())
+  clientKey     String
+  sessionId     String?
+  productRef    String // shop product publicId / slug / name key
+  productName   String?
+  contact       String // phone or email the customer asked to be notified on
+  readyToNotify Boolean  @default(false)
+  notified      Boolean  @default(false)
+  // V7 explicit status (backfilled from the booleans, which stay for compat).
+  status        String   @default("WAITING") // WAITING | READY | NOTIFIED | CANCELLED
+  notifiedAt    DateTime?
+  deletedAt     DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([clientKey, notified, readyToNotify])
+  @@index([clientKey, status, createdAt])
+  @@index([clientKey, productRef])
+  @@map("stock_alert_subscriptions")
+}
+
+// ── V6 platform models ────────────────────────────────────────────────────
+// One platform, many clients. WebCraft is the only commercial commander
+// (licence/provisioning); the client portal is operational only. Every row
+// is clientKey-scoped; cross-client reads are blocked in the services.
+
+// P-01: client portal users. Passwords are scrypt hashes (Developer
+// dev.auth hashPassword format); invite tokens are stored SHA-256 hashed.
+model PortalUser {
+  id              String          @id @default(cuid())
+  clientKey       String
+  email           String
+  name            String?
+  passwordHash    String?
+  role            String          @default("viewer") // owner | staff | viewer
+  status          String          @default("invited") // invited | active | disabled
+  inviteTokenHash String?
+  inviteExpiresAt DateTime?
+  lastLoginAt     DateTime?
+  deletedAt       DateTime? // V7 soft delete (status=disabled remains the login gate)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  sessions        PortalSession[]
+
+  @@unique([clientKey, email])
+  @@index([clientKey, status])
+  @@index([email])
+  @@index([inviteTokenHash])
+  @@map("portal_users")
+}
+
+// P-01: opaque portal sessions — only the SHA-256 hash of the token is stored.
+model PortalSession {
+  id         String     @id @default(cuid())
+  userId     String
+  user       PortalUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientKey  String
+  tokenHash  String     @unique
+  expiresAt  DateTime
+  lastSeenAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime   @default(now())
+
+  @@index([clientKey, expiresAt])
+  @@index([userId])
+  @@map("portal_sessions")
+}
+
+// P-02: SSO replay guard — one row per consumed nonce until it expires.
+model SsoNonce {
+  id        String   @id @default(cuid())
+  nonce     String   @unique
+  clientKey String
+  email     String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+  @@map("sso_nonces")
+}
+
+// K-01/K-03: client knowledge entries (manual / upload / unanswered-derived).
+model KnowledgeEntry {
+  id          String           @id @default(cuid())
+  clientKey   String
+  title       String
+  body        String           @default("")
+  sourceType  String           @default("manual") // manual | upload | unanswered
+  sourceName  String?
+  language    String           @default("auto") // auto | en | bn
+  visibility  String           @default("public") // public | private (private = verified users only)
+  status      String           @default("draft") // draft | published | archived
+  contentHash String           @default("")
+  metadata    Json             @default("{}")
+  createdBy   String?
+  publishedAt DateTime?
+  expiresAt   DateTime?
+  // V7: normalised source link + index lifecycle (metadata.conversionStatus
+  // kept for compat; indexStatus backfilled from it / chunk presence).
+  sourceId    String?
+  source      MemorySource?    @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  indexStatus String           @default("pending") // pending | queued | processing | ready | failed
+  indexedAt   DateTime?
+  deletedAt   DateTime?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  chunks      KnowledgeChunk[]
+
+  @@index([clientKey, status, visibility])
+  @@index([clientKey, expiresAt])
+  @@index([clientKey, indexStatus])
+  @@index([sourceId])
+  @@map("knowledge_entries")
+}
+
+// K-02: retrieval chunks. embedding is a local TF-IDF hashing vector (Json
+// number[]); contentHash lets re-indexing reuse unchanged chunks.
+model KnowledgeChunk {
+  id           String         @id @default(cuid())
+  entryId      String
+  entry        KnowledgeEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  clientKey    String
+  chunkIndex   Int
+  text         String
+  tokenCount   Int            @default(0)
+  embedding    Json?
+  embeddingId  String?
+  contentHash  String
+  createdAt    DateTime       @default(now())
+
+  @@unique([entryId, chunkIndex])
+  @@index([clientKey])
+  @@index([contentHash])
+  @@map("knowledge_chunks")
+}
+
+// C-01/C-03 (worker B channels): per-client channel connection. The access
+// token is AES-256-GCM encrypted at rest (Platform/platform.crypto) and is
+// NEVER returned by any API. externalId (Page id / phone-number id) is
+// unique per channel so a webhook routes to exactly one client.
+model ChannelConfig {
+  id             String    @id @default(cuid())
+  clientKey      String
+  channel        String // facebook | whatsapp | ...
+  externalId     String
+  tokenEncrypted String?
+  config         Json      @default("{}")
+  status         String    @default("disconnected") // disconnected | connected | error | disabled
+  lastCheckedAt  DateTime?
+  lastError      String?
+  deletedAt      DateTime? // V7 soft delete
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([channel, externalId])
+  @@index([clientKey, channel])
+  @@map("channel_configs")
+}
+
+// W-04 + platform audit trail (provisioning, break-glass, portal invites…).
+model AuditLog {
+  id         String   @id @default(cuid())
+  clientKey  String?
+  actorType  String // webcraft | owner | developer | admin | portal | system (V7: owner)
+  actorId    String?
+  action     String
+  entity     String?
+  entityId   String?
+  metadata   Json     @default("{}")
+  ip         String?
+  requestId  String? // V7 correlation id when the caller supplies one
+  createdAt  DateTime @default(now())
+
+  @@index([clientKey, createdAt])
+  @@index([action, createdAt])
+  @@index([actorType, createdAt])
+  @@index([entity, entityId])
+  @@map("audit_logs")
+}
+
+// Memory module — website sources + runs ("make memory for AI from
+// website"). Entries themselves are KnowledgeEntry rows
+// (sourceType website / website-product); these tables track where they
+// came from, each crawl run's honest counts/errors, and the optional
+// scheduled-refresh config (config.scheduleHours + nextRunAt).
+model MemorySource {
+  id         String    @id @default(cuid())
+  clientKey  String
+  type       String    @default("website") // website
+  domain     String
+  startUrl   String
+  config     Json      @default("{}") // { scheduleHours, maxPages, status }
+  status     String    @default("active") // active | error | disabled
+  lastRunAt  DateTime?
+  nextRunAt  DateTime?
+  lastError  String? // V7 last crawl/index error, human-readable
+  deletedAt  DateTime?
+  createdBy  String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  runs       MemoryRun[]
+  entries    KnowledgeEntry[]
+
+  @@unique([clientKey, domain, startUrl])
+  @@index([clientKey, status])
+  @@index([nextRunAt])
+  @@map("memory_sources")
+}
+
+model MemoryRun {
+  id             String        @id @default(cuid())
+  clientKey      String
+  sourceId       String?
+  source         MemorySource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  domain         String
+  startUrl       String
+  status         String        @default("queued") // queued | processing | ready | failed
+  pagesFetched   Int           @default(0)
+  skipped        Int           @default(0)
+  createdCount   Int           @default(0)
+  updatedCount   Int           @default(0)
+  unchangedCount Int           @default(0)
+  errors         Json          @default("[]") // [{url, error}]
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  createdBy      String?
+  createdAt      DateTime      @default(now())
+
+  @@index([clientKey, createdAt])
+  @@index([sourceId])
+  @@map("memory_runs")
+}
+
+// ── V7 platform models ────────────────────────────────────────────────────
+// Additive foundation for the separate frontend + scale-out. Existing
+// services keep working unchanged; helpers in Platform/platform.v7.ts are
+// the first writers (webhook idempotency, usage metering, owner bootstrap).
+// Tenant rows carry clientKey (loose, no FK — see schema map above).
+
+// Operator/owner identity. Env login (DEV_USERNAME/DEV_PASSWORD_HASH) stays
+// the bootstrap/master; a row is upserted best-effort on dev login so audit
+// and future owner sessions have a stable actor. Plain DEV_PASSWORD is
+// NEVER copied here — passwordHash is set only from DEV_PASSWORD_HASH.
+model OwnerUser {
+  id           String         @id @default(cuid())
+  username     String         @unique
+  email        String?        @unique
+  name         String?
+  passwordHash String? // scrypt format (dev.auth hashPassword); null = env-only
+  role         String         @default("owner") // owner | operator | viewer
+  status       String         @default("active") // active | disabled
+  lastLoginAt  DateTime?
+  deletedAt    DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  sessions     OwnerSession[]
+
+  @@index([status])
+  @@map("owner_users")
+}
+
+// Opaque owner sessions (future frontend); only the SHA-256 hash is stored.
+// Current dev login still issues the stateless HMAC token — contract kept.
+model OwnerSession {
+  id         String    @id @default(cuid())
+  ownerId    String
+  owner      OwnerUser @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  lastSeenAt DateTime?
+  revokedAt  DateTime?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime  @default(now())
+
+  @@index([ownerId, expiresAt])
+  @@map("owner_sessions")
+}
+
+// Normalised per-client connector (one row per type). ClientConfig.connector
+// / config.connector remain the live read path until services migrate;
+// migration backfills rows from ClientConfig.connector. Secrets encrypted
+// at rest (platform.crypto), never returned by any API.
+model ClientConnector {
+  id              String    @id @default(cuid())
+  clientKey       String
+  type            String // webcraft-app | generic-rest | shop | knowledge-only
+  baseUrl         String?
+  config          Json      @default("{}") // endpoint paths / field map (no secrets)
+  secretEncrypted String?
+  status          String    @default("active") // active | disabled | error
+  lastCheckedAt   DateTime?
+  lastError       String?
+  deletedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([clientKey, type])
+  @@index([clientKey, status])
+  @@map("client_connectors")
+}
+
+// Current licence state per client (mirror of ClientConfig licence fields,
+// backfilled in migration). WebCraft remains the only writer/commercial
+// commander; ClientConfig stays the enforcement read path for now.
+model LicenceSnapshot {
+  id               String    @id @default(cuid())
+  clientKey        String    @unique
+  status           String    @default("TRIAL") // TRIAL | ACTIVE | PAST_DUE | SUSPENDED | CANCELLED | EXPIRED
+  features         Json      @default("{}") // flat feature map (no tier wrapper)
+  policy           Json      @default("{}") // first-class policy fields, flat
+  validUntil       DateTime?
+  provisionalUntil DateTime?
+  source           String    @default("webcraft") // webcraft | backfill-v7 | manual
+  rawPayload       Json? // last flat push payload as received (no secrets)
+  pushedAt         DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  history          LicenceHistory[]
+
+  @@index([status, validUntil])
+  @@map("licence_snapshots")
+}
+
+// Append-only licence push history (one row per push/backfill).
+model LicenceHistory {
+  id               String           @id @default(cuid())
+  clientKey        String
+  snapshotId       String?
+  snapshot         LicenceSnapshot? @relation(fields: [snapshotId], references: [id], onDelete: SetNull)
+  status           String
+  features         Json             @default("{}")
+  policy           Json             @default("{}")
+  validUntil       DateTime?
+  provisionalUntil DateTime?
+  source           String           @default("webcraft")
+  actorType        String? // webcraft | owner | system
+  createdAt        DateTime         @default(now())
+
+  @@index([clientKey, createdAt])
+  @@index([snapshotId])
+  @@map("licence_history")
+}
+
+// A customer identity on one channel (Messenger PSID, WhatsApp number,
+// web visitor). Backfilled from non-web chat sessions; leadId is a loose
+// link to Lead (no FK: leads may be merged/deleted independently).
+model ChannelIdentity {
+  id           String        @id @default(cuid())
+  clientKey    String
+  channel      String // web | messenger | facebook | whatsapp
+  externalId   String // PSID / wa_id / visitor id
+  displayName  String?
+  phone        String?
+  email        String?
+  leadId       String?
+  metadata     Json          @default("{}")
+  lastSeenAt   DateTime?
+  deletedAt    DateTime?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  sessions     ChatSession[]
+
+  @@unique([clientKey, channel, externalId])
+  @@index([clientKey, channel, lastSeenAt])
+  @@index([leadId])
+  @@map("channel_identities")
+}
+
+// In-chat order intent (cart/checkout draft) before/without a shop order.
+// Money is integer minor units (poisha); the shop server remains the price
+// authority — totals here are a snapshot, re-validated at conversion.
+model OrderIntent {
+  id           String       @id @default(cuid())
+  clientKey    String
+  sessionId    String?
+  session      ChatSession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  channel      String       @default("web")
+  status       String       @default("draft") // draft | pending_confirmation | confirmed | converted | cancelled | expired
+  items        Json         @default("[]") // [{productRef, variantRef, qty, unitPriceMinor}]
+  currency     String       @default("BDT")
+  subtotalMinor Int?
+  totalMinor   Int?
+  customer     Json? // {name, phone, address} as captured (value-first)
+  shopOrderRef String? // shop order number/id once converted
+  expiresAt    DateTime?
+  deletedAt    DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([clientKey, status, createdAt])
+  @@index([sessionId])
+  @@map("order_intents")
+}
+
+// Usage rollups for caps/reporting (chat_messages remains the source of
+// truth for the monthly cap today; helpers dual-write best-effort).
+// channel "all" = every channel; a channel row is written alongside it.
+model UsageDaily {
+  id            String   @id @default(cuid())
+  clientKey     String
+  day           DateTime @db.Date
+  channel       String   @default("all")
+  messages      Int      @default(0)
+  userMessages  Int      @default(0)
+  aiCalls       Int      @default(0)
+  tokensIn      Int      @default(0)
+  tokensOut     Int      @default(0)
+  imageSearches Int      @default(0)
+  leads         Int      @default(0)
+  orders        Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([clientKey, day, channel])
+  @@index([day])
+  @@map("usage_daily")
+}
+
+model UsageMonthly {
+  id            String   @id @default(cuid())
+  clientKey     String
+  month         DateTime @db.Date // first day of month (UTC)
+  channel       String   @default("all")
+  messages      Int      @default(0)
+  userMessages  Int      @default(0)
+  aiCalls       Int      @default(0)
+  tokensIn      Int      @default(0)
+  tokensOut     Int      @default(0)
+  imageSearches Int      @default(0)
+  leads         Int      @default(0)
+  orders        Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([clientKey, month, channel])
+  @@index([month])
+  @@map("usage_monthly")
+}
+
+// Webhook idempotency: claim (provider,eventId) once; retries are
+// duplicates. Payload kept for replay/debug (retention in SCHEMA.md).
+model WebhookEvent {
+  id          String    @id @default(cuid())
+  provider    String // facebook | whatsapp | webcraft | generic
+  eventId     String // provider event id, or sha256(body+signature)
+  clientKey   String?
+  channel     String?
+  eventType   String?
+  status      String    @default("received") // received | processing | processed | failed | duplicate
+  payload     Json?
+  payloadHash String?
+  error       String?
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+
+  @@unique([provider, eventId])
+  @@index([status, receivedAt])
+  @@index([clientKey, receivedAt])
+  @@map("webhook_events")
+}
+
+// Background job / transactional outbox. dedupeKey makes enqueue idempotent.
+model BackgroundJob {
+  id          String    @id @default(cuid())
+  type        String // memory.refresh | stock.check | export.build | webhook.replay | notification.send …
+  clientKey   String?
+  status      String    @default("queued") // queued | running | done | failed | cancelled
+  payload     Json      @default("{}")
+  dedupeKey   String?   @unique
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  runAt       DateTime  @default(now())
+  lockedAt    DateTime?
+  lockedBy    String?
+  lastError   String?
+  finishedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, runAt])
+  @@index([clientKey, status])
+  @@map("background_jobs")
+}
+
+// Async export build (sync CSV/JSON exports remain the live path).
+model ExportJob {
+  id          String    @id @default(cuid())
+  clientKey   String
+  requestedBy String? // portal/owner user id
+  dataset     String // leads | conversations | unanswered | stock-alerts | returns | analytics | backup
+  format      String    @default("json") // json | csv
+  status      String    @default("queued") // queued | running | ready | failed | expired
+  storageKey  String? // object-storage key, never a public URL with secrets
+  fileSize    Int?
+  error       String?
+  expiresAt   DateTime?
+  finishedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([clientKey, status, createdAt])
+  @@map("export_jobs")
+}
+
+// Durable rate-limit buckets (in-memory guard remains the live path;
+// this is the multi-instance foundation). bucketKey e.g. "chat:<ip>:<clientKey>".
+model RateLimitBucket {
+  id          String   @id @default(cuid())
+  bucketKey   String   @unique
+  clientKey   String?
+  scope       String // chat | portal-login | dev-login | webhook | api
+  windowStart DateTime
+  count       Int      @default(0)
+  limit       Int?
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([expiresAt])
+  @@index([clientKey, scope])
+  @@map("rate_limit_buckets")
+}
+
+// Per-client service API keys (hashed SHA-256, shown once at creation).
+// Distinct from clientKey (public widget id) and CHATBOT_ADMIN_KEY
+// (platform server service key). keyPrefix is for display/lookup only.
+model ApiKey {
+  id         String    @id @default(cuid())
+  clientKey  String
+  name       String
+  keyHash    String    @unique
+  keyPrefix  String
+  scopes     Json      @default("[]") // e.g. ["chat:send","leads:read"]
+  status     String    @default("active") // active | revoked
+  lastUsedAt DateTime?
+  expiresAt  DateTime?
+  revokedAt  DateTime?
+  createdBy  String?
+  deletedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([clientKey, status])
+  @@map("api_keys")
+}

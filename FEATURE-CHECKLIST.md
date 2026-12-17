@@ -1,0 +1,72 @@
+# Chatbot Platform V6 — Feature Checklist (§17)
+Owner approved 16 Dec 2026. Model: WebCraft only commercial commander; chatbot executor; reports back only; admin technical-only licence read-only; one platform many clients.
+Status: Done=end-to-end+tested here. Partial=honest limit.
+| # | Feature | Test | Status |
+|---|---|---|---|
+|T-01|Per-client settings isolation+migration/backfill|v6|Done|
+|T-02|Tenant queries clientKey-filtered, cross-client blocked|v6|Done|
+|T-03|Domain allowlist+rate limit public clientKey|v6|Done|
+|P-01|Portal users owner/staff/viewer hashed+session|v6|Done|
+|P-02|SSO signed token expiry replay guard|v6|Done|
+|P-03|Portal UI dashboard/usage/leads/conversations/unanswered|smoke|Done|
+|P-04|Portal knowledge CRUD+upload, settings within licence|v6|Done|
+|P-05|Portal channels, test simulator chunks, install snippet|v6|Done|
+|K-01|KnowledgeEntry+Chunk manual+upload txt/md/pdf/docx|v6|Partial — txt/md/csv/json native, docx/pdf best-effort extract, no OCR|
+|K-02|Chunk/embed TF-IDF, hash re-embed changed only|v6|Done|
+|K-03|Publish/expiry/language/public-private|v6|Done|
+|K-04|Retrieval top-k chat grounding token budget cache|v6|Done|
+|K-05|Unanswered->suggest knowledge|v6|Done|
+|W-01|Provisioning idempotent+owner invite|v6|Done|
+|W-02|Licence push+suspend via licence|v55+v6|Done|
+|W-03|Reporting usage/health/leads/conversations/channels|v6|Done|
+|W-04|Admin licence read-only; break-glass pause audit|v6|Done|
+|I-01|Script embed snippet|smoke|Done|
+|I-02|packages widget React|inspect|Done|
+|I-03|packages server SDK examples|inspect|Done|
+|I-04|CLI init+ping|run|Done|
+|C-01|FB per-client encrypted, webhook page_id|mock|Partial — per-client FB text/quick-reply/carousel/comments; order state machine/photo stay legacy env channel|
+|C-02|FB OAuth connect+manual fallback health|mock|Done|
+|C-03|WhatsApp per-client webhook send template 24h whatsappChannel|mock|Done|
+|A-01|Generic REST connector; knowledge-only|v6|Done|
+|A-02|WebCraft-app connector contract doc|doc|Done|
+|D-01|README fully updated|inspect|Done|
+|D-02|.env.example; node>=22; build generate+migrate+compile; port 5200|build|Done|
+|D-03|Fresh DB migrations, suites, prod boot smoke, tsc|run|Partial — fresh DB all 6 migrations applied + prod boot/health/portal/admin/widget 200; prisma generate engine download ECONNRESET on this VM, deploy build runs it|
+|D-04|Push main+read-back SHA or blocker+zip|github|Done — ba721ed|
+|P-06|Admin portal invite button: per-client create/resend, email+role owner default, copy link, expiry, already-active, audit, cross-client guard|v6|Done|
+|H-01|Public home at / Bengali-first EN toggle Galada glass, sections hero/how/channels/businesses/trust/FAQ, CTA WebCraft contact env|v6|Done|
+|H-02|GET /api/public/stats real aggregate counts no PII cached DB-down available:false stats hidden zero|v6|Done|
+|H-03|WEBCRAFT_CONTACT_URL README env table + .env.example 163 keys match, README public home section|inspect|Done|
+|H-05|Portal+admin sidebar close/toggle (small overlay drawer+backdrop, md+ collapsible persisted), compact responsive header smaller title, logo links /, tables scroll-x hidden scrollbar, no 360px overflow|boot+inspect|Done|
+|H-04|Small-device font sizes smaller base (home 14/portal 13.5/admin 13/widget 13.5), md+ restores current, tap>=40, inputs 16 small anti-iOS-zoom|boot+inspect|Done|
+|S-01|Settings connection line + master rule: site client disabled without verified site ADMIN login (UI+backend 403+audit), write-through with site login, standalone master, source labels, settingsMaster override|v6-settings-connection 26|Done|
+|H-06|Animated live-chat preview hero: gif-type CSS/JS loop, 3 scenarios story->product/photo/delivery-gift, typing+card+quick-reply tap, pause off-screen/button, reduced-motion static, BN/EN follows toggle, illustrative no fake price|v6+boot|Done|
+|P-07|Portal login email+password only, multi-client picker after password verify, registered users table admin invite tab + portal owner page resend/disable/enable|v6|Done|
+|H-07|Admin login tabs clarified Developer operator vs Admin key one shop; connection line deduplicated/shortened, disabled logic kept; site-upgrade docs README+WEBCRAFT-CONNECT|v6+inspect|Done|
+|M-01|Portal memory page: entries/documents/website sources, published/draft, source, route type, chunks, updated, index status, filters, test-retrieval section|v6-memory-website|Done|
+|M-02|Conversion status queued/processing/ready/failed in metadata + entryView; legacy derives ready only if chunks>0|v6-memory-website|Done|
+|M-03|Developer all-clients memory API+admin page: filter client/source/status/search, open client memory, audit view; developer auth only (admin key/portal refused)|v6-memory-website|Done|
+|M-04|Website memory portal+admin run; URL must match allowedDomains or connector/shop domain, none configured = clear refusal|v6-memory-website|Done|
+|M-05|SSRF guard http/https, DNS private/loopback/link-local/metadata block, redirect same-domain re-validate, robots.txt, env limits pages/bytes/timeout/run, sitemap+link discovery|v6-memory-website|Done|
+|M-06|Route classify product/category/about/delivery/return-policy/FAQ/contact/page; JSON-LD/OG product extract name/desc/category/brand/attributes/variants/usefulness; price/stock stale snapshot metadata only, body never live|v6-memory-website|Done|
+|M-07|Dedupe canonical URL/product slug, hash refresh changed-only + unchanged count, run record counts/errors, delete source removes entries+chunks, delete by domain/run|v6-memory-website|Done|
+|M-08|Scheduled refresh: scheduleHours+nextRunAt in source config, due listing, run-due, server timer (env interval, 0=off), manual refresh|v6-memory-website|Done|
+Licence keys added: whatsappChannel (new). chatbotMessenger existed. S-01/H-06/P-07/H-07 and M-01..M-08 added none.
+
+Counts: 49 rows — 46 Done, 3 Partial, 0 Pending. Tests: smoke + v54 + v55-contract 29 + v6-platform 81 + v6-settings-connection 26 + v6-memory-website 74 pass; tsc clean; widget 6.0.0; env cross-check 170 keys README=.env.example.
+
+## V7 — cleanup + comprehensive schema (owner directive 17 Dec 2026, backend only, no licence keys)
+Status: Done=end-to-end+tested here. Partial=honest limit. API contracts preserved for separate frontend; static pages kept as fallback until frontend parity.
+| # | Feature | Test | Status |
+|---|---|---|---|
+|V7-01|Remove admin-key HUMAN login UI from public/admin.html; server service-key guard kept (CHATBOT_ADMIN_KEY env compat)|v7-schema-cleanup|Done|
+|V7-02|Delete public/admin-classic.html + /admin/classic route + classic link|v7-schema-cleanup|Done|
+|V7-03|Delete obsolete V3.x-V5.4 CHANGES + INTEGRATION-TEST-CHECKLIST + FEATURE-CHECKLIST-V5.5 (grep: only README history line + one dev.controller message, both updated); keep shop-patch/store-integration (referenced by README + widget/INSTALL)|v7-schema-cleanup|Done|
+|V7-04|Remove dead duplicate isDeveloperRequest check in admin.auth; keep /api/admin/memory alias deprecated; add documented /api/internal/provision+report alias mount (was /api/platform only)|v7-schema-cleanup+tsc|Done|
+|V7-05|Static admin/portal/setup/home kept as fallback with deprecation/fallback note (admin+portal+setup)|inspect|Done|
+|V7-06|Schema redesign additive: OwnerUser/OwnerSession, ClientConfig tenant fields, ClientConnector, LicenceSnapshot/History, setting source fields, Knowledge/Memory source+index+soft-delete, ChannelIdentity, ChatSession linkage, OrderIntent, UsageDaily/Monthly, WebhookEvent, BackgroundJob, ExportJob, RateLimitBucket, ApiKey, Lead/Stock/Unanswered/Audit extensions, indexes/uniques/cascades|v7-schema-cleanup|Done|
+|V7-07|Migration 20261218000000_v7_schema additive + backfills, no drops of live tables|v7-schema-cleanup (+PG if available)|Done|
+|V7-08|Wire helpers: webhook idempotency, usage metering, owner bootstrap from env on dev login (best-effort), audit actor owner|v7-schema-cleanup+tsc|Done|
+|V7-09|Docs SCHEMA.md + API-CONTRACT.md + V7-CHANGES.md + README/env sync|v7-schema-cleanup|Done|
+|V7-10|No feature loss / no licence keys; tsc + v6-platform/v6-settings/v55/smoke/v6-memory suites|run|Done|
+Licence keys added in V7: none.

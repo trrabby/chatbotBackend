@@ -1,0 +1,969 @@
+<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>WebCraft Chatbot Platform — আপনার ব্যবসার জন্য ২৪/৭ চ্যাটবট</title>
+<meta name="description" content="WebCraft Chatbot Platform: আপনার দোকান বা ব্যবসার ওয়েবসাইট, Facebook Messenger ও WhatsApp-এ ২৪/৭ উত্তর — লাইভ দাম, স্টক ও ডেলিভারির তথ্য, ছবি দিয়ে পণ্য খোঁজা এবং সমস্যা থেকে সঠিক পণ্যের পরামর্শ।" />
+<meta name="robots" content="index, follow" />
+<meta name="theme-color" content="#180b14" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="WebCraft Chatbot Platform" />
+<meta property="og:title" content="WebCraft Chatbot Platform — আপনার ব্যবসার জন্য ২৪/৭ চ্যাটবট" />
+<meta property="og:description" content="লাইভ দাম, স্টক ও ডেলিভারির উত্তর ২৪/৭। ছবি দিয়ে পণ্য খোঁজা, সমস্যা থেকে পণ্যের পরামর্শ — ওয়েবসাইট, Messenger ও WhatsApp-এ।" />
+<meta property="og:locale" content="bn_BD" />
+<meta property="og:locale:alternate" content="en_US" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="WebCraft Chatbot Platform — ২৪/৭ চ্যাটবট আপনার ব্যবসার জন্য" />
+<meta name="twitter:description" content="লাইভ দাম, স্টক ও ডেলিভারির উত্তর, ছবি দিয়ে পণ্য খোঁজা এবং সমস্যা থেকে পণ্যের পরামর্শ — এক প্ল্যাটফর্মে।" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%235c092f'/%3E%3Cpath d='M16 18h32v22H30l-10 9v-9h-4z' fill='%23fff'/%3E%3Ccircle cx='25' cy='29' r='3' fill='%23dc0050'/%3E%3Ccircle cx='33' cy='29' r='3' fill='%23dc0050'/%3E%3Ccircle cx='41' cy='29' r='3' fill='%23dc0050'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Galada&family=Hind+Siliguri:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+<style>
+:root{
+  --plum-950:#180b14; --plum-900:#2a1220; --plum-800:#5c092f; --pink:#dc0050;
+  --pink-soft:#ff7aa8; --ink:#fff7fa; --ink-dim:#e9d3de; --muted:#c9a9ba;
+  --glass:rgba(255,247,250,.07); --glass-strong:rgba(255,247,250,.11);
+  --line:rgba(255,183,209,.22); --line-soft:rgba(255,183,209,.13);
+  --r:20px; --max:1120px;
+  --shadow:0 24px 60px rgba(0,0,0,.42),0 2px 10px rgba(0,0,0,.28);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+html,body{margin:0;padding:0}
+body{
+  font-family:"Plus Jakarta Sans","Hind Siliguri",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans Bengali",sans-serif;
+  font-size:14px;line-height:1.65;color:var(--ink);background:var(--plum-950);
+  -webkit-font-smoothing:antialiased;overflow-x:hidden;
+}
+::selection{background:var(--pink);color:#fff}
+a{color:var(--pink-soft)}
+:focus-visible{outline:3px solid var(--pink-soft);outline-offset:3px;border-radius:6px}
+.skip{position:absolute;left:-9999px;top:0;background:#fff;color:var(--plum-800);padding:10px 16px;z-index:99;border-radius:0 0 12px 0;font-weight:700}
+.skip:focus{left:0}
+
+/* ── Scene backdrop: layered plum/pink gradient, fixed behind everything ── */
+.scene{position:fixed;inset:0;z-index:-1;pointer-events:none;background:
+  radial-gradient(1100px 620px at 85% -10%,rgba(220,0,80,.34),transparent 62%),
+  radial-gradient(900px 560px at -15% 22%,rgba(92,9,47,.85),transparent 66%),
+  radial-gradient(820px 620px at 110% 68%,rgba(220,0,80,.18),transparent 64%),
+  radial-gradient(760px 560px at 8% 96%,rgba(92,9,47,.7),transparent 66%),
+  linear-gradient(168deg,#24101d 0%,var(--plum-950) 42%,#1d0a17 100%);}
+.scene::after{content:"";position:absolute;inset:0;opacity:.5;
+  background-image:radial-gradient(rgba(255,183,209,.16) 1px,transparent 1.4px);
+  background-size:34px 34px;
+  -webkit-mask-image:linear-gradient(180deg,#000 0%,transparent 34%,transparent 72%,#000 100%);
+          mask-image:linear-gradient(180deg,#000 0%,transparent 34%,transparent 72%,#000 100%);}
+
+/* ── Header ── */
+header{position:sticky;top:0;z-index:50;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  background:rgba(24,11,20,.72);border-bottom:1px solid var(--line-soft)}
+.nav{max-width:var(--max);margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:14px}
+.brand{display:flex;align-items:center;gap:11px;text-decoration:none;color:var(--ink);min-width:0}
+.brand .mark{width:34px;height:34px;flex:none;border-radius:12px;display:grid;place-items:center;
+  background:linear-gradient(140deg,var(--plum-800),var(--pink));box-shadow:0 8px 22px rgba(220,0,80,.38)}
+.brand b{font-size:15.5px;line-height:1.25;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand small{display:block;color:var(--muted);font-size:11.5px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav .sp{flex:1}
+.lang{display:flex;border:1px solid var(--line);border-radius:99px;padding:3px;background:rgba(255,255,255,.05);flex:none}
+.lang button{border:0;background:transparent;color:var(--ink-dim);font:inherit;font-size:13px;min-height:40px;font-weight:600;
+  padding:4px 13px;border-radius:99px;cursor:pointer;line-height:1.5}
+.lang button[aria-pressed="true"]{background:linear-gradient(135deg,var(--plum-800),var(--pink));color:#fff}
+.nav .cta-contact{display:none}
+
+/* ── Buttons ── */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;text-decoration:none;font-weight:700;
+  border-radius:12px;padding:10px 18px;font-size:14.5px;min-height:44px;line-height:1.45;border:1px solid transparent;cursor:pointer}
+.btn.primary{background:linear-gradient(135deg,var(--plum-800),var(--pink));color:#fff;
+  box-shadow:0 14px 34px rgba(220,0,80,.36)}
+.btn.primary:hover{filter:brightness(1.1)}
+.btn.ghost{background:var(--glass);border-color:var(--line);color:var(--ink);
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.btn.ghost:hover{background:var(--glass-strong)}
+.btn.sm{padding:8px 15px;font-size:13.5px;min-height:40px;border-radius:11px}
+
+/* ── Sections + one vertical scroll line each ── */
+main{display:block}
+.sec{position:relative;max-width:var(--max);margin:0 auto;padding:44px 16px 44px 40px}
+.sec .rail{position:absolute;left:17px;top:44px;bottom:44px;width:3px;border-radius:99px;
+  background:rgba(255,183,209,.16)}
+.sec .rail-fill{position:absolute;inset:0;border-radius:99px;transform-origin:top center;
+  transform:scaleY(var(--p,0));background:linear-gradient(180deg,var(--pink-soft),var(--pink),var(--plum-800))}
+.sec .rail-dot{position:absolute;left:50%;top:0;width:13px;height:13px;border-radius:50%;
+  transform:translate(-50%,-50%);background:var(--plum-950);border:3px solid var(--pink);
+  box-shadow:0 0 0 5px rgba(220,0,80,.16)}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;color:var(--pink-soft);font-weight:700;font-size:12.5px;
+  letter-spacing:.02em;margin:0 0 8px}
+.eyebrow::before{content:"";width:22px;height:2px;background:var(--pink);border-radius:2px}
+h1,h2,h3{margin:0;font-weight:700;line-height:1.32}
+h1{font-size:clamp(27px,7.4vw,58px);line-height:1.3}
+h2{font-size:clamp(22px,5.6vw,40px)}
+h3{font-size:16px}
+.lead{color:var(--ink-dim);font-size:clamp(14.5px,4vw,20px);max-width:44em;margin:16px 0 0}
+.hl{color:var(--pink-soft)}
+.sub{color:var(--muted);margin:12px 0 0;max-width:46em}
+
+/* Glass cards */
+.card{background:var(--glass);border:1px solid var(--line-soft);border-radius:var(--r);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:var(--shadow)}
+.grid{display:grid;gap:16px;margin-top:34px}
+.card.pad{padding:18px 16px}
+.card .ic{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;margin-bottom:14px;
+  background:linear-gradient(140deg,rgba(92,9,47,.9),rgba(220,0,80,.75));color:#fff;
+  box-shadow:0 10px 24px rgba(220,0,80,.3)}
+.card p{color:var(--ink-dim);margin:6px 0 0;font-size:13.5px}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.86em;
+  background:rgba(0,0,0,.34);border:1px solid var(--line-soft);padding:1px 7px;border-radius:7px;color:#ffd3e2;word-break:break-all}
+
+/* Hero */
+.hero{padding-top:38px}
+.pill{display:inline-flex;align-items:center;gap:8px;background:var(--glass);border:1px solid var(--line);
+  border-radius:99px;padding:4px 12px;font-size:12.5px;font-weight:600;color:var(--ink-dim);
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.pill .dot{width:8px;height:8px;border-radius:50%;background:#4ade80;box-shadow:0 0 0 4px rgba(74,222,128,.18)}
+.hero h1{margin-top:20px}
+.hero-cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
+.hero-points{display:grid;gap:14px;margin-top:38px}
+.point{display:flex;gap:12px;padding:16px}
+.point .ic{margin:0;flex:none}
+.point p{margin-top:4px}
+
+/* Illustrative chat mock */
+.mock-wrap{margin-top:36px}
+.mock{overflow:hidden;max-width:560px}
+.mock-hd{display:flex;align-items:center;gap:11px;padding:15px 18px;border-bottom:1px solid var(--line-soft);
+  background:rgba(0,0,0,.22)}
+.mock-hd .avatar{width:38px;height:38px;flex:none;border-radius:50%;display:grid;place-items:center;color:#fff;
+  background:linear-gradient(140deg,var(--plum-800),var(--pink))}
+.mock-hd b{line-height:1.3;display:block;font-size:14px}
+.mock-hd small{color:var(--muted);display:block;line-height:1.35;font-size:12px}
+.mock-tag{margin-left:auto;flex:none;font-size:12.5px;font-weight:700;color:#ffd3e2;
+  border:1px dashed rgba(255,183,209,.5);border-radius:99px;padding:3px 11px;background:rgba(220,0,80,.14)}
+.mock-body{padding:18px;display:flex;flex-direction:column;gap:10px;background:rgba(0,0,0,.14)}
+.bubble{max-width:88%;padding:9px 13px;border-radius:16px;font-size:13.5px;line-height:1.6}
+.bubble.user{align-self:flex-end;background:linear-gradient(135deg,var(--plum-800),var(--pink));color:#fff;
+  border-bottom-right-radius:6px}
+.bubble.bot{align-self:flex-start;background:rgba(255,247,250,.1);border:1px solid var(--line-soft);
+  border-bottom-left-radius:6px;color:var(--ink)}
+.bubble .mini{display:block;color:var(--muted);font-size:12px;margin-top:5px}
+.mock-note{color:var(--muted);font-size:12.5px;margin:14px 2px 0;max-width:560px}
+
+
+/* ── Animated live-chat preview (gif-type loop, CSS/JS only) ── */
+.mock-body{height:392px;overflow-y:auto;scrollbar-width:none;scroll-behavior:smooth}
+.mock-body::-webkit-scrollbar{display:none}
+.mock-stage{display:flex;flex-direction:column;gap:10px;transition:opacity .45s ease}
+.mock-stage.fading{opacity:0}
+.mock .bubble{opacity:0;transform:translateY(14px) scale(.98);transition:opacity .38s ease,transform .38s ease}
+.mock .bubble.in{opacity:1;transform:translateY(0) scale(1)}
+.typing{align-self:flex-start;display:flex;gap:5px;align-items:center;padding:12px 15px;border-radius:16px;border-bottom-left-radius:6px;
+  background:rgba(255,247,250,.1);border:1px solid var(--line-soft);opacity:0;transform:translateY(10px);transition:opacity .3s ease,transform .3s ease}
+.typing.in{opacity:1;transform:translateY(0)}
+.typing i{width:7px;height:7px;border-radius:50%;background:var(--pink-soft);animation:tp 1.1s ease-in-out infinite}
+.typing i:nth-child(2){animation-delay:.16s}.typing i:nth-child(3){animation-delay:.32s}
+@keyframes tp{0%,100%{transform:translateY(0);opacity:.45}45%{transform:translateY(-5px);opacity:1}}
+.pcard{align-self:flex-start;width:min(92%,340px);display:flex;gap:11px;padding:11px;border-radius:16px;border-bottom-left-radius:6px;
+  background:rgba(255,247,250,.1);border:1px solid var(--line);opacity:0;transform:translateX(-18px);transition:opacity .45s ease,transform .45s ease}
+.pcard.in{opacity:1;transform:translateX(0)}
+.pcard .thumb{flex:none;width:58px;height:58px;border-radius:12px;display:grid;place-items:center;color:#fff;
+  background:linear-gradient(140deg,var(--plum-800),var(--pink))}
+.pcard b{display:block;font-size:13.5px;line-height:1.4}
+.pcard .why{display:block;color:var(--ink-dim);font-size:12.5px;line-height:1.5;margin-top:2px}
+.pcard .live{display:block;color:#86efac;font-size:12px;font-weight:700;margin-top:5px}
+.photo-bubble{padding:8px}
+.photo-bubble .ph{height:104px;border-radius:11px;display:grid;place-items:center;color:#fff;
+  background:linear-gradient(145deg,rgba(92,9,47,.95),rgba(220,0,80,.8))}
+.photo-bubble .cap{display:block;padding:7px 5px 2px}
+.qr-row{align-self:flex-start;display:flex;flex-wrap:wrap;gap:8px;opacity:0;transform:translateY(10px);transition:opacity .35s ease,transform .35s ease}
+.qr-row.in{opacity:1;transform:translateY(0)}
+.qr{border:1px solid var(--pink-soft);color:#ffd3e2;background:rgba(220,0,80,.14);border-radius:99px;
+  padding:6px 13px;font-size:12.5px;font-weight:700;transition:transform .22s ease,opacity .22s ease}
+.qr.tapped{transform:scale(.92);background:linear-gradient(135deg,var(--plum-800),var(--pink));color:#fff}
+.mock-foot{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid var(--line-soft);background:rgba(0,0,0,.22)}
+.scn-dots{display:flex;gap:6px}
+.scn-dots i{width:8px;height:8px;border-radius:50%;background:rgba(255,183,209,.35);transition:transform .3s ease,opacity .3s ease}
+.scn-dots i.on{background:var(--pink);transform:scale(1.35)}
+.scn-name{color:var(--muted);font-size:12.5px;font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mock-pause{flex:none;border:1px solid var(--line);background:var(--glass);color:var(--ink);border-radius:99px;
+  min-height:40px;padding:5px 14px;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+@media (min-width:720px){.mock-body{height:452px}.pcard b{font-size:15px}.pcard .why{font-size:13.5px}.qr{font-size:13.5px;padding:7px 15px}}
+@media (prefers-reduced-motion:reduce){
+  .mock .bubble,.pcard,.qr-row,.typing{transition:none;opacity:1;transform:none}
+  .typing i{animation:none}
+  .mock-body{scroll-behavior:auto}
+}
+
+/* Stats (hidden until real numbers arrive) */
+.stats-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:32px}
+.stat{padding:18px 12px;text-align:center}
+.stat .n{font-size:clamp(24px,6.4vw,42px);font-weight:700;line-height:1.2;color:#fff;
+  font-variant-numeric:tabular-nums}
+.stat .t{color:var(--muted);font-size:13px;margin-top:4px}
+
+/* Steps */
+.steps{display:grid;gap:16px;margin-top:34px;counter-reset:step}
+.step{display:flex;gap:13px;padding:17px}
+.step .no{flex:none;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-weight:700;
+  font-size:18px;color:#fff;background:linear-gradient(140deg,var(--plum-800),var(--pink));
+  box-shadow:0 10px 24px rgba(220,0,80,.3)}
+.step p{margin-top:5px}
+
+/* Channels / businesses chips */
+.chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px}
+.chip{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;font-size:13.5px;min-height:40px;border-radius:99px;font-weight:600;
+  background:var(--glass);border:1px solid var(--line);color:var(--ink);
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.chip svg{color:var(--pink-soft);flex:none}
+
+/* Trust list */
+.trust{display:grid;gap:14px;margin-top:32px}
+.trust li{list-style:none;display:flex;gap:11px;padding:16px}
+.trust ul{margin:0;padding:0;display:contents}
+.tick{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;margin-top:2px;
+  background:rgba(220,0,80,.18);border:1px solid rgba(255,183,209,.4);color:var(--pink-soft)}
+.trust p{color:var(--ink-dim);margin:3px 0 0;font-size:13.5px}
+
+/* FAQ */
+.faq{margin-top:32px;display:grid;gap:12px}
+.faq details{padding:2px 16px}
+.faq summary{cursor:pointer;font-weight:700;padding:13px 0;font-size:14.5px;min-height:44px;list-style:none;display:flex;gap:12px;align-items:baseline}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"+";margin-left:auto;color:var(--pink-soft);font-size:22px;line-height:1;flex:none}
+.faq details[open] summary::after{content:"–"}
+.faq details p{color:var(--ink-dim);margin:0 0 15px;font-size:13.5px}
+
+/* Final CTA */
+.final{padding:28px 18px;text-align:center;background:
+  linear-gradient(150deg,rgba(92,9,47,.55),rgba(220,0,80,.2)),var(--glass)}
+.final p{color:var(--ink-dim);max-width:38em;margin:14px auto 0}
+.final .hero-cta{justify-content:center}
+
+/* Footer */
+footer{border-top:1px solid var(--line-soft);background:rgba(0,0,0,.26);
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.foot{max-width:var(--max);margin:0 auto;padding:34px 20px 42px;display:grid;gap:16px}
+.foot .dev{color:var(--ink-dim)}
+.foot .dev a{font-weight:700;text-decoration:none}
+.foot .dev a:hover{text-decoration:underline}
+.foot-links{display:flex;flex-wrap:wrap;gap:8px 20px;font-size:13px}
+.foot-links a{color:var(--muted);text-decoration:none}
+.foot-links a:hover{color:var(--pink-soft)}
+.foot small{color:var(--muted);font-size:12px}
+
+/* Reveal: JS adds .js-anim, then drives opacity/transform in quantised steps.
+   Without JS everything stays fully visible. */
+.js-anim .reveal{opacity:0;transform:translateY(22px);will-change:opacity,transform}
+
+@media (min-width:720px){
+  body{font-size:17.5px;line-height:1.75}
+  .nav{padding:12px 20px}.brand .mark{width:40px;height:40px}.brand b{font-size:18px}.brand small{font-size:13px}
+  .lang button{font-size:14.5px}.btn{padding:13px 24px;font-size:16.5px;border-radius:14px}.btn.sm{padding:9px 18px;font-size:15px}
+  .eyebrow{font-size:14.5px}h3{font-size:19.5px}.card.pad{padding:24px 22px}.card p{font-size:16px}
+  .pill{padding:5px 15px;font-size:14.5px}.point{padding:20px}.mock-hd b{font-size:16px}.mock-hd small{font-size:13.5px}
+  .bubble{padding:11px 15px;font-size:15.5px}.bubble .mini{font-size:13.5px}.mock-note{font-size:14px}
+  .stat{padding:24px 18px}.stat .t{font-size:15px}.step{padding:22px}.chip{padding:10px 18px;font-size:17.5px}
+  .trust li{padding:20px 22px}.trust p{font-size:16px}.faq details{padding:4px 22px}
+  .faq summary{padding:15px 0;font-size:17.5px}.faq details p{font-size:16px}.final{padding:38px 26px}
+  .foot-links{font-size:14.5px}.foot small{font-size:13.5px}
+  .sec{padding:88px 28px 88px 84px}
+  .sec .rail{left:38px;top:88px;bottom:88px}
+  .hero{padding-top:76px}
+  .nav .cta-contact{display:inline-flex}
+  .hero-points{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .grid.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .stats-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .steps{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .step:last-child{grid-column:1/-1}
+  .trust{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .foot{grid-template-columns:1fr auto;align-items:start}
+}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  .js-anim .reveal{opacity:1!important;transform:none!important}
+}
+h1,h2{font-family:"Galada","Hind Siliguri","Plus Jakarta Sans",sans-serif;font-weight:400}
+input,select,textarea,button,table{font-family:inherit}
+</style>
+</head>
+<body>
+<div class="scene" aria-hidden="true"></div>
+<a class="skip" href="#main" data-bn="মূল অংশে যান" data-en="Skip to main content">মূল অংশে যান</a>
+
+<header>
+  <nav class="nav" aria-label="WebCraft Chatbot Platform">
+    <a class="brand" href="/">
+      <span class="mark" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></svg>
+      </span>
+      <span><b>WebCraft Chatbot</b><small data-bn="চ্যাটবট প্ল্যাটফর্ম" data-en="Chatbot Platform">চ্যাটবট প্ল্যাটফর্ম</small></span>
+    </a>
+    <span class="sp"></span>
+    <div class="lang" role="group" aria-label="Language / ভাষা">
+      <button type="button" id="lang-bn" aria-pressed="true">বাংলা</button>
+      <button type="button" id="lang-en" aria-pressed="false">EN</button>
+    </div>
+    <a class="btn primary sm cta-contact" href="__WEBCRAFT_CONTACT_URL__" data-bn="যোগাযোগ করুন" data-en="Contact us">যোগাযোগ করুন</a>
+  </nav>
+</header>
+
+<main id="main">
+
+  <!-- ── Hero ── -->
+  <section class="sec hero" aria-labelledby="hero-title">
+    <div class="rail" aria-hidden="true"><div class="rail-fill"></div><span class="rail-dot"></span></div>
+    <span class="pill reveal"><span class="dot" aria-hidden="true"></span><span data-bn="আপনার ব্যবসার জন্য ২৪/৭ চ্যাটবট" data-en="A 24/7 chatbot for your business">আপনার ব্যবসার জন্য ২৪/৭ চ্যাটবট</span></span>
+    <h1 id="hero-title" class="reveal">
+      <span data-bn="ক্রেতা যখনই প্রশ্ন করুক," data-en="Whenever a customer asks,">ক্রেতা যখনই প্রশ্ন করুক,</span><br />
+      <span class="hl" data-bn="উত্তর মিলুক সঙ্গে সঙ্গে।" data-en="the answer comes right away.">উত্তর মিলুক সঙ্গে সঙ্গে।</span>
+    </h1>
+    <p class="lead reveal" data-bn="WebCraft Chatbot Platform আপনার ওয়েবসাইট, Facebook Messenger ও WhatsApp-এ ক্রেতার প্রশ্নের উত্তর দেয় দিন-রাত — আপনার ব্যবসার নিজের তথ্য থেকে, আপনার নিজের নিয়ন্ত্রণে।" data-en="The WebCraft Chatbot Platform answers your customers day and night on your website, Facebook Messenger and WhatsApp — from your own business information, under your own control.">WebCraft Chatbot Platform আপনার ওয়েবসাইট, Facebook Messenger ও WhatsApp-এ ক্রেতার প্রশ্নের উত্তর দেয় দিন-রাত — আপনার ব্যবসার নিজের তথ্য থেকে, আপনার নিজের নিয়ন্ত্রণে।</p>
+    <div class="hero-cta reveal">
+      <a class="btn primary cta-contact" href="__WEBCRAFT_CONTACT_URL__" data-bn="আপনার ব্যবসার জন্য শুরু করুন" data-en="Get started for your business">আপনার ব্যবসার জন্য শুরু করুন</a>
+      <a class="btn ghost" href="#how" data-bn="কীভাবে কাজ করে দেখুন" data-en="See how it works">কীভাবে কাজ করে দেখুন</a>
+    </div>
+
+    <div class="hero-points">
+      <article class="card point reveal">
+        <span class="ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></span>
+        <div>
+          <h3 data-bn="২৪/৭ লাইভ উত্তর" data-en="24/7 live answers">২৪/৭ লাইভ উত্তর</h3>
+          <p data-bn="দাম, স্টক ও ডেলিভারির তথ্য আপনার দোকানের লাইভ তথ্য থেকে যাচাই করে উত্তর — রাত হোক বা ছুটির দিন।" data-en="Price, stock and delivery answers checked against your shop's live information — at night, on holidays, anytime.">দাম, স্টক ও ডেলিভারির তথ্য আপনার দোকানের লাইভ তথ্য থেকে যাচাই করে উত্তর — রাত হোক বা ছুটির দিন।</p>
+        </div>
+      </article>
+      <article class="card point reveal">
+        <span class="ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></span>
+        <div>
+          <h3 data-bn="ছবি দিয়ে পণ্য খোঁজা" data-en="Search products by photo">ছবি দিয়ে পণ্য খোঁজা</h3>
+          <p data-bn="ক্রেতা পণ্যের ছবি পাঠালেই চ্যাটবট আপনার দোকানে মিলিয়ে দেখে সেই পণ্যটি খুঁজে দেয়।" data-en="A customer sends a photo, and the chatbot matches it against your shop to find that product.">ক্রেতা পণ্যের ছবি পাঠালেই চ্যাটবট আপনার দোকানে মিলিয়ে দেখে সেই পণ্যটি খুঁজে দেয়।</p>
+        </div>
+      </article>
+      <article class="card point reveal">
+        <span class="ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.4 1 2.3h6c0-.9.4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg></span>
+        <div>
+          <h3 data-bn="সমস্যা থেকে পণ্যের পরামর্শ" data-en="From problem to product">সমস্যা থেকে পণ্যের পরামর্শ</h3>
+          <p data-bn="ক্রেতা নিজের প্রয়োজন বা সমস্যার কথা বললেই, আপনার দোকানের উপযুক্ত পণ্যটি সাজিয়ে পরামর্শ দেয়।" data-en="When a customer describes a need or a problem, it suggests the right product from your shop.">ক্রেতা নিজের প্রয়োজন বা সমস্যার কথা বললেই, আপনার দোকানের উপযুক্ত পণ্যটি সাজিয়ে পরামর্শ দেয়।</p>
+        </div>
+      </article>
+    </div>
+
+    <!-- Animated live-chat preview: illustrative loop, not a live chat -->
+    <div class="mock-wrap reveal">
+      <div class="card mock" id="chat-preview" role="img" aria-label="লাইভ চ্যাট প্রিভিউ: ক্রেতা নিজের সমস্যার গল্প বলছেন, চ্যাটবট সঠিক পণ্য খুঁজে দিচ্ছে / Live chat preview: a customer tells their story and the chatbot finds the right product">
+        <div class="mock-hd">
+          <span class="avatar" aria-hidden="true"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></svg></span>
+          <span>
+            <b data-bn="আপনার দোকানের সহকারী" data-en="Your shop assistant">আপনার দোকানের সহকারী</b>
+            <small data-bn="সাধারণত সঙ্গে সঙ্গে উত্তর দেয়" data-en="Usually replies right away">সাধারণত সঙ্গে সঙ্গে উত্তর দেয়</small>
+          </span>
+          <span class="mock-tag" data-bn="লাইভ প্রিভিউ · উদাহরণ" data-en="Live preview · Example">লাইভ প্রিভিউ · উদাহরণ</span>
+        </div>
+        <div class="mock-body" id="preview-body" aria-hidden="true">
+          <div class="mock-stage" id="preview-stage"></div>
+        </div>
+        <div class="mock-foot">
+          <span class="scn-dots" id="preview-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="scn-name" id="preview-name"></span>
+          <button type="button" class="mock-pause" id="preview-pause" aria-pressed="false">⏸</button>
+        </div>
+      </div>
+      <p class="mock-note" data-bn="উপরেরটি একটি অ্যানিমেটেড উদাহরণ প্রিভিউ — আসল চ্যাটে উত্তর আসে আপনার দোকানের লাইভ দাম, স্টক ও নিজের জ্ঞানভান্ডার থেকে; এখানে কোনো আসল দোকানের তথ্য বা দাম নেই।" data-en="The above is an animated illustrative preview — in a real chat, answers come from your shop's live price, stock and your own knowledge base; there is no real shop's data or price here.">উপরেরটি একটি অ্যানিমেটেড উদাহরণ প্রিভিউ — আসল চ্যাটে উত্তর আসে আপনার দোকানের লাইভ দাম, স্টক ও নিজের জ্ঞানভান্ডার থেকে; এখানে কোনো আসল দোকানের তথ্য বা দাম নেই।</p>
+    </div>
+  </section>
+
+  <!-- ── Live stats: real numbers only, hidden until they load ── -->
+  <section class="sec" id="stats" hidden aria-labelledby="stats-title">
+    <div class="rail" aria-hidden="true"><div class="rail-fill"></div><span class="rail-dot"></span></div>
+    <p class="eyebrow reveal" data-bn="প্ল্যাটফর্মের চিত্র" data-en="The platform so far">প্ল্যাটফর্মের চিত্র</p>
+    <h2 id="stats-title" class="reveal" data-bn="আসল সংখ্যা, সরাসরি প্ল্যাটফর্ম থেকে" data-en="Real numbers, straight from the platform">আসল সংখ্যা, সরাসরি প্ল্যাটফর্ম থেকে</h2>
+    <p class="sub reveal" data-bn="এই সংখ্যাগুলো প্ল্যাটফর্মের লাইভ তথ্য থেকে আসে — কোনো সাজানো বা অনুমান করা সংখ্যা এখানে দেখানো হয় না।" data-en="These figures come from the platform's live data — nothing here is rounded up, estimated or made up.">এই সংখ্যাগুলো প্ল্যাটফর্মের লাইভ তথ্য থেকে আসে — কোনো সাজানো বা অনুমান করা সংখ্যা এখানে দেখানো হয় না।</p>
+    <div class="stats-grid">
+      <div class="card stat reveal"><div class="n" id="stat-clients">—</div><div class="t" data-bn="ব্যবসা প্ল্যাটফর্মে আছে" data-en="Businesses on the platform">ব্যবসা প্ল্যাটফর্মে আছে</div></div>
+      <div class="card stat reveal"><div class="n" id="stat-conversations">—</div><div class="t" data-bn="ক্রেতার সঙ্গে কথোপকথন" data-en="Customer conversations">ক্রেতার সঙ্গে কথোপকথন</div></div>
+      <div class="card stat reveal"><div class="n" id="stat-messages">—</div><div class="t" data-bn="উত্তর দেওয়া বার্তা" data-en="Messages answered">উত্তর দেওয়া বার্তা</div></div>
+      <div class="card stat reveal"><div class="n" id="stat-portal-users">—</div><div class="t" data-bn="ক্লায়েন্ট পোর্টাল ব্যবহারকারী" data-en="Client portal users">ক্লায়েন্ট পোর্টাল ব্যবহারকারী</div></div>
+    </div>
+  </section>
+
+  <!-- ── Features ── -->
+  <section class="sec" id="features" aria-labelledby="features-title">
+    <div class="rail" aria-hidden="true"><div class="rail-fill"></div><span class="rail-dot"></span></div>
+    <p class="eyebrow reveal" data-bn="যা যা পাচ্ছেন" data-en="What you get">যা যা পাচ্ছেন</p>
+    <h2 id="features-title" class="reveal" data-bn="আপনার ব্যবসার নিজের জ্ঞানেই উত্তর দেয়" data-en="It answers from your business's own knowledge">আপনার ব্যবসার নিজের জ্ঞানেই উত্তর দেয়</h2>
+    <p class="sub reveal" data-bn="প্রতিটি ব্যবসার জন্য আলাদা সেটআপ — নিজের তথ্য, নিজের চ্যানেল, নিজের পোর্টাল। একজনের তথ্য আরেকজনের উত্তরে কখনো মেশে না।" data-en="Every business gets its own setup — its own information, its own channels, its own portal. One business's information never mixes into another's answers.">প্রতিটি ব্যবসার জন্য আলাদা সেটআপ — নিজের তথ্য, নিজের চ্যানেল, নিজের পোর্টাল। একজনের তথ্য আরেকজনের উত্তরে কখনো মেশে না।</p>
+    <div class="grid cols-2">
+      <article class="card pad reveal">
+        <span class="ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span>
+        <h3 data-bn="আপনার ব্যবসার স্মৃতি ও জ্ঞান" data-en="Your business's memory and knowledge">আপনার ব্যবসার স্মৃতি ও জ্ঞান</h3>
+        <p data-bn="আপনার পণ্য, সেবা, নিয়মকানুন ও সাধারণ প্রশ্নের উত্তর চ্যাটবটের নিজের জ্ঞানভান্ডারে সাজিয়ে রাখা হয়। উত্তর আসে সেই তথ্য থেকেই — বানিয়ে বলা হয় না।" data-en="Your products, services, policies and common answers are organised into your chatbot's own knowledge base. Answers come from that information — not made up.">আপনার পণ্য, সেবা, নিয়মকানুন ও সাধারণ প্রশ্নের উত্তর চ্যাটবটের নিজের জ্ঞানভান্ডারে সাজিয়ে রাখা হয়। উত্তর আসে সেই তথ্য থেকেই — বানিয়ে বলা হয় না।</p>
+      </article>
+      <article class="card pad reveal">
+        <span class="ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span>
+        <h3 data-bn="নিজের Messenger Page ও WhatsApp নম্বর যুক্ত করুন" data-en="Connect your own Messenger Page and WhatsApp number">নিজের Messenger Page ও WhatsApp নম্বর যুক্ত করুন</h3>
+        <p data-bn="আপনার নিজের Facebook Page ও WhatsApp নম্বর নিজেই যুক্ত করতে পারবেন — ক্রেতা যেখানে মেসেজ পাঠায়, উত্তর সেখানেই পৌঁছায়।" data-en="Connect your own Facebook Page and WhatsApp number yourself — answers reach customers wherever they message you.">আপনার নিজের Facebook Page ও WhatsApp নম্বর নিজেই যুক্ত করতে পারবেন — ক্রেতা যেখানে মেসেজ পাঠায়, উত্তর সেখানেই পৌঁছায়।</p>
+      </article>
+      <article class="card pad reveal">
+        <span class="ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg></span>
+        <h3 data-bn="ক্লায়েন্ট পোর্টাল — সব এক জায়গায়" data-en="Client portal — everything in one place">ক্লায়েন্ট পোর্টাল — সব এক জায়গায়</h3>
+        <p data-bn="নিজের পোর্টালে ঢুকে জ্ঞানভান্ডার সাজান, কথোপকথন দেখুন, চ্যানেল যুক্ত করুন এবং ব্যবহারের হিসাব বুঝুন — অন্য কারও তথ্য এখানে দেখা যায় না।" data-en="In your own portal you organise your knowledge, review conversations, connect channels and follow your usage — no one else's information is visible there.">নিজের পোর্টালে ঢুকে জ্ঞানভান্ডার সাজান, কথোপকথন দেখুন, চ্যানেল যুক্ত করুন এবং ব্যবহারের হিসাব বুঝুন — অন্য কারও তথ্য এখানে দেখা যায় না।</p>
+      </article>
+      <article class="card pad reveal">
+        <span class="ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
+        <h3 data-bn="সহজ ইনস্টল — script, npm বা SDK" data-en="Easy install — script, npm or SDK">সহজ ইনস্টল — script, npm বা SDK</h3>
+        <p>
+          <span data-bn="ওয়েবসাইটে বসানো সহজ: একটি" data-en="Adding it to a website is simple: one">ওয়েবসাইটে বসানো সহজ: একটি</span>
+          <code>&lt;script&gt;</code>
+          <span data-bn="ট্যাগ, অথবা ডেভেলপারদের জন্য" data-en="tag, or for developers an">ট্যাগ, অথবা ডেভেলপারদের জন্য</span>
+          <code>npm</code>
+          <span data-bn="প্যাকেজ / SDK। আপনার সাইটের ধরন অনুযায়ী যেটা সুবিধা, সেটাই বেছে নিন।" data-en="package / SDK. Choose whichever fits your site.">প্যাকেজ / SDK। আপনার সাইটের ধরন অনুযায়ী যেটা সুবিধা, সেটাই বেছে নিন।</span>
+        </p>
+      </article>
+    </div>
+  </section>
+
+  <!-- ── How it works ── -->
+  <section class="sec" id="how" aria-labelledby="how-title">
+    <div class="rail" aria-hidden="true"><div class="rail-fill"></div><span class="rail-dot"></span></div>
+    <p class="eyebrow reveal" data-bn="শুরু করা" data-en="Getting started">শুরু করা</p>
+    <h2 id="how-title" class="reveal" data-bn="কীভাবে কাজ করে — পাঁচটি ধাপে" data-en="How it works — in five steps">কীভাবে কাজ করে — পাঁচটি ধাপে</h2>
+    <div class="steps">
+      <article class="card step reveal"><span class="no" aria-hidden="true">১</span><div>
+        <h3 data-bn="যোগাযোগ করুন" data-en="Talk to us">যোগাযোগ করুন</h3>
+        <p data-bn="আপনার ব্যবসা ও ওয়েবসাইট সম্পর্কে জানান। আপনার প্রয়োজন অনুযায়ী সেটআপ সাজিয়ে দেওয়া হবে।" data-en="Tell us about your business and website. Your setup is arranged around what you need.">আপনার ব্যবসা ও ওয়েবসাইট সম্পর্কে জানান। আপনার প্রয়োজন অনুযায়ী সেটআপ সাজিয়ে দেওয়া হবে।</p>
+      </div></article>
+      <article class="card step reveal"><span class="no" aria-hidden="true">২</span><div>
+        <h3 data-bn="আপনার তথ্য সাজিয়ে দিন" data-en="Add your information">আপনার তথ্য সাজিয়ে দিন</h3>
+        <p data-bn="পণ্য, সেবা, দাম, ডেলিভারি ও নিয়মকানুন — আপনার ব্যবসার তথ্য জ্ঞানভান্ডারে তুলুন, পোর্টাল থেকে নিজেই হালনাগাদ করুন।" data-en="Products, services, prices, delivery and policies — put your business information into the knowledge base and keep it updated from your portal.">পণ্য, সেবা, দাম, ডেলিভারি ও নিয়মকানুন — আপনার ব্যবসার তথ্য জ্ঞানভান্ডারে তুলুন, পোর্টাল থেকে নিজেই হালনাগাদ করুন।</p>
+      </div></article>
+      <article class="card step reveal"><span class="no" aria-hidden="true">৩</span><div>
+        <h3 data-bn="ওয়েবসাইটে বসান" data-en="Install on your website">ওয়েবসাইটে বসান</h3>
+        <p data-bn="একটি script ট্যাগ, npm প্যাকেজ বা SDK দিয়ে চ্যাট উইজেট আপনার সাইটে যুক্ত করুন।" data-en="Add the chat widget to your site with a script tag, an npm package or the SDK.">একটি script ট্যাগ, npm প্যাকেজ বা SDK দিয়ে চ্যাট উইজেট আপনার সাইটে যুক্ত করুন।</p>
+      </div></article>
+      <article class="card step reveal"><span class="no" aria-hidden="true">৪</span><div>
+        <h3 data-bn="Messenger ও WhatsApp যুক্ত করুন" data-en="Connect Messenger and WhatsApp">Messenger ও WhatsApp যুক্ত করুন</h3>
+        <p data-bn="পোর্টাল থেকে নিজের Facebook Page ও WhatsApp নম্বর যুক্ত করুন, যাতে সব চ্যানেলে একই সহকারী উত্তর দেয়।" data-en="Connect your own Facebook Page and WhatsApp number from the portal, so the same assistant answers on every channel.">পোর্টাল থেকে নিজের Facebook Page ও WhatsApp নম্বর যুক্ত করুন, যাতে সব চ্যানেলে একই সহকারী উত্তর দেয়।</p>
+      </div></article>
+      <article class="card step reveal"><span class="no" aria-hidden="true">৫</span><div>
+        <h3 data-bn="ক্রেতা উত্তর পাক, আপনি নজর রাখুন" data-en="Customers get answers, you stay in control">ক্রেতা উত্তর পাক, আপনি নজর রাখুন</h3>
+        <p data-bn="ক্রেতারা দিন-রাত উত্তর পান। আপনি পোর্টালে কথোপকথন ও ব্যবহার দেখে তথ্য আরও ভালো করে সাজাতে থাকুন।" data-en="Customers get answers day and night. You watch conversations and usage in the portal and keep improving your information.">ক্রেতারা দিন-রাত উত্তর পান। আপনি পোর্টালে কথোপকথন ও ব্যবহার দেখে তথ্য আরও ভালো করে সাজাতে থাকুন।</p>
+      </div></article>
+    </div>
+  </section>
+
+  <!-- ── Channels ── -->
+  <section class="sec" id="channels" aria-labelledby="channels-title">
+    <div class="rail" aria-hidden="true"><div class="rail-fill"></div><span class="rail-dot"></span></div>
+    <p class="eyebrow reveal" data-bn="চ্যানেল" data-en="Channels">চ্যানেল</p>
+    <h2 id="channels-title" class="reveal" data-bn="ক্রেতা যেখানে, উত্তর সেখানে" data-en="Answers wherever your customers are">ক্রেতা যেখানে, উত্তর সেখানে</h2>
+    <p class="sub reveal" data-bn="একই সহকারী, একই জ্ঞান — আপনার ব্যবসার সব চ্যানেলে।" data-en="One assistant, one knowledge base — across all your business channels.">একই সহকারী, একই জ্ঞান — আপনার ব্যবসার সব চ্যানেলে।</p>
+    <div class="chips reveal">
+      <span class="chip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span data-bn="আপনার ওয়েবসাইট" data-en="Your website">আপনার ওয়েবসাইট</span></span>
+      <span class="chip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8z"/></svg><span>Facebook Messenger</span></span>
+      <span class="chip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg><span>WhatsApp</span></span>
+    </div>
+    <div class="grid cols-3">
+      <article class="card pad reveal">
+        <h3 data-bn="ওয়েবসাইট চ্যাট" data-en="Website chat">ওয়েবসাইট চ্যাট</h3>
+        <p data-bn="আপনার সাইটে চ্যাট উইজেট — ক্রেতা পণ্য দেখতে দেখতেই প্রশ্ন করে উত্তর পেয়ে যায়।" data-en="A chat widget on your site — customers ask and get answers while they browse.">আপনার সাইটে চ্যাট উইজেট — ক্রেতা পণ্য দেখতে দেখতেই প্রশ্ন করে উত্তর পেয়ে যায়।</p>
+      </article>
+      <article class="card pad reveal">
+        <h3>Facebook Messenger</h3>
+        <p data-bn="নিজের Page যুক্ত করুন — Page-এ আসা মেসেজের উত্তর একই জ্ঞানভান্ডার থেকে যাবে।" data-en="Connect your own Page — messages to your Page are answered from the same knowledge base.">নিজের Page যুক্ত করুন — Page-এ আসা মেসেজের উত্তর একই জ্ঞানভান্ডার থেকে যাবে।</p>
+      </article>
+      <article class="card pad reveal">
+        <h3>WhatsApp</h3>
+        <p data-bn="নিজের WhatsApp নম্বর যুক্ত করুন — ক্রেতার পরিচিত জায়গাতেই উত্তর পৌঁছে যাবে।" data-en="Connect your own WhatsApp number — answers arrive where customers already chat.">নিজের WhatsApp নম্বর যুক্ত করুন — ক্রেতার পরিচিত জায়গাতেই উত্তর পৌঁছে যাবে।</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- ── For which businesses ── -->
+  <section class="sec" id="businesses" aria-labelledby="businesses-title">
+    <div class="rail" aria-hidden="true"><div class="rail-fill"></div><span class="rail-dot"></span></div>
+    <p class="eyebrow reveal" data-bn="কার জন্য" data-en="Who it is for">কার জন্য</p>
+    <h2 id="businesses-title" class="reveal" data-bn="যে ব্যবসায় প্রশ্ন আসে, সেখানেই কাজে লাগে" data-en="Wherever questions come in, it helps">যে ব্যবসায় প্রশ্ন আসে, সেখানেই কাজে লাগে</h2>
+    <div class="grid cols-2">
+      <article class="card pad reveal">
+        <span class="ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg></span>
+        <h3 data-bn="অনলাইন দোকান" data-en="Online shops">অনলাইন দোকান</h3>
+        <p data-bn="দাম, স্টক, ডেলিভারি ও পণ্য বাছাই — ক্রেতার সবচেয়ে বেশি করা প্রশ্নগুলোর উত্তর সঙ্গে সঙ্গে।" data-en="Price, stock, delivery and choosing the right product — instant answers to the questions customers ask most.">দাম, স্টক, ডেলিভারি ও পণ্য বাছাই — ক্রেতার সবচেয়ে বেশি করা প্রশ্নগুলোর উত্তর সঙ্গে সঙ্গে।</p>
+      </article>
+      <article class="card pad reveal">
+        <span class="ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/></svg></span>
+        <h3 data-bn="অ্যাপার্টমেন্ট ও আবাসন সেবা" data-en="Apartment and housing services">অ্যাপার্টমেন্ট ও আবাসন সেবা</h3>
+        <p data-bn="বাসিন্দা ও মালিকদের সাধারণ প্রশ্ন — নিয়ম, সেবা ও যোগাযোগের তথ্য এক জায়গা থেকে উত্তর পায়।" data-en="Common questions from residents and owners — rules, services and contact information answered from one place.">বাসিন্দা ও মালিকদের সাধারণ প্রশ্ন — নিয়ম, সেবা ও যোগাযোগের তথ্য এক জায়গা থেকে উত্তর পায়।</p>
+      </article>
+      <article class="card pad reveal">
+        <span class="ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12.5V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-3.5"/><path d="M22 10v6"/></svg></span>
+        <h3 data-bn="স্কুল ও শিক্ষাপ্রতিষ্ঠান" data-en="Schools and institutions">স্কুল ও শিক্ষাপ্রতিষ্ঠান</h3>
+        <p data-bn="অভিভাবকদের প্রশ্ন — ভর্তি, সময়সূচি, ফি ও নিয়মকানুনের তথ্য দিন-রাত পাওয়া যায়।" data-en="Parents' questions — admissions, schedules, fees and rules, available day and night.">অভিভাবকদের প্রশ্ন — ভর্তি, সময়সূচি, ফি ও নিয়মকানুনের তথ্য দিন-রাত পাওয়া যায়।</p>
+      </article>
+      <article class="card pad reveal">
+        <span class="ic" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg></span>
+        <h3 data-bn="যেকোনো ব্যবসা" data-en="Any business">যেকোনো ব্যবসা</h3>
+        <p data-bn="সেবা, ক্লিনিক, রেস্তোরাঁ বা অন্য যেকোনো ব্যবসা — আপনার নিজের তথ্য সাজিয়ে দিলেই চ্যাটবট সেই অনুযায়ী উত্তর দেয়।" data-en="Services, clinics, restaurants or any other business — add your own information and the chatbot answers from it.">সেবা, ক্লিনিক, রেস্তোরাঁ বা অন্য যেকোনো ব্যবসা — আপনার নিজের তথ্য সাজিয়ে দিলেই চ্যাটবট সেই অনুযায়ী উত্তর দেয়।</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- ── Trust / isolation ── -->
+  <section class="sec" id="trust" aria-labelledby="trust-title">
+    <div class="rail" aria-hidden="true"><div class="rail-fill"></div><span class="rail-dot"></span></div>
+    <p class="eyebrow reveal" data-bn="আস্থা ও নিরাপত্তা" data-en="Trust and separation">আস্থা ও নিরাপত্তা</p>
+    <h2 id="trust-title" class="reveal" data-bn="আপনার তথ্য শুধু আপনারই" data-en="Your information stays yours alone">আপনার তথ্য শুধু আপনারই</h2>
+    <div class="trust">
+      <ul>
+        <li class="card reveal"><span class="tick" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span><div>
+          <h3 data-bn="প্রতিটি ব্যবসা সম্পূর্ণ আলাদা" data-en="Every business is fully separate">প্রতিটি ব্যবসা সম্পূর্ণ আলাদা</h3>
+          <p data-bn="প্রতিটি ক্লায়েন্টের নিজস্ব পরিচয়, জ্ঞানভান্ডার, কথোপকথন ও সেটিংস — এক ব্যবসার তথ্য অন্য ব্যবসার উত্তরে বা পোর্টালে কখনো মেশে না।" data-en="Each client has its own identity, knowledge, conversations and settings — one business's information never appears in another's answers or portal.">প্রতিটি ক্লায়েন্টের নিজস্ব পরিচয়, জ্ঞানভান্ডার, কথোপকথন ও সেটিংস — এক ব্যবসার তথ্য অন্য ব্যবসার উত্তরে বা পোর্টালে কখনো মেশে না।</p>
+        </div></li>
+        <li class="card reveal"><span class="tick" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span><div>
+          <h3 data-bn="লাইসেন্স-ভিত্তিক নিয়ন্ত্রণ" data-en="Licence-bound control">লাইসেন্স-ভিত্তিক নিয়ন্ত্রণ</h3>
+          <p data-bn="প্রতিটি ব্যবসার সেবা তার নিজের লাইসেন্সের সঙ্গে বাঁধা — কোন ব্যবসা কী সুবিধা পাবে, তা পরিষ্কারভাবে নির্ধারিত ও নিয়ন্ত্রিত।" data-en="Each business's service is bound to its own licence — what each business can use is clearly defined and controlled.">প্রতিটি ব্যবসার সেবা তার নিজের লাইসেন্সের সঙ্গে বাঁধা — কোন ব্যবসা কী সুবিধা পাবে, তা পরিষ্কারভাবে নির্ধারিত ও নিয়ন্ত্রিত।</p>
+        </div></li>
+        <li class="card reveal"><span class="tick" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span><div>
+          <h3 data-bn="উত্তর আসে আপনার তথ্য থেকে" data-en="Answers come from your information">উত্তর আসে আপনার তথ্য থেকে</h3>
+          <p data-bn="দাম ও স্টকের মতো তথ্য আপনার দোকানের লাইভ তথ্য থেকে যাচাই করা হয়, আর বাকি উত্তর আপনার সাজানো জ্ঞানভান্ডার থেকে — অনুমানে বানানো নয়।" data-en="Facts like price and stock are checked against your shop's live information, and other answers come from your own knowledge base — not guesswork.">দাম ও স্টকের মতো তথ্য আপনার দোকানের লাইভ তথ্য থেকে যাচাই করা হয়, আর বাকি উত্তর আপনার সাজানো জ্ঞানভান্ডার থেকে — অনুমানে বানানো নয়।</p>
+        </div></li>
+        <li class="card reveal"><span class="tick" aria-hidden="true"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span><div>
+          <h3 data-bn="আপনার চ্যানেল, আপনার মালিকানা" data-en="Your channels, your ownership">আপনার চ্যানেল, আপনার মালিকানা</h3>
+          <p data-bn="Facebook Page ও WhatsApp নম্বর আপনার নিজের — আপনি নিজে যুক্ত করেন, নিয়ন্ত্রণও আপনার হাতেই থাকে।" data-en="Your Facebook Page and WhatsApp number remain your own — you connect them yourself and stay in control.">Facebook Page ও WhatsApp নম্বর আপনার নিজের — আপনি নিজে যুক্ত করেন, নিয়ন্ত্রণও আপনার হাতেই থাকে।</p>
+        </div></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ── FAQ ── -->
+  <section class="sec" id="faq" aria-labelledby="faq-title">
+    <div class="rail" aria-hidden="true"><div class="rail-fill"></div><span class="rail-dot"></span></div>
+    <p class="eyebrow reveal" data-bn="সাধারণ প্রশ্ন" data-en="Common questions">সাধারণ প্রশ্ন</p>
+    <h2 id="faq-title" class="reveal" data-bn="যা জানতে চাইতে পারেন" data-en="Things you may want to know">যা জানতে চাইতে পারেন</h2>
+    <div class="faq">
+      <details class="card reveal">
+        <summary data-bn="চ্যাটবট কি আমার দোকানের আসল দাম ও স্টক বলতে পারবে?" data-en="Can the chatbot quote my shop's real price and stock?">চ্যাটবট কি আমার দোকানের আসল দাম ও স্টক বলতে পারবে?</summary>
+        <p data-bn="হ্যাঁ। দাম, স্টক ও ডেলিভারির প্রশ্নে চ্যাটবট আপনার দোকানের লাইভ তথ্য যাচাই করে উত্তর দেয়, যাতে ক্রেতা পুরনো বা ভুল তথ্য না পায়।" data-en="Yes. For price, stock and delivery questions, the chatbot checks your shop's live information before answering, so customers never get outdated or wrong figures.">হ্যাঁ। দাম, স্টক ও ডেলিভারির প্রশ্নে চ্যাটবট আপনার দোকানের লাইভ তথ্য যাচাই করে উত্তর দেয়, যাতে ক্রেতা পুরনো বা ভুল তথ্য না পায়।</p>
+      </details>
+      <details class="card reveal">
+        <summary data-bn="আমার ওয়েবসাইটে এটি বসাতে কি ডেভেলপার লাগবে?" data-en="Do I need a developer to install it on my website?">আমার ওয়েবসাইটে এটি বসাতে কি ডেভেলপার লাগবে?</summary>
+        <p data-bn="সাধারণত একটি script ট্যাগ বসালেই চ্যাট উইজেট চালু হয়ে যায়। আপনার সাইটে ডেভেলপার থাকলে npm প্যাকেজ বা SDK দিয়েও যুক্ত করা যায় — যেভাবে আপনার সুবিধা।" data-en="Usually adding one script tag turns the chat widget on. If you have a developer, the npm package or SDK works too — whichever suits your site.">সাধারণত একটি script ট্যাগ বসালেই চ্যাট উইজেট চালু হয়ে যায়। আপনার সাইটে ডেভেলপার থাকলে npm প্যাকেজ বা SDK দিয়েও যুক্ত করা যায় — যেভাবে আপনার সুবিধা।</p>
+      </details>
+      <details class="card reveal">
+        <summary data-bn="Messenger ও WhatsApp কি আমার নিজের Page/নম্বরেই চলবে?" data-en="Will Messenger and WhatsApp run on my own Page and number?">Messenger ও WhatsApp কি আমার নিজের Page/নম্বরেই চলবে?</summary>
+        <p data-bn="হ্যাঁ। ক্লায়েন্ট পোর্টাল থেকে আপনি নিজের Facebook Page ও WhatsApp নম্বর নিজেই যুক্ত করবেন। মালিকানা ও নিয়ন্ত্রণ আপনার কাছেই থাকে।" data-en="Yes. From the client portal you connect your own Facebook Page and WhatsApp number yourself. Ownership and control stay with you.">হ্যাঁ। ক্লায়েন্ট পোর্টাল থেকে আপনি নিজের Facebook Page ও WhatsApp নম্বর নিজেই যুক্ত করবেন। মালিকানা ও নিয়ন্ত্রণ আপনার কাছেই থাকে।</p>
+      </details>
+      <details class="card reveal">
+        <summary data-bn="আমার ব্যবসার তথ্য কি অন্য ব্যবসার সঙ্গে মিশে যেতে পারে?" data-en="Could my business information mix with another business's?">আমার ব্যবসার তথ্য কি অন্য ব্যবসার সঙ্গে মিশে যেতে পারে?</summary>
+        <p data-bn="না। প্রতিটি ব্যবসার জ্ঞানভান্ডার, কথোপকথন, চ্যানেল ও পোর্টাল সম্পূর্ণ আলাদা রাখা হয় এবং নিজের লাইসেন্সের সঙ্গে বাঁধা থাকে।" data-en="No. Each business's knowledge, conversations, channels and portal are kept completely separate and bound to its own licence.">না। প্রতিটি ব্যবসার জ্ঞানভান্ডার, কথোপকথন, চ্যানেল ও পোর্টাল সম্পূর্ণ আলাদা রাখা হয় এবং নিজের লাইসেন্সের সঙ্গে বাঁধা থাকে।</p>
+      </details>
+      <details class="card reveal">
+        <summary data-bn="তথ্য বদলালে আমি নিজে হালনাগাদ করতে পারব তো?" data-en="Can I update the information myself when things change?">তথ্য বদলালে আমি নিজে হালনাগাদ করতে পারব তো?</summary>
+        <p data-bn="অবশ্যই। ক্লায়েন্ট পোর্টালে ঢুকে নিজের জ্ঞানভান্ডার, সেটিংস ও চ্যানেল নিজেই সাজাতে ও হালনাগাদ করতে পারবেন, আর কথোপকথন দেখে বুঝতে পারবেন ক্রেতারা কী জানতে চাইছে।" data-en="Of course. In the client portal you organise and update your own knowledge, settings and channels, and review conversations to see what customers are asking.">অবশ্যই। ক্লায়েন্ট পোর্টালে ঢুকে নিজের জ্ঞানভান্ডার, সেটিংস ও চ্যানেল নিজেই সাজাতে ও হালনাগাদ করতে পারবেন, আর কথোপকথন দেখে বুঝতে পারবেন ক্রেতারা কী জানতে চাইছে।</p>
+      </details>
+      <details class="card reveal">
+        <summary data-bn="শুরু করতে হলে কী করতে হবে?" data-en="How do I get started?">শুরু করতে হলে কী করতে হবে?</summary>
+        <p data-bn="যোগাযোগ করুন — আপনার ব্যবসা সম্পর্কে জানার পর সেটআপ, ইনস্টল ও চ্যানেল যুক্ত করার পুরো প্রক্রিয়াটি সাজিয়ে দেওয়া হবে।" data-en="Contact us — once we understand your business, the whole setup, installation and channel connection is arranged for you.">যোগাযোগ করুন — আপনার ব্যবসা সম্পর্কে জানার পর সেটআপ, ইনস্টল ও চ্যানেল যুক্ত করার পুরো প্রক্রিয়াটি সাজিয়ে দেওয়া হবে।</p>
+      </details>
+    </div>
+  </section>
+
+  <!-- ── Final CTA ── -->
+  <section class="sec" aria-labelledby="cta-title">
+    <div class="rail" aria-hidden="true"><div class="rail-fill"></div><span class="rail-dot"></span></div>
+    <div class="card final reveal">
+      <h2 id="cta-title" data-bn="আজ রাতেও ক্রেতার প্রশ্নের উত্তর যাক" data-en="Let tonight's questions get answered too">আজ রাতেও ক্রেতার প্রশ্নের উত্তর যাক</h2>
+      <p data-bn="আপনার ব্যবসার জন্য WebCraft Chatbot Platform চালু করতে যোগাযোগ করুন — সেটআপ থেকে ইনস্টল পর্যন্ত সব সাজিয়ে দেওয়া হবে।" data-en="Contact us to set up the WebCraft Chatbot Platform for your business — everything from setup to installation is arranged for you.">আপনার ব্যবসার জন্য WebCraft Chatbot Platform চালু করতে যোগাযোগ করুন — সেটআপ থেকে ইনস্টল পর্যন্ত সব সাজিয়ে দেওয়া হবে।</p>
+      <div class="hero-cta">
+        <a class="btn primary cta-contact" href="__WEBCRAFT_CONTACT_URL__" data-bn="যোগাযোগ করুন" data-en="Contact us">যোগাযোগ করুন</a>
+        <a class="btn ghost" href="#features" data-bn="আবার সুবিধাগুলো দেখুন" data-en="Review the features">আবার সুবিধাগুলো দেখুন</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="foot">
+    <div>
+      <p class="dev" style="margin:0"><span data-bn="তৈরি করেছে:" data-en="Developed by:">তৈরি করেছে:</span> <a href="https://webcraft.com.bd" rel="noopener">webcraft.com.bd</a></p>
+      <small data-bn="WebCraft Chatbot Platform — আপনার ব্যবসার জন্য ২৪/৭ চ্যাটবট, ওয়েবসাইট, Messenger ও WhatsApp-এ।" data-en="WebCraft Chatbot Platform — a 24/7 chatbot for your business, on your website, Messenger and WhatsApp.">WebCraft Chatbot Platform — আপনার ব্যবসার জন্য ২৪/৭ চ্যাটবট, ওয়েবসাইট, Messenger ও WhatsApp-এ।</small>
+    </div>
+    <nav class="foot-links" aria-label="Footer">
+      <a href="#features" data-bn="সুবিধা" data-en="Features">সুবিধা</a>
+      <a href="#how" data-bn="কীভাবে কাজ করে" data-en="How it works">কীভাবে কাজ করে</a>
+      <a href="#faq" data-bn="সাধারণ প্রশ্ন" data-en="FAQ">সাধারণ প্রশ্ন</a>
+      <a class="cta-contact" href="__WEBCRAFT_CONTACT_URL__" data-bn="যোগাযোগ" data-en="Contact">যোগাযোগ</a>
+      <a href="/portal" data-bn="ক্লায়েন্ট পোর্টাল" data-en="Client portal">ক্লায়েন্ট পোর্টাল</a>
+      <a href="/admin" data-bn="অ্যাডমিন" data-en="Admin">অ্যাডমিন</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ── Language toggle (Bengali-first, data-bn / data-en) ── */
+  var TITLES = {
+    bn: "WebCraft Chatbot Platform — আপনার ব্যবসার জন্য ২৪/৭ চ্যাটবট",
+    en: "WebCraft Chatbot Platform — A 24/7 Chatbot for Your Business"
+  };
+  var lang = "bn";
+  try {
+    var saved = window.localStorage.getItem("wc-home-lang");
+    if (saved === "en" || saved === "bn") lang = saved;
+  } catch (e) { /* storage unavailable — Bengali default stands */ }
+
+  function applyLang(next) {
+    lang = next === "en" ? "en" : "bn";
+    document.documentElement.lang = lang;
+    document.title = TITLES[lang];
+    var nodes = document.querySelectorAll("[data-bn][data-en]");
+    for (var i = 0; i < nodes.length; i++) {
+      var text = nodes[i].getAttribute(lang === "en" ? "data-en" : "data-bn");
+      if (text != null) nodes[i].textContent = text;
+    }
+    document.getElementById("lang-bn").setAttribute("aria-pressed", String(lang === "bn"));
+    document.getElementById("lang-en").setAttribute("aria-pressed", String(lang === "en"));
+    try { window.localStorage.setItem("wc-home-lang", lang); } catch (e) {}
+  }
+  document.getElementById("lang-bn").addEventListener("click", function () { applyLang("bn"); });
+  document.getElementById("lang-en").addEventListener("click", function () { applyLang("en"); });
+  if (lang !== "bn") applyLang(lang);
+
+  /* ── Live stats: real numbers only; section stays hidden on failure/zeros ── */
+  function num(v) {
+    var n = Number(v);
+    return isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  }
+  function fmt(n) {
+    try { return n.toLocaleString(lang === "en" ? "en-US" : "bn-BD"); }
+    catch (e) { return String(n); }
+  }
+  fetch("/api/public/stats", { headers: { "Accept": "application/json" } })
+    .then(function (res) { if (!res.ok) throw new Error("stats " + res.status); return res.json(); })
+    .then(function (json) {
+      var d = (json && json.data) || json || {};
+      if (d.available === false) return;
+      var values = {
+        "stat-clients": num(d.clients),
+        "stat-conversations": num(d.conversations),
+        "stat-messages": num(d.messagesAnswered != null ? d.messagesAnswered : d.messages),
+        "stat-portal-users": num(d.portalUsers)
+      };
+      var any = false;
+      Object.keys(values).forEach(function (id) { if (values[id] > 0) any = true; });
+      if (!any) return; /* all zero — never show invented/empty numbers */
+      Object.keys(values).forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.textContent = values[id] > 0 ? fmt(values[id]) : "—";
+      });
+      var section = document.getElementById("stats");
+      if (section) {
+        section.hidden = false;
+        observeSection(section); /* join the scroll-line system now it exists */
+        requestUpdate();
+      }
+    })
+    .catch(function () { /* stats unavailable — section simply stays hidden */ });
+
+  /* ── One vertical scroll line per section ──────────────────────────────
+     Progress per section is quantised to 1/20 steps and applied ONLY via
+     opacity/transform (rail fill scaleY + reveal fade/rise), so motion is
+     stepped and stable — no shake, no layout work. IntersectionObserver
+     tracks which sections are near the viewport; a rAF-throttled scroll
+     handler recomputes progress for those sections only. */
+  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var sections = Array.prototype.slice.call(document.querySelectorAll(".sec"));
+  var active = new Set();
+  var ticking = false;
+
+  function quantise(p) {
+    p = Math.min(1, Math.max(0, p));
+    return Math.round(p * 20) / 20;
+  }
+
+  function paint(section) {
+    var rect = section.getBoundingClientRect();
+    var vh = window.innerHeight || document.documentElement.clientHeight;
+    /* 0 when the section top reaches 88% of the viewport,
+       1 when its bottom reaches 45% — line fills as you read through it. */
+    var start = vh * 0.88;
+    var end = vh * 0.45;
+    var travelled = start - rect.top;
+    var distance = Math.max(1, rect.height + (start - end));
+    var p = quantise(travelled / distance);
+    /* Reveal progress runs faster than the rail: items settle as the
+       section enters, while the line keeps filling as you read through. */
+    var q = quantise(travelled / Math.max(1, vh * 0.5));
+    if (section._p === p && section._q === q) return;
+    section._p = p;
+    section._q = q;
+    section.style.setProperty("--p", String(p));
+    var reveals = section.querySelectorAll(".reveal");
+    for (var i = 0; i < reveals.length; i++) {
+      /* Each item fades/rises in its own quantised slice of the progress. */
+      var local = quantise((q - i * 0.07) / 0.35);
+      reveals[i].style.opacity = String(local);
+      reveals[i].style.transform = "translateY(" + String(Math.round((1 - local) * 22)) + "px)";
+    }
+  }
+
+  function update() {
+    ticking = false;
+    active.forEach(paint);
+  }
+  function requestUpdate() {
+    if (!ticking) { ticking = true; window.requestAnimationFrame(update); }
+  }
+
+  var observer = null;
+  function observeSection(section) {
+    if (observer) observer.observe(section);
+    else { active.add(section); paint(section); }
+  }
+
+  if (!reduceMotion && "IntersectionObserver" in window) {
+    document.documentElement.classList.add("js-anim");
+    observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) { active.add(entry.target); paint(entry.target); }
+        else {
+          /* Settle fully-shown sections so nothing is left half-faded. */
+          if (entry.boundingClientRect.bottom < 0 && entry.target._p !== 1) {
+            entry.target._p = undefined;
+            var keep = entry.target;
+            active.add(keep); paint(keep); active.delete(keep);
+          } else if (entry.boundingClientRect.top > 0) {
+            active.delete(entry.target);
+          }
+        }
+      });
+      requestUpdate();
+    }, { rootMargin: "12% 0px 12% 0px", threshold: 0 });
+    sections.forEach(function (s) { if (!s.hidden) observer.observe(s); });
+    window.addEventListener("scroll", requestUpdate, { passive: true });
+    window.addEventListener("resize", requestUpdate, { passive: true });
+    requestUpdate();
+  } else {
+    /* Reduced motion / no IO: everything visible, lines shown complete. */
+    sections.forEach(function (s) { s.style.setProperty("--p", "1"); });
+  }
+})();
+</script>
+
+<script>
+(function () {
+  "use strict";
+  /* ── Animated live-chat preview ────────────────────────────────────────
+     Gif-type loop in pure CSS/JS (no image file): three meaningful
+     scenarios rotate — story→right product, photo search, delivery/gift.
+     Typing indicator, sequential bubbles, product card slide-in and a
+     quick-reply tap. Transform/opacity only (no shake), pauses when
+     off-screen / tab hidden / user pauses, static full scene under
+     prefers-reduced-motion, follows the page BN/EN toggle. */
+  var stage = document.getElementById("preview-stage");
+  var body = document.getElementById("preview-body");
+  var nameEl = document.getElementById("preview-name");
+  var dots = document.querySelectorAll("#preview-dots i");
+  var pauseBtn = document.getElementById("preview-pause");
+  if (!stage || !body) return;
+  var reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  var ICONS = {
+    support: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21.2l7.8-7.8 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>',
+    shoe: '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 17h20"/><path d="M3 17v-3l6-2 4 3h6a2 2 0 0 1 2 2"/><path d="M9 12V6l3 2"/></svg>',
+    gift: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 12 20 22 4 22 4 12"/><rect x="2" y="7" width="20" height="5"/><path d="M12 22V7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z"/><path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg>',
+    camera: '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>'
+  };
+
+  var SCENARIOS = [
+    { name: { bn: "গল্প থেকে সঠিক পণ্য", en: "Story to the right product" }, steps: [
+      { t: "user", bn: "আসসালামু আলাইকুম। আমার মায়ের হাঁটুতে ব্যথা, মেঝেতে বসে নামাজ পড়তে খুব কষ্ট হয়। কী নিলে তাঁর সুবিধা হবে বুঝতে পারছি না।",
+        en: "Hello. My mother has knee pain and sitting on the floor for prayer is very hard for her. I am not sure what would help." },
+      { t: "bot", bn: "ওয়ালাইকুম আসসালাম। মায়ের কষ্টের কথা শুনে খারাপ লাগল। আপনার বর্ণনা অনুযায়ী দোকানে এমন একটি পণ্য আছে যেটা তাঁর জন্য সুবিধাজনক হতে পারে —",
+        en: "Hello, I am sorry to hear about your mother's pain. From your description, the shop has something that may make it easier for her —" },
+      { t: "card", icon: "support",
+        title: { bn: "নামাজের ফোল্ডিং চেয়ার (উদাহরণ পণ্য)", en: "Folding prayer chair (example product)" },
+        why: { bn: "মেঝেতে বসতে হয় না, হাঁটুতে চাপ কম পড়ে; ভাঁজ করে রাখা যায়।", en: "No sitting on the floor, less pressure on the knees, and it folds away." },
+        live: { bn: "● স্টকে আছে · দাম দোকানের লাইভ তথ্য থেকে দেখাবে", en: "● In stock · price shown from the shop's live data" } },
+      { t: "qr", items: [
+        { bn: "দাম ও ডেলিভারি জানতে চাই", en: "Price and delivery, please" },
+        { bn: "আরও বিকল্প দেখান", en: "Show more options" } ], tap: 0 },
+      { t: "bot", bn: "অবশ্যই। বর্তমান দাম, স্টক আর আপনার এলাকায় ডেলিভারি পেতে কতদিন লাগবে — সবই দোকানের লাইভ তথ্য যাচাই করে জানিয়ে দিচ্ছি। চাইলে এখান থেকেই অর্ডার শুরু করতে পারবেন।",
+        en: "Of course. The current price, stock and delivery time to your area — I will check the shop's live information and tell you. You can also start the order right here." }
+    ]},
+    { name: { bn: "ছবি দিয়ে পণ্য খোঁজা", en: "Search by photo" }, steps: [
+      { t: "photo", bn: "এই জুতাটা আপনাদের দোকানে আছে? আমার সাইজ ৪২।", en: "Do you have this shoe in your shop? My size is 42." },
+      { t: "bot", bn: "ছবিটা দেখলাম — একই ধরনের জুতাটা দোকানে পেয়েছি। আপনার সাইজ আছে কিনা লাইভ স্টক যাচাই করে দেখাচ্ছি —",
+        en: "I looked at your photo — I found the same style in the shop. Checking live stock for your size —" },
+      { t: "card", icon: "shoe",
+        title: { bn: "ছবির সঙ্গে মিলে যাওয়া জুতা (উদাহরণ)", en: "Shoe matching your photo (example)" },
+        why: { bn: "একই স্টাইল ও রঙ; সাইজ ৪২ লাইভ স্টকে যাচাই করা।", en: "Same style and colour; size 42 checked against live stock." },
+        live: { bn: "● আপনার সাইজ স্টকে আছে · দাম লাইভ তথ্য থেকে", en: "● Your size is in stock · price from live data" } },
+      { t: "qr", items: [
+        { bn: "অর্ডার করতে চাই", en: "I want to order" },
+        { bn: "অন্য রঙ আছে?", en: "Other colours?" } ], tap: 0 },
+      { t: "bot", bn: "খুব ভালো। নাম, মোবাইল নম্বর আর ঠিকানা দিন — অর্ডারটি সাজিয়ে দিচ্ছি, ডেলিভারি চার্জ দোকানের নিয়ম অনুযায়ী হিসাব হবে।",
+        en: "Great. Please share your name, mobile number and address — I will set up the order, with the delivery charge calculated by the shop's rules." }
+    ]},
+    { name: { bn: "ডেলিভারি ও গিফট", en: "Delivery and gift" }, steps: [
+      { t: "user", bn: "আমার অর্ডারটা কবে পাবো? আর এটা মায়ের জন্য উপহার — সুন্দর করে গিফট র‍্যাপ করা যাবে?",
+        en: "When will I get my order? And it is a gift for my mother — can it be gift-wrapped nicely?" },
+      { t: "bot", bn: "অবশ্যই যাবে। অর্ডারের অবস্থা দেখতে আপনার অর্ডার নম্বরটি দিন, আর গিফট র‍্যাপের ধরন বেছে নিন —",
+        en: "Of course. Share your order number so I can check its status, and choose a gift-wrap style —" },
+      { t: "qr", items: [
+        { bn: "অর্ডার নম্বর দিচ্ছি", en: "Here is my order number" },
+        { bn: "প্রিমিয়াম র‍্যাপ চাই", en: "Premium wrap, please" } ], tap: 1 },
+      { t: "card", icon: "gift",
+        title: { bn: "প্রিমিয়াম গিফট র‍্যাপ (উদাহরণ)", en: "Premium gift wrap (example)" },
+        why: { bn: "উপহারের মোড়ক ও কার্ডসহ; ফি দোকানের সার্ভার হিসাব করে অর্ডারে যোগ করে।", en: "Wrap and card included; the fee is calculated by the shop's server and added to the order." },
+        live: { bn: "● অর্ডারের অবস্থা লাইভ তথ্য থেকে জানানো হবে", en: "● Order status reported from live information" } },
+      { t: "bot", bn: "ধন্যবাদ! গিফট র‍্যাপ যোগ করে দিলাম। ডেলিভারির দিনক্ষণ অর্ডারের লাইভ অবস্থা অনুযায়ী জানিয়ে দিচ্ছি — মায়ের জন্য সুন্দর উপহার হোক।",
+        en: "Thank you! Gift wrap is added. I will confirm the delivery timing from the order's live status — a lovely gift for your mother." }
+    ]}
+  ];
+
+  var lang = document.documentElement.lang === "en" ? "en" : "bn";
+  var paused = false, visible = true, runId = 0, current = 0;
+
+  function L(obj) { return obj[lang] || obj.bn; }
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function scrollDown() { body.scrollTop = body.scrollHeight; }
+  function wait(ms, id) {
+    return new Promise(function (resolve) {
+      var left = ms;
+      (function tick() {
+        if (id !== runId) return resolve(false);
+        if (paused || !visible || document.hidden) { setTimeout(tick, 180); return; }
+        if (left <= 0) return resolve(true);
+        var step = Math.min(120, left); left -= step;
+        setTimeout(tick, step);
+      })();
+    });
+  }
+  function show(node) {
+    stage.appendChild(node);
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () { node.classList.add("in"); scrollDown(); });
+    });
+    scrollDown();
+  }
+  function bubble(step) {
+    if (step.t === "photo") {
+      var b = el("div", "bubble user photo-bubble");
+      var ph = el("span", "ph"); ph.innerHTML = ICONS.camera;
+      b.appendChild(ph);
+      b.appendChild(el("span", "cap", L(step)));
+      return b;
+    }
+    return el("div", "bubble " + step.t, L(step));
+  }
+  function card(step) {
+    var c = el("div", "pcard");
+    var th = el("span", "thumb"); th.innerHTML = ICONS[step.icon] || ICONS.support;
+    var tx = el("span");
+    tx.appendChild(el("b", null, L(step.title)));
+    tx.appendChild(el("span", "why", L(step.why)));
+    tx.appendChild(el("span", "live", L(step.live)));
+    c.appendChild(th); c.appendChild(tx);
+    return c;
+  }
+  function typing() {
+    var t = el("div", "typing");
+    t.appendChild(el("i")); t.appendChild(el("i")); t.appendChild(el("i"));
+    return t;
+  }
+  function setMeta(i) {
+    nameEl.textContent = L(SCENARIOS[i].name);
+    for (var d = 0; d < dots.length; d++) dots[d].className = d === i ? "on" : "";
+    pauseBtn.textContent = paused ? "▶" : "⏸";
+    pauseBtn.setAttribute("aria-pressed", String(paused));
+    pauseBtn.setAttribute("aria-label", lang === "en"
+      ? (paused ? "Play preview" : "Pause preview")
+      : (paused ? "প্রিভিউ চালু করুন" : "প্রিভিউ থামান"));
+  }
+
+  async function playScenario(i, id) {
+    current = i; setMeta(i);
+    stage.innerHTML = ""; stage.classList.remove("fading"); body.scrollTop = 0;
+    var steps = SCENARIOS[i].steps;
+    for (var k = 0; k < steps.length; k++) {
+      var step = steps[k];
+      if (id !== runId) return false;
+      if (step.t === "bot" || step.t === "card") {
+        var tp = typing(); show(tp);
+        if (!await wait(step.t === "card" ? 850 : 1050, id)) return false;
+        tp.remove();
+      } else if (!await wait(k === 0 ? 650 : 800, id)) return false;
+      if (step.t === "qr") {
+        var row = el("div", "qr-row");
+        step.items.forEach(function (item) { row.appendChild(el("span", "qr", L(item))); });
+        show(row);
+        if (!await wait(1150, id)) return false;
+        var chip = row.children[step.tap || 0];
+        if (chip) chip.classList.add("tapped");
+        if (!await wait(650, id)) return false;
+        show(bubble({ t: "user", bn: step.items[step.tap || 0].bn, en: step.items[step.tap || 0].en }));
+      } else {
+        show(step.t === "card" ? card(step) : bubble(step));
+      }
+      if (!await wait(step.t === "card" ? 1250 : 1500, id)) return false;
+    }
+    if (!await wait(2800, id)) return false;
+    stage.classList.add("fading");
+    return wait(480, id);
+  }
+
+  async function loop(id) {
+    var i = 0;
+    while (id === runId) {
+      var ok = await playScenario(i % SCENARIOS.length, id);
+      if (!ok || id !== runId) return;
+      i++;
+    }
+  }
+  function renderStatic() {
+    /* Reduced motion: full first scenario, no animation, no loop. */
+    stage.innerHTML = "";
+    SCENARIOS[0].steps.forEach(function (step) {
+      if (step.t === "qr") {
+        var row = el("div", "qr-row in");
+        step.items.forEach(function (item) { row.appendChild(el("span", "qr", L(item))); });
+        stage.appendChild(row);
+      } else {
+        var n = step.t === "card" ? card(step) : bubble(step);
+        n.classList.add("in");
+        stage.appendChild(n);
+      }
+    });
+    setMeta(0);
+    pauseBtn.style.display = "none";
+  }
+  function restart() {
+    runId++;
+    lang = document.documentElement.lang === "en" ? "en" : "bn";
+    if (reduceMotion) { renderStatic(); return; }
+    loop(runId);
+  }
+
+  pauseBtn.addEventListener("click", function () { paused = !paused; setMeta(current); });
+  ["lang-bn", "lang-en"].forEach(function (id) {
+    var b = document.getElementById(id);
+    if (b) b.addEventListener("click", function () { setTimeout(restart, 0); });
+  });
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver(function (entries) {
+      visible = entries[0].isIntersecting;
+    }, { threshold: 0.18 }).observe(document.getElementById("chat-preview"));
+  }
+  restart();
+})();
+</script>
+<p style="text-align:center;font-size:12px;opacity:.65;padding:12px">Public home (fallback static page until separate frontend parity; API contracts unchanged).</p>
+</body>
+</html>
