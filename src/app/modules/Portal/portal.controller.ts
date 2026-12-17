@@ -18,9 +18,10 @@ import {
   saveConnectorRoutes, testConnectorRoute,
 } from "../Connector/connector.routes-config";
 import {
-  clearRegistryDraft, getRegistryDraft, getSettingsRegistry,
-  saveRegistryDraft, updateSettingsRegistry,
+  clearRegistryDraft, getRegistryDraft, getSettingsRegistry, getSettingsSection,
+  resetSettingsSection, saveRegistryDraft, updateSettingsRegistry, updateSettingsSection,
 } from "../Settings/settings.registry";
+import { testAiSettings, testChannelSettings, testEmailSettings, testWebhookSettings } from "../Settings/settings.tests";
 import { memoryStorage } from "../KnowledgeBase/memory.service";
 
 const db = prisma as any;
@@ -141,6 +142,47 @@ export const PortalController = {
     const p = principalOf(req);
     res.json({ success: true, data: await updateSettingsRegistry("client", p.clientKey, (req.body as any)?.values || {},
       { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || (req.body as any)?.shopJwt || "") || undefined, ip: ipOf(req) }) });
+  }),
+  settingsSection: wrap(async (req, res) => {
+    const p = principalOf(req);
+    res.json({ success: true, data: await getSettingsSection("client", p.clientKey, String(req.params.section),
+      { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || "") || undefined, ip: ipOf(req) }) });
+  }),
+  updateSettingsSection: wrap(async (req, res) => {
+    const p = principalOf(req);
+    res.json({ success: true, data: await updateSettingsSection("client", p.clientKey, String(req.params.section), (req.body as any)?.values || {},
+      { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || (req.body as any)?.shopJwt || "") || undefined, ip: ipOf(req) }) });
+  }),
+  resetSettingsSection: wrap(async (req, res) => {
+    const p = principalOf(req); const b = (req.body || {}) as any;
+    res.json({ success: true, data: await resetSettingsSection("client", p.clientKey,
+      { section: String(req.params.section || b.section || ""), keys: Array.isArray(b.keys) ? b.keys.map(String) : undefined },
+      { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || b.shopJwt || "") || undefined, ip: ipOf(req) }) });
+  }),
+  // Portal tests use SAVED config; secret overrides are stripped (owner-only).
+  testEmail: wrap(async (req, res) => {
+    const p = principalOf(req); const b = (req.body || {}) as any;
+    const overrides = { ...(b.values || b.smtp || b.overrides || {}) };
+    delete overrides.smtp_password; delete overrides.password;
+    res.json({ success: true, data: await testEmailSettings({ scope: "client", clientKey: p.clientKey, to: b.to, verifyOnly: b.verifyOnly, overrides,
+      actor: { actorType: "portal", actorId: p.userId, ip: ipOf(req) } }) });
+  }),
+  testAi: wrap(async (req, res) => {
+    const p = principalOf(req); const b = (req.body || {}) as any;
+    const overrides = { ...(b.values || b.overrides || {}) };
+    delete overrides.chatbot_ai_api_key; delete overrides.apiKey;
+    res.json({ success: true, data: await testAiSettings({ scope: "client", clientKey: p.clientKey, overrides,
+      actor: { actorType: "portal", actorId: p.userId, ip: ipOf(req) } }) });
+  }),
+  testChannel: wrap(async (req, res) => {
+    const p = principalOf(req); const b = (req.body || {}) as any;
+    res.json({ success: true, data: await testChannelSettings({ clientKey: p.clientKey, channel: b.channel ?? req.query.channel,
+      actor: { actorType: "portal", actorId: p.userId, ip: ipOf(req) } }) });
+  }),
+  testWebhook: wrap(async (req, res) => {
+    const p = principalOf(req); const b = (req.body || {}) as any;
+    res.json({ success: true, data: await testWebhookSettings({ clientKey: p.clientKey, url: b.url, secret: b.secret, event: b.event,
+      actor: { actorType: "portal", actorId: p.userId, ip: ipOf(req) } }) });
   }),
   registryDraft: wrap(async (req, res) => {
     res.json({ success: true, data: await getRegistryDraft("client", principalOf(req).clientKey) });

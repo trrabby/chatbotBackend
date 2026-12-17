@@ -15,9 +15,13 @@ import {
   saveConnectorRoutes, testConnectorRoute,
 } from "../Connector/connector.routes-config";
 import {
-  clearRegistryDraft, getRegistryDraft, getSettingsRegistry,
-  saveRegistryDraft, updateSettingsRegistry, type RegistryScope,
+  clearRegistryDraft, getRegistryDraft, getSettingsRegistry, getSettingsSection,
+  resetSettingsSection, saveRegistryDraft, updateSettingsRegistry, updateSettingsSection,
+  type RegistryScope,
 } from "../Settings/settings.registry";
+import { testAiSettings, testChannelSettings, testEmailSettings, testWebhookSettings } from "../Settings/settings.tests";
+import { emailRouting, resolveSmtpConfig, smtpPublicView } from "../Email/email.service";
+import { ensureOwnClient, ownClientStatus } from "../Platform/own-client";
 import { memoryStorage } from "../KnowledgeBase/memory.service";
 
 const db = prisma as any;
@@ -162,5 +166,91 @@ export const OwnerUpdateController = {
   clearClientDraft: wrap(async (req, res) => {
     const row = await clientRow(String(req.params.id));
     res.json({ success: true, data: await clearRegistryDraft("client", String(row.clientKey)) });
+  }),
+
+  /* settings sections + classified tests + email status (settings/email round) */
+  getSection: wrap(async (req, res) => {
+    const scope = scopeOf(req);
+    const clientKey = scope === "client" ? String(req.query.clientKey || "") : undefined;
+    res.json({ success: true, data: await getSettingsSection(scope, clientKey, String(req.params.section), actorOf(req)) });
+  }),
+  updateSection: wrap(async (req, res) => {
+    const scope = scopeOf(req); const b = (req.body || {}) as any;
+    const clientKey = scope === "client" ? String(b.clientKey || req.query.clientKey || "") : undefined;
+    res.json({ success: true, data: await updateSettingsSection(scope, clientKey, String(req.params.section), b.values || {}, actorOf(req)) });
+  }),
+  resetSection: wrap(async (req, res) => {
+    const scope = scopeOf(req); const b = (req.body || {}) as any;
+    const clientKey = scope === "client" ? String(b.clientKey || req.query.clientKey || "") : undefined;
+    res.json({ success: true, data: await resetSettingsSection(scope, clientKey,
+      { section: String(req.params.section || b.section || ""), keys: Array.isArray(b.keys) ? b.keys.map(String) : undefined }, actorOf(req)) });
+  }),
+  resetRegistry: wrap(async (req, res) => {
+    const scope = scopeOf(req); const b = (req.body || {}) as any;
+    const clientKey = scope === "client" ? String(b.clientKey || req.query.clientKey || "") : undefined;
+    res.json({ success: true, data: await resetSettingsSection(scope, clientKey,
+      { section: b.section ? String(b.section) : undefined, keys: Array.isArray(b.keys) ? b.keys.map(String) : undefined }, actorOf(req)) });
+  }),
+  getClientSection: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id));
+    res.json({ success: true, data: await getSettingsSection("client", String(row.clientKey), String(req.params.section), actorOf(req)) });
+  }),
+  updateClientSection: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id));
+    res.json({ success: true, data: await updateSettingsSection("client", String(row.clientKey), String(req.params.section), (req.body as any)?.values || {}, actorOf(req)) });
+  }),
+  resetClientSection: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id)); const b = (req.body || {}) as any;
+    res.json({ success: true, data: await resetSettingsSection("client", String(row.clientKey),
+      { section: String(req.params.section || b.section || ""), keys: Array.isArray(b.keys) ? b.keys.map(String) : undefined }, actorOf(req)) });
+  }),
+  testEmail: wrap(async (req, res) => {
+    const scope = scopeOf(req); const b = (req.body || {}) as any;
+    const clientKey = scope === "client" ? String(b.clientKey || req.query.clientKey || "") || undefined : undefined;
+    const out = await testEmailSettings({ scope, clientKey, to: b.to, verifyOnly: b.verifyOnly,
+      overrides: b.values || b.smtp || b.overrides || {}, actor: actorOf(req) });
+    res.json({ success: true, data: out });
+  }),
+  testClientEmail: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id)); const b = (req.body || {}) as any;
+    const out = await testEmailSettings({ scope: "client", clientKey: String(row.clientKey), to: b.to, verifyOnly: b.verifyOnly,
+      overrides: b.values || b.smtp || b.overrides || {}, actor: actorOf(req) });
+    res.json({ success: true, data: out });
+  }),
+  emailStatus: wrap(async (req, res) => {
+    const clientKey = String(req.query.clientKey || "") || undefined;
+    const [cfg, routing] = await Promise.all([resolveSmtpConfig(), emailRouting(clientKey)]);
+    res.json({ success: true, data: { smtp: smtpPublicView(cfg), routing, clientKey: clientKey || null } });
+  }),
+  testAi: wrap(async (req, res) => {
+    const scope = scopeOf(req); const b = (req.body || {}) as any;
+    const clientKey = scope === "client" ? String(b.clientKey || req.query.clientKey || "") || undefined : undefined;
+    res.json({ success: true, data: await testAiSettings({ scope, clientKey, overrides: b.values || b.overrides || b, actor: actorOf(req) }) });
+  }),
+  testClientAi: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id)); const b = (req.body || {}) as any;
+    res.json({ success: true, data: await testAiSettings({ scope: "client", clientKey: String(row.clientKey), overrides: b.values || b.overrides || b, actor: actorOf(req) }) });
+  }),
+  testClientChannel: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id)); const b = (req.body || {}) as any;
+    res.json({ success: true, data: await testChannelSettings({ clientKey: String(row.clientKey), channel: b.channel ?? req.query.channel, actor: actorOf(req) }) });
+  }),
+  testWebhook: wrap(async (req, res) => {
+    const b = (req.body || {}) as any;
+    const clientKey = b.clientKey ? String(b.clientKey) : undefined;
+    res.json({ success: true, data: await testWebhookSettings({ clientKey, url: b.url, secret: b.secret, event: b.event, actor: actorOf(req) }) });
+  }),
+  testClientWebhook: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id)); const b = (req.body || {}) as any;
+    res.json({ success: true, data: await testWebhookSettings({ clientKey: String(row.clientKey), url: b.url, secret: b.secret, event: b.event, actor: actorOf(req) }) });
+  }),
+  /* platform's own chatbot client (admin-only, no licence key) */
+  ownClient: wrap(async (_req, res) => {
+    res.json({ success: true, data: await ownClientStatus() });
+  }),
+  seedOwnClient: wrap(async (req, res) => {
+    const b = (req.body || {}) as any;
+    const out = await ensureOwnClient({ forceKnowledge: b.forceKnowledge === true, actor: { actorType: "owner", actorId: "owner" } });
+    res.json({ success: true, data: out });
   }),
 };

@@ -164,3 +164,20 @@ Verified against Elite Store source `store-build/backend/src/app/modules/*/*.rou
 |EC-05|Test-route: enabled GET executes (SSRF/timeout/sample); destructive or disabled = dry-run only, never executed; placeholder defaults for every {var}|elite-catalog mock hits|Done|
 |EC-06|View includes catalog (defined/enabled merged) + disabledModules; README updated; tsc + existing suites; push chatbotBackend main + read-back|run|Done|
 Licence keys added in Elite catalog round: none.
+
+## Settings functional + email + own client (17 Dec 2026, no licence keys)
+Owner: settings functional, all emails/configs set+tested, no raw JSON.
+Platform's own chatbot client admin-only WITHOUT licence key; other clients
+unchanged mandatory. Full installation guide in README.
+| # | Feature | Test | Status |
+|---|---|---|---|
+|SE-01|Registry sections ai/appearance/support/gift/channels/connection/limits/connector/email/advanced: per-section load/save/reset (owner platform+client, portal client non-secret), entries carry section+defaultValue, value validation classified, settings-master + audit preserved|settings-email-own|Done|
+|SE-02|Platform SMTP config host/port/secure/user/password (encrypted, set-not-shown, blank=keep)/from name+email/reply-to; SMTP_* env fallback only; email-status configured/missing|settings-email-own mock SMTP|Done|
+|SE-03|Per-client support/notification/lead/alert emails; invite/lead/alert toggles (default ON, platform+client) + subject templates; invite email on invite create, lead email on new lead only, toggle-off honest skip, audit|settings-email-own|Done|
+|SE-04|POST test-email real nodemailer SMTP attempt (send + verifyOnly), classified auth/host/port/TLS/timeout/recipient/not-configured, no fake success|settings-email-own mock SMTP|Done|
+|SE-05|Test AI key / test channel / test webhook endpoints classified (real provider prompt / Graph probe / SSRF-guarded POST), unsaved overrides, blank secret=saved, portal secret overrides stripped|settings-email-own mocks|Done|
+|SE-06|Configs editable AI/appearance/support/gift/cap/rate/routes/channels/notifications/platform defaults via sections; secrets never returned|settings-email-own|Done|
+|SE-07|Own client seed idempotent: stable clientID webcraft-chatbot, admin-only no licence key, domains chatbot.webcraft.com.bd+localhost, seeded README-truth knowledge (no invented pricing), knowledge-only, lead capture, Owner Console settings like any client; startup seed + owner endpoint|settings-email-own|Done|
+|SE-08|Own chat flow answers on own domain + localhost, wrong domain 403 DOMAIN_NOT_ALLOWED; insider/outsider licence key still mandatory, wizard admin-only refused|settings-email-own|Done|
+|SE-09|README full installation step-by-step (deploy/db/env/Dokploy/domains, owner hash login, insider/outsider create, script/npm/SDK/CLI/generic REST/knowledge-only, routes preset/custom, memory, settings/email test, FB/WA, portal preset, own-site, troubleshooting codes) + env sync 191 + API-CONTRACT|inspect+env script|Done|
+Licence keys added in settings/email/own round: none.

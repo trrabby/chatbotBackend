@@ -43,6 +43,14 @@ router.get("/settings-registry/draft", PortalController.registryDraft);
 router.put("/settings-registry/draft", requirePortalRole("staff"), PortalController.saveRegistryDraft);
 router.post("/settings-registry/draft", requirePortalRole("staff"), PortalController.saveRegistryDraft);
 router.delete("/settings-registry/draft", requirePortalRole("staff"), PortalController.clearRegistryDraft);
+router.get("/settings-registry/sections/:section", PortalController.settingsSection);
+router.put("/settings-registry/sections/:section", requirePortalRole("staff"), PortalController.updateSettingsSection);
+router.patch("/settings-registry/sections/:section", requirePortalRole("staff"), PortalController.updateSettingsSection);
+router.post("/settings-registry/sections/:section/reset", requirePortalRole("staff"), PortalController.resetSettingsSection);
+router.post("/settings-registry/test-email", requirePortalRole("staff"), PortalController.testEmail);
+router.post("/settings-registry/test-ai", requirePortalRole("staff"), PortalController.testAi);
+router.post("/settings-registry/test-channel", requirePortalRole("staff"), PortalController.testChannel);
+router.post("/settings-registry/test-webhook", requirePortalRole("staff"), PortalController.testWebhook);
 router.get("/memory/storage", PortalController.memoryStorage);
 router.get("/install-snippet", PortalController.installSnippet);
 router.post("/test-bot", PortalController.testBot); // read-only simulation: viewer allowed

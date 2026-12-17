@@ -47,7 +47,28 @@ router.patch("/clients/:id/settings-registry", OwnerUpdateController.updateClien
 router.get("/clients/:id/settings-registry/draft", OwnerUpdateController.getClientDraft);
 router.put("/clients/:id/settings-registry/draft", OwnerUpdateController.saveClientDraft);
 router.post("/clients/:id/settings-registry/draft", OwnerUpdateController.saveClientDraft);
-router.delete("/clients/:id/settings-registry/draft", OwnerUpdateController.clearClientDraft); // GET /api/dev/audit[?clientKey&limit] — unfiltered owner audit (memory-only view: /api/dev/memory/audit)
+router.delete("/clients/:id/settings-registry/draft", OwnerUpdateController.clearClientDraft);
+// Settings/email round: per-section load/save/reset + classified tests + own client
+router.get("/settings-registry/sections/:section", OwnerUpdateController.getSection);
+router.put("/settings-registry/sections/:section", OwnerUpdateController.updateSection);
+router.patch("/settings-registry/sections/:section", OwnerUpdateController.updateSection);
+router.post("/settings-registry/sections/:section/reset", OwnerUpdateController.resetSection);
+router.post("/settings-registry/reset", OwnerUpdateController.resetRegistry);
+router.post("/settings-registry/test-email", OwnerUpdateController.testEmail);
+router.post("/settings-registry/test-ai", OwnerUpdateController.testAi);
+router.post("/settings-registry/test-webhook", OwnerUpdateController.testWebhook);
+router.get("/settings-registry/email-status", OwnerUpdateController.emailStatus);
+router.get("/clients/:id/settings-registry/sections/:section", OwnerUpdateController.getClientSection);
+router.put("/clients/:id/settings-registry/sections/:section", OwnerUpdateController.updateClientSection);
+router.patch("/clients/:id/settings-registry/sections/:section", OwnerUpdateController.updateClientSection);
+router.post("/clients/:id/settings-registry/sections/:section/reset", OwnerUpdateController.resetClientSection);
+router.post("/clients/:id/settings-registry/test-email", OwnerUpdateController.testClientEmail);
+router.post("/clients/:id/settings-registry/test-ai", OwnerUpdateController.testClientAi);
+router.post("/clients/:id/settings-registry/test-channel", OwnerUpdateController.testClientChannel);
+router.post("/clients/:id/settings-registry/test-webhook", OwnerUpdateController.testClientWebhook);
+router.get("/own-client", OwnerUpdateController.ownClient);
+router.post("/own-client/seed", OwnerUpdateController.seedOwnClient);
+ // GET /api/dev/audit[?clientKey&limit] — unfiltered owner audit (memory-only view: /api/dev/memory/audit)
 export const DeveloperRoutes = router;
 
 /** GET /api/admin/settings/catalog — labels, groups and control types for the settings page. Guarded by the normal admin guard

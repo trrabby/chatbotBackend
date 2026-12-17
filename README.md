@@ -216,7 +216,8 @@ Prices/stock/dates are always read live and quoted verbatim.
 ## Technologies
 
 TypeScript · Node.js ≥ 22 · Express 5 · Prisma 6.7 · PostgreSQL ·
-React 19 (widget build) · esbuild (widget bundle) · Zod · Multer.
+React 19 (widget build) · esbuild (widget bundle) · Zod · Multer ·
+Nodemailer (platform SMTP).
 No pgvector, no Redis, no paid add-ons required: embeddings use the
 already-configured AI key (Gemini free tier / OpenAI-compatible) or the
 built-in local TF-IDF matcher.
@@ -244,8 +245,9 @@ a *missing* `LICENSE_MODE` also behaves as open, so always set it).
 
 ## Scripts
 
-Database scripts use generic names (no prefix). There is no
-seed script — this project has no seed file.
+Database scripts use generic names (no prefix). There is no seed
+script — the platform's own chatbot client seeds itself idempotently at
+backend startup (see Full installation, Step 13).
 
 | Script | Command | Purpose |
 |---|---|---|
@@ -305,6 +307,268 @@ credentials are never shared with AI.
   `widget/` changes and commit `public/embed/`.
 - Frontend `NEXT_PUBLIC_*` values bake in at build time: after changing
   them, rebuild/redeploy that frontend or the widget will not appear.
+
+## Full installation — step by step (easy words)
+
+This is the complete process, in order. Two parts: **backend** (this repo,
+`trrabby/chatbotBackend`, port **5500**) and **frontend**
+(`trrabby/chatbotFrontend`, port **3500** — public home, Owner Console
+`/owner`, Client Portal `/portal`). Database is PostgreSQL on port **5501**.
+Project serial 6: backend 5500, database 5501, frontend 3500 — do not change
+these ports.
+
+### Step 1 — Create the database
+
+1. In Dokploy (or your PostgreSQL server) create a PostgreSQL database,
+   e.g. name `chatbot`, with a strong password. Expose/map it on port
+   **5501** if your setup uses host ports.
+2. Note the connection string:
+   `postgresql://<user>:<password>@<host>:5501/chatbot?schema=public`
+   Inside Dokploy the host is usually the database service name, not
+   `localhost`.
+
+### Step 2 — Deploy the backend (Dokploy)
+
+1. Create an application from the private GitHub repo
+   `trrabby/chatbotBackend`, branch `main`. (You connect GitHub yourself;
+   never share Hostinger/Dokploy credentials with anyone.)
+2. Build command: `npm run build`
+   (= `prisma generate && prisma migrate deploy && tsc` — every deploy
+   applies new database migrations automatically, so `DATABASE_URL` must be
+   available **at build time**, not only at runtime).
+3. Start command: `npm start`. Port: **5500**.
+4. Set the mandatory env (Step 3), then deploy.
+5. Check: open `https://chatbotapi.webcraft.com.bd/` — it must answer plain
+   text `Chatbot backend server is running at port 5500` (no HTML — that is
+   correct). Then `GET /api/health` must be OK (database reachable), and the
+   startup log must end with the platform diagnostics / READY lines.
+
+### Step 3 — Mandatory env (backend)
+
+Only these are mandatory in production. Everything else is set later from
+Settings / the portal, or is an optional fallback (full table: ENV KEYS).
+
+| Key | Value | Why |
+|---|---|---|
+| `PORT` | `5500` | Backend port (serial 6). |
+| `NODE_ENV` | `production` | Turns on production guards. |
+| `DATABASE_URL` | `postgresql://…:5501/chatbot?schema=public` | The database from Step 1. Needed at build + runtime. |
+| `LICENSE_MODE` | `enforce` | Licence enforcement on. Missing = open — never leave it unset live. |
+| `DEV_USERNAME` | your owner username | Owner Console login name. |
+| `DEV_PASSWORD_HASH` | output of `npm run hash-password` (colon form) | Owner password, hashed. See Step 5. |
+| `DEV_TOKEN_SECRET` | long random string | Signs Owner Console sessions. |
+| `SETTINGS_ENCRYPTION_KEY` | 64 hex chars or long random secret | Encrypts stored secrets (SMTP password, AI keys, channel tokens). Back it up separately; changing it later makes old secrets unreadable. |
+| `BACKEND_PUBLIC_URL` | `https://chatbotapi.webcraft.com.bd` | This API's public address (install snippets, widget). |
+| `FRONTEND_URL` | `https://chatbot.webcraft.com.bd` | The interface address (home/owner/portal). |
+
+Do **not** set a global licence key — there is none. `WEBCRAFT_LICENSE_KEY`
+is a deprecated legacy fallback: leave it unset. `CHATBOT_ADMIN_KEY` is an
+optional server service key only; the Owner Console and portal work without
+it. Env changes do nothing until you **redeploy**.
+
+### Step 4 — Domains
+
+1. `chatbotapi.webcraft.com.bd` → backend application (port 5500).
+2. `chatbot.webcraft.com.bd` → frontend application (port 3500).
+3. Both HTTPS. The pair must match `BACKEND_PUBLIC_URL` + `FRONTEND_URL`
+   above — API domain in the frontend variable (or the reverse) is the most
+   common setup mistake; the startup log warns about it.
+
+### Step 5 — Owner first login
+
+1. On your computer, in this repo: `npm run hash-password`, type the owner
+   password, copy the printed **colon form**
+   `DEV_PASSWORD_HASH=scrypt:<salt>:<hash>`.
+   - Why colon form? Dokploy/compose treats `$` as variable interpolation,
+     so a `scrypt$…$…` hash arrives mangled and no password ever matches.
+     The colon form has no `$`. (Quick alternative for first login only:
+     set plain `DEV_PASSWORD`, sign in, then replace it with the hash and
+     remove `DEV_PASSWORD`.)
+2. Set `DEV_USERNAME` + `DEV_PASSWORD_HASH` + `DEV_TOKEN_SECRET` in Dokploy,
+   redeploy the backend.
+3. Deploy the frontend with `NEXT_PUBLIC_CHATBOT_API_URL=https://chatbotapi.webcraft.com.bd/api`
+   set **before** its build (`NEXT_PUBLIC_*` values bake in at build time —
+   changing them later needs a frontend rebuild, or login says
+   "failed to fetch").
+4. Open `https://chatbot.webcraft.com.bd/owner` and sign in. Login errors
+   name the exact problem (`DEV_USERNAME_MISMATCH`,
+   `DEV_PASSWORD_MISMATCH`, `DEV_HASH_FORMAT_INVALID`) — fix that one thing
+   and redeploy.
+
+### Step 6 — Platform settings (once)
+
+In Owner Console → Settings (platform scope), fill each section and press
+**Test** where offered. No raw JSON anywhere; secrets are set-not-shown
+(blank = keep the saved one):
+
+- **AI engine** — provider, model, API key, base URL → **Test AI** (real
+  prompt to the provider; errors say auth / model / quota / timeout).
+- **Email / SMTP** — host, port (587 = secure OFF, 465 = secure ON),
+  username, password (Gmail = app password), From name/email, Reply-To →
+  **Test email** (real send) or verify-only. Errors say auth / host / port /
+  TLS / timeout in plain words.
+- **Appearance, support, gift, channels, limits & defaults** — platform
+  defaults every new client inherits (default monthly cap, rate limit,
+  default features).
+- Every section has **Save**, reload, and **Reset** (back to defaults).
+
+### Step 7 — Create a client (insider or outsider)
+
+Owner Console → Clients → Create. The wizard asks: name, business type,
+mode, licence key, domain, features, monthly cap, rate limit, owner
+email/username + preset password.
+
+- **Insider** (embedded): chatbot is a feature inside a product project
+  (Elite Store / School / Apartment). Licence key = **that parent project's
+  licence key**. No separate chatbot project in WebCraft.
+- **Outsider** (standalone): chatbot sold as its own product. Licence key =
+  the **new licence key issued in WebCraft** for the chatbot project.
+- Licence key is **mandatory** for both, stored hashed, never shown again.
+  (Only exception: this platform's own site client — Step 12.)
+- **Domain is mandatory** — the chatbot only answers on that domain; a
+  copied client ID on another site is refused (`DOMAIN_NOT_ALLOWED`).
+- On submit you get: the public **clientID** (goes in the website, not a
+  secret), a **client secret shown once** (server-to-server only — save it
+  then; rotate/revoke anytime), the **install snippet**, and the portal
+  invite / preset-password user.
+- WebCraft pushes later apply only status/billing/expiry/suspend. Features,
+  cap, rate and domain are yours in the Owner Console and are never
+  overwritten by a push.
+
+### Step 8 — Install on the client's website (pick one)
+
+- **Script (any website, easiest):** paste the install snippet before
+  `</body>`:
+  `<script src="https://chatbotapi.webcraft.com.bd/embed/widget.js" data-client-key="<clientID>" async></script>`
+  The widget is always served by the chatbot, so fixes reach every site on
+  chatbot deploy — never copy widget code into a client site.
+- **npm / React / Next.js:** `npm install @webcraft/chatbot-widget`, set
+  `NEXT_PUBLIC_CHATBOT_API_URL=https://chatbotapi.webcraft.com.bd/api` and
+  `NEXT_PUBLIC_CHATBOT_KEY=<clientID>` **before building**, render the
+  component once in the public layout. See `packages/chatbot-widget/README.md`.
+- **CLI:** `chatbot init ./my-shop --framework next --client-key <clientID> --api-url https://chatbotapi.webcraft.com.bd/api`
+  scaffolds the install; `chatbot ping https://chatbotapi.webcraft.com.bd --client-key <clientID>`
+  verifies health + licence. See `packages/chatbot-cli/README.md`.
+- **Server SDK:** `@webcraft/chatbot-server` for server-side chat, portal
+  SSO and WebCraft provision/licence/report calls. Licence key and SSO
+  secret stay server-only. See `packages/chatbot-server/README.md`.
+- **Generic REST:** non-shop businesses connect any REST API by
+  configuration (Step 9) — nothing is hardcoded per client.
+- **Knowledge-only:** no backend at all; the bot answers from knowledge /
+  memory only (Step 10). Good for brochure sites, schools, services.
+
+### Step 9 — Connector routes (preset or custom)
+
+Owner Console (or portal) → client → Connector routes:
+
+1. Pick a preset: **elite-store** (full verified Elite Store catalog —
+   products, categories, flash sales, orders, reviews, site settings…;
+   admin/secret modules are listed as disabled with reasons and are never
+   called), **generic-rest**, **knowledge-only**, or **custom**.
+2. Set backend base URL + website URL. For elite-store, paths already
+   include `/api` — give the origin only.
+3. Adjust individual routes if needed: path, method, enabled on/off, auth
+   header name + secret (set-not-shown, encrypted), field mapping (which
+   JSON field is title/price/stock…).
+4. **Test route** before saving trust: enabled GET routes really run
+   (SSRF-guarded, timeout, sample shown); non-GET or disabled routes are
+   dry-run only and never executed.
+
+### Step 10 — Memory / knowledge
+
+- **Manual:** add entries (title, body, category, language, publish) in the
+  portal or Owner Console. File upload TXT/MD/PDF/DOCX also works.
+- **Website memory:** point it at the client's own website (domain must be
+  the approved domain). It reads pages + defined product/category routes
+  into memory; price/stock in memory is only a dated snapshot — live values
+  are always re-fetched before answering. Schedule automatic refresh, or
+  run manually; delete by source/domain/run anytime.
+- **Storage view** shows real totals (entries, chunks, approx size, by
+  source/status) — check it after a fetch to confirm memory really landed.
+- Unanswered questions appear in the portal; one click turns one into
+  knowledge.
+
+### Step 11 — Channels: Facebook + WhatsApp
+
+- **Facebook:** set `FB_APP_ID` / `FB_APP_SECRET` / `FB_OAUTH_REDIRECT_URI`
+  + `FB_WEBHOOK_VERIFY_TOKEN` on the backend, register the redirect URI and
+  webhook (`https://chatbotapi.webcraft.com.bd/api/channels/facebook/webhook`)
+  in the Meta app, then per client: portal → **Connect Facebook Page**
+  (OAuth). Gated by the `chatbotMessenger` licence feature. Detail:
+  `FB-SETUP.md`.
+- **WhatsApp:** per client save phone_number_id + access token in the
+  portal (encrypted); webhook
+  `https://chatbotapi.webcraft.com.bd/api/channels/whatsapp/webhook`
+  (verify token `WHATSAPP_VERIFY_TOKEN`, secret `WHATSAPP_APP_SECRET`).
+  Gated by the `whatsappChannel` licence feature; template sends respect
+  the 24-hour window.
+- **Test channel** in Settings proves the stored token really works
+  (identity probe) — `CHANNEL_NOT_CONNECTED` / `CHANNEL_TOKEN_INVALID`
+  tell you exactly what to fix.
+- Client notification emails (lead/alert/invite inboxes + on/off toggles +
+  subject templates) live in client Settings → Email; platform SMTP from
+  Step 6 sends them. **Test email** per client sends to that client's inbox.
+
+### Step 12 — Client portal (preset password, no email needed)
+
+1. Owner creates the portal user: email **and/or** username + name + a
+   preset default password (a suggestion like `Elite@17Dec26` is offered —
+   edit it, then tell the client verbally). No email dependency.
+2. First login (email or username) forces a password change; until changed,
+   portal APIs answer `MUST_CHANGE_PASSWORD`.
+3. Invite link by email remains optional (sent automatically when SMTP is
+   configured and invite emails are on).
+4. Roles: owner > staff > viewer. Licence is read-only in the portal;
+   secrets are owner-managed and never shown in the portal.
+
+### Step 13 — This platform's own chatbot (no licence key)
+
+`chatbot.webcraft.com.bd` runs its own chatbot like any client — same
+widget, memory, lead capture and Owner Console settings — as an
+**admin-only** client with **no licence key** (WebCraft's own site; nobody
+to bill). It seeds itself idempotently at backend startup
+(`CHATBOT_OWN_CLIENT_SEED=false` disables; owner can re-run
+`POST /api/dev/own-client/seed`):
+
+- Stable public clientID: **`webcraft-chatbot`**
+  (`CHATBOT_OWN_CLIENT_KEY` overrides only before first seed).
+- Domains: `chatbot.webcraft.com.bd` + `localhost` / `127.0.0.1` for dev
+  (extra via `CHATBOT_OWN_CLIENT_DOMAINS`).
+- Seeded knowledge about the chatbot product/process/FAQ (README truth
+  only, no invented pricing), knowledge-only connector, lead capture on,
+  Bengali-first greeting/colour defaults — all editable afterwards in the
+  Owner Console like any client; re-seeding never overwrites owner edits.
+- Frontend embed: script snippet with `data-client-key="webcraft-chatbot"`
+  (or `NEXT_PUBLIC_CHATBOT_KEY=webcraft-chatbot`).
+
+Every **other** client still requires a licence key at create — the wizard
+is unchanged; admin-only is not a wizard mode.
+
+### Troubleshooting (meaningful errors)
+
+Every error is `{success:false, code, message, messageBn}` — read the code:
+
+| Code / symptom | Meaning → fix |
+|---|---|
+| Login "failed to fetch" | Frontend built without/with wrong `NEXT_PUBLIC_CHATBOT_API_URL`, or CORS. Set it to `https://chatbotapi.webcraft.com.bd/api` **before** frontend build, rebuild frontend. |
+| `DEV_USERNAME_MISMATCH` / `DEV_PASSWORD_MISMATCH` / `DEV_HASH_FORMAT_INVALID` | Owner env wrong or `$`-mangled hash → use colon-form hash (Step 5), redeploy backend. |
+| `LICENCE_KEY_REQUIRED` | Insider needs the parent project key; outsider needs the new WebCraft key. |
+| `DOMAIN_REQUIRED` / `DOMAIN_INVALID` | Client domain missing/not a domain — the bot only answers on approved domains. |
+| `DOMAIN_NOT_ALLOWED` (403) | Widget clientID used on a non-approved site → add the domain to the client, or remove the copied snippet. |
+| `RATE_LIMIT_EXCEEDED` (429) | Per-client rate limit hit → raise it in Owner Console if real traffic. |
+| `SETTINGS_SITE_MASTER` (403) | Site client's settings live on the site → log in to that site as ADMIN/SUPER_ADMIN, or edit in site Settings → Chatbot. |
+| `SETTINGS_VALUE_INVALID` | A form value is wrong (port, email, colour…) — message names the field. |
+| `SMTP_NOT_CONFIGURED` / `SMTP_DISABLED` | Fill Settings → Email / SMTP (host/port/From) and switch sending on. |
+| `SMTP_AUTH_FAILED` | Wrong SMTP username/password (Gmail: use an app password). |
+| `SMTP_HOST_NOT_FOUND` / `SMTP_PORT_CLOSED` / `SMTP_TIMEOUT` | Host spelling / port or firewall / server not answering. 587 = secure OFF, 465 = secure ON. |
+| `SMTP_TLS_FAILED` | Secure toggle does not match the port (465 ON, 587 OFF). |
+| `SMTP_RECIPIENT_REJECTED` | From address must usually match the SMTP account; check recipient too. |
+| `AI_NOT_CONFIGURED` / `AI_AUTH_FAILED` / `AI_MODEL_NOT_FOUND` / `AI_RATE_LIMITED` | Set/fix AI key, model name for that provider, or provider quota. Use **Test AI**. |
+| `CHANNEL_NOT_CONNECTED` / `CHANNEL_TOKEN_INVALID` | Connect the Page/WhatsApp first, or reconnect (token expired/revoked). |
+| `WEBHOOK_URL_INVALID` / `WEBHOOK_SSRF_BLOCKED` / `WEBHOOK_HTTP_ERROR` / `WEBHOOK_TIMEOUT` | Webhook URL wrong, private/internal address refused, endpoint returned an error, or did not answer. |
+| `MUST_CHANGE_PASSWORD` | Portal user must change the preset password first. |
+| Widget not showing | Check licence features (`chatbot` on), cap not exhausted, domain approved, frontend rebuilt after `NEXT_PUBLIC_*` change. |
+| Health 503 | Database unreachable → check `DATABASE_URL` (host/port 5501/credentials) in Dokploy. |
 
 ## Public home
 
@@ -608,6 +872,43 @@ owner cap/rate/routes stay editable). Draft autosave
 `20261220000000_owner_update_portal_routes` is additive.
 **Licence keys added: none.**
 
+**Settings sections + email + tests (17 Dec 2026).** Settings are grouped
+into form sections — `ai`, `appearance`, `support`, `gift`, `channels`,
+`connection`, `limits`, `connector`, `email`, `advanced` — each with
+load/save/**reset** per section (owner:
+`GET|PUT /api/dev/settings-registry/sections/:section?scope=platform|client`,
+`POST …/sections/:section/reset`, `POST /api/dev/settings-registry/reset`
+by section or keys, per-client under `/api/dev/clients/:id/…`; portal:
+same paths under `/api/portal/settings-registry/…`, non-secret only).
+Registry entries carry `section` + `defaultValue`; values are validated
+(port, email, colour, select, URL, fees) with classified
+`SETTINGS_VALUE_INVALID` — no raw JSON needed. **Platform SMTP** lives in
+the platform `email` section (`smtp_enabled/host/port/secure/user/password`
+secret encrypted set-not-shown/`from_name/from_email/reply_to`; `SMTP_*`
+env is fallback only). Per-client **notification emails**
+(`client_notification_email`, `client_lead_notification_email`,
+`client_alert_email`) + invite/lead/alert toggles and subject templates
+(platform defaults, client override). Invite emails send on invite
+creation, lead emails on a genuinely new lead; toggles off = honestly
+skipped (`EMAIL_TOGGLE_OFF`), failures audited, never faked.
+**Classified tests** (real attempts, `{ok, code, message, messageBn,
+latencyMs}`): `POST …/settings-registry/test-email` (send or `verifyOnly`;
+auth/host/port/TLS/timeout/recipient codes), `test-ai` (provider prompt;
+auth/model/quota/timeout), `test-channel` (Graph identity probe),
+`test-webhook` (SSRF-guarded POST). Unsaved form values may be passed as
+`values` overrides; blank secret = use saved. Portal tests strip secret
+overrides. `GET /api/dev/settings-registry/email-status` shows SMTP
+configured/missing + routing, never the password.
+
+**Platform's own chatbot client.** Admin-only, **no licence key**, stable
+public clientID **`webcraft-chatbot`**, domains
+`chatbot.webcraft.com.bd` + localhost dev, seeded README-truth knowledge
+(product/process/FAQ, no invented pricing), knowledge-only connector,
+lead capture on; idempotent startup seed + `GET /api/dev/own-client`,
+`POST /api/dev/own-client/seed` (owner). Managed in the Owner Console like
+any client. Other clients unchanged: licence key mandatory, wizard
+admin-only refused. **Licence keys added in this round: none.**
+
 ## Install (website widget)
 
 Any one method; the widget itself is always served by the chatbot, so
@@ -727,7 +1028,7 @@ internals (original error is logged server-side). Licence-sync errors keep
 ## ENV KEYS (complete)
 
 Every key in `.env.example` appears in the tables below and vice versa
-(174 keys, verified by script — re-verified 17 Dec 2026 CORS/auth audit; `CORS_ORIGINS` added then, no licence keys). "Conditional" =
+(191 keys, verified by script — re-verified 17 Dec 2026 settings/email + own-client round; SMTP_*/WEBHOOK_TEST_*/CHATBOT_OWN_CLIENT_* added then, no licence keys). "Conditional" =
 required only when that feature/mode is used. Placeholder examples only —
 never commit real values. The three pairings that cause most setup
 failures:
@@ -971,6 +1272,28 @@ failures:
 | `CHATBOT_SUPPORT_PHONE` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | Fallback human-contact phone. |
 | `CHATBOT_SUPPORT_WHATSAPP` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | Fallback human-contact WhatsApp number/link. |
 | `CHATBOT_SUPPORT_MESSENGER_URL` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | Fallback Messenger link. |
+
+
+### Email / SMTP + own client
+
+| Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
+|---|---|---|---|---|---|---|---|
+| `SMTP_ENABLED` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `true` | Fallback only — platform SMTP is set in Owner Console Settings → Email / SMTP; registry wins. false = sending off. |
+| `SMTP_HOST` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `(blank)` | Fallback SMTP host (e.g. smtp.gmail.com). Missing everywhere = SMTP_NOT_CONFIGURED. |
+| `SMTP_PORT` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `587` | Fallback port: 587 STARTTLS (secure off), 465 SSL (secure on). |
+| `SMTP_SECURE` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `(blank)` | Fallback secure toggle; blank = derived from port. |
+| `SMTP_USER` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `(blank)` | Fallback SMTP username (usually full email). |
+| `SMTP_PASSWORD` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Secret | `(blank)` | Fallback SMTP password (Gmail app password). Prefer Settings: encrypted, set-not-shown. |
+| `SMTP_FROM_NAME` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `WebCraft Chatbot` | Fallback From display name. |
+| `SMTP_FROM_EMAIL` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `(blank)` | Fallback From email; must usually match the SMTP account. |
+| `SMTP_REPLY_TO` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `(blank)` | Fallback Reply-To email. |
+| `SMTP_TIMEOUT_MS` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `15000` | SMTP connect/greeting/socket timeout. |
+| `SMTP_TLS_REJECT_UNAUTHORIZED` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `true` | false accepts invalid TLS certificates — never in production. |
+| `WEBHOOK_TEST_TIMEOUT_MS` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `10000` | Webhook test timeout. |
+| `WEBHOOK_TEST_ALLOW_PRIVATE` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `false` | true lets webhook tests call private/loopback — local dev only. |
+| `CHATBOT_OWN_CLIENT_KEY` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `webcraft-chatbot` | Stable public clientID of the platform's own chatbot; change only before first seed. |
+| `CHATBOT_OWN_CLIENT_DOMAINS` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `(blank)` | Extra own-client domains; chatbot.webcraft.com.bd + localhost always included. |
+| `CHATBOT_OWN_CLIENT_SEED` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `true` | false disables own-client startup seed (owner seed endpoint still works). |
 
 ## Security rules
 

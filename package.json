@@ -30,7 +30,8 @@
     "test:owner-model": "node tests/owner-model.mjs",
     "test:owner-audit": "node tests/owner-audit.mjs",
     "test:owner-update": "node tests/owner-update-17dec.mjs",
-    "test:elite-catalog": "node tests/elite-catalog.mjs"
+    "test:elite-catalog": "node tests/elite-catalog.mjs",
+    "test:settings-email": "node tests/settings-email-own.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",
@@ -38,6 +39,7 @@
     "dotenv": "^16.5.0",
     "express": "^5.1.0",
     "multer": "^2.5.0",
+    "nodemailer": "^7.0.13",
     "zod": "^3.24.3"
   },
   "devDependencies": {
@@ -45,13 +47,14 @@
     "@types/express": "^5.0.1",
     "@types/multer": "^2.3.0",
     "@types/node": "^22.15.3",
-    "prisma": "^6.7.0",
-    "tsx": "^4.19.4",
-    "typescript": "^5.8.3",
+    "@types/nodemailer": "^8.0.2",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
     "esbuild": "^0.25.0",
+    "prisma": "^6.7.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0"
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3"
   }
 }

@@ -304,6 +304,13 @@ export async function saveConnectorRoutes(clientKey: string, raw: any): Promise<
   return cfg;
 }
 
+export async function deleteConnectorRoutes(clientKey: string): Promise<void> {
+  const row: any = await db.clientConfig.findUnique({ where: { clientKey } }).catch(() => null);
+  if (!row) return;
+  const config = { ...((row.config && typeof row.config === "object") ? row.config : {}) };
+  delete config.connectorRoutes;
+  await db.clientConfig.update({ where: { clientKey }, data: { config } });
+}
 export async function applyConnectorPreset(clientKey: string, presetRaw: string, urls: { backendBaseUrl?: string; websiteUrl?: string } = {}): Promise<ConnectorRoutesConfig> {
   const preset = String(presetRaw || "").toLowerCase();
   if (!(CONNECTOR_PRESETS as readonly string[]).includes(preset))

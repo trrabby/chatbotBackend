@@ -23,7 +23,7 @@ import { ClassifiedError } from "../../../shared/errors";
 import { audit } from "../Platform/platform.audit";
 import { decryptSecret, encryptSecret, isEncrypted } from "../Platform/platform.crypto";
 import {
-  connectorRoutesView, loadConnectorRoutes, saveConnectorRoutes,
+  connectorRoutesView, deleteConnectorRoutes, loadConnectorRoutes, saveConnectorRoutes,
 } from "../Connector/connector.routes-config";
 import { SETTING_KEYS } from "./settings.keys";
 import { SettingsService, invalidateSettingsCache } from "./settings.service";
@@ -37,8 +37,10 @@ const db = prisma as any;
 export type RegistryScope = "platform" | "client";
 export interface RegistryEntryDef {
   key: string; label: string; group: string;
-  type: "boolean" | "text" | "textarea" | "color" | "select" | "secret" | "number" | "json";
+  type: "boolean" | "text" | "textarea" | "color" | "select" | "secret" | "number" | "json" | "email";
   scopes: RegistryScope[]; secret: boolean; help: string;
+  /** Value shown/applied when nothing is saved (e.g. email toggles default ON). */
+  defaultValue?: unknown;
   options?: { value: string; label: string }[];
 }
 const metaOf = new Map(SETTINGS_CATALOG.map((m) => [m.key, m]));
@@ -63,12 +65,76 @@ export const REGISTRY_ENTRIES: RegistryEntryDef[] = [
   { key: "client_monthly_cap", label: "Monthly message cap", group: "Client limits", type: "number", scopes: ["client"], secret: false, help: "This client's monthly cap. Blank = unlimited. Owner-managed; WebCraft push never overwrites it." },
   { key: "client_rate_limit_per_min", label: "Rate limit (per minute)", group: "Client limits", type: "number", scopes: ["client"], secret: false, help: "This client's public-widget rate limit. Blank = server default." },
   { key: "connector_routes", label: "Connector route definitions", group: "Connector", type: "json", scopes: ["client"], secret: false, help: "Per-client backend/website routes, presets, field mapping (auth secret set-not-shown). See connector-routes API." },
+  // ── Email / SMTP (platform) + notifications (platform defaults, client override) ──
+  { key: "smtp_enabled", label: "Send email (SMTP)", group: "Email / SMTP", type: "boolean", scopes: ["platform"], secret: false, defaultValue: true, help: "Master switch for invite / lead / alert / test emails." },
+  { key: "smtp_host", label: "SMTP host", group: "Email / SMTP", type: "text", scopes: ["platform"], secret: false, help: "e.g. smtp.gmail.com, mail.yourdomain.com." },
+  { key: "smtp_port", label: "SMTP port", group: "Email / SMTP", type: "number", scopes: ["platform"], secret: false, defaultValue: 587, help: "587 = STARTTLS (secure OFF), 465 = SSL (secure ON)." },
+  { key: "smtp_secure", label: "Secure (SSL)", group: "Email / SMTP", type: "boolean", scopes: ["platform"], secret: false, help: "ON for port 465, OFF for port 587 (STARTTLS). Blank = derived from the port." },
+  { key: "smtp_user", label: "SMTP username", group: "Email / SMTP", type: "text", scopes: ["platform"], secret: false, help: "Usually the full email address." },
+  { key: "smtp_password", label: "SMTP password", group: "Email / SMTP", type: "secret", scopes: ["platform"], secret: true, help: "Encrypted at rest, never shown. Leave blank to keep the saved password; Gmail needs an app password." },
+  { key: "smtp_from_name", label: "From name", group: "Email / SMTP", type: "text", scopes: ["platform"], secret: false, help: "Sender display name, e.g. WebCraft Chatbot." },
+  { key: "smtp_from_email", label: "From email", group: "Email / SMTP", type: "email", scopes: ["platform"], secret: false, help: "Sender address; most providers require it to match the SMTP account." },
+  { key: "smtp_reply_to", label: "Reply-To email", group: "Email / SMTP", type: "email", scopes: ["platform"], secret: false, help: "Optional. Replies go here instead of the From address." },
+  { key: "client_notification_email", label: "Notification email", group: "Notifications", type: "email", scopes: ["client"], secret: false, help: "This client's main inbox for chatbot notifications." },
+  { key: "client_lead_notification_email", label: "Lead notification email", group: "Notifications", type: "email", scopes: ["client"], secret: false, help: "New-lead emails go here. Blank = notification email, then support email." },
+  { key: "client_alert_email", label: "Alert email", group: "Notifications", type: "email", scopes: ["client"], secret: false, help: "Alert emails go here. Blank = notification email, then support email." },
+  { key: "email_invite_enabled", label: "Invite emails", group: "Notifications", type: "boolean", scopes: ["platform", "client"], secret: false, defaultValue: true, help: "Email portal invites when an invite link is created." },
+  { key: "email_lead_enabled", label: "Lead emails", group: "Notifications", type: "boolean", scopes: ["platform", "client"], secret: false, defaultValue: true, help: "Email the client when a new lead arrives in chat." },
+  { key: "email_alert_enabled", label: "Alert emails", group: "Notifications", type: "boolean", scopes: ["platform", "client"], secret: false, defaultValue: true, help: "Email operational alerts for this client/platform." },
+  { key: "email_invite_subject", label: "Invite email subject", group: "Notifications", type: "text", scopes: ["platform", "client"], secret: false, help: "Optional template. Placeholders: {{clientName}} {{name}}." },
+  { key: "email_lead_subject", label: "Lead email subject", group: "Notifications", type: "text", scopes: ["platform", "client"], secret: false, help: "Optional template. Placeholders: {{clientName}} {{name}} {{phone}}." },
+  { key: "email_alert_subject", label: "Alert email subject", group: "Notifications", type: "text", scopes: ["platform", "client"], secret: false, help: "Optional template. Placeholders: {{clientName}} {{headline}}." },
 ] as RegistryEntryDef[];
 const REGISTRY_DEDUPED = REGISTRY_ENTRIES.filter((e, i, arr) => arr.findIndex((x) => x.key === e.key) === i);
 REGISTRY_ENTRIES.length = 0; REGISTRY_ENTRIES.push(...REGISTRY_DEDUPED);
 const byKey = new Map(REGISTRY_ENTRIES.map((e) => [e.key, e]));
 const CHATBOT_KEY_SET = new Set(SETTING_KEYS.map((d) => d.key));
 const DRAFT_KEY = "__registry_draft";
+/** Form sections (no raw JSON): each section = registry groups, save/load/
+ *  reset/test per section. Entry.section is derived from its group. */
+export interface SettingsSectionDef { id: string; label: string; description: string; groups: string[]; scopes: RegistryScope[]; test?: string }
+export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
+  { id: "ai", label: "AI engine", description: "Provider, model and API key (secret, set-not-shown).", groups: ["AI engine"], scopes: ["platform", "client"], test: "ai" },
+  { id: "appearance", label: "Appearance & behaviour", description: "Title, greeting, colour, language, menu and lead-capture switches.", groups: ["Appearance", "Behaviour"], scopes: ["platform", "client"] },
+  { id: "support", label: "Support contacts", description: "Human-contact email, phone, WhatsApp and Messenger shown to customers.", groups: ["Support contacts"], scopes: ["platform", "client"] },
+  { id: "gift", label: "Gift pricing", description: "Gift ordering switch and wrap fees quoted in chat.", groups: ["Gift pricing"], scopes: ["platform", "client"] },
+  { id: "channels", label: "Channels", description: "Facebook Messenger / WhatsApp reply toggles.", groups: ["Channels"], scopes: ["platform", "client"], test: "channel" },
+  { id: "connection", label: "Connection", description: "Chatbot backend URL the widget talks to.", groups: ["Connection"], scopes: ["platform", "client"] },
+  { id: "limits", label: "Limits & defaults", description: "Monthly cap, rate limit and new-client defaults.", groups: ["Client limits", "Defaults"], scopes: ["platform", "client"] },
+  { id: "connector", label: "Connector routes", description: "Per-client backend/website route definitions and field mapping.", groups: ["Connector"], scopes: ["client"], test: "webhook" },
+  { id: "email", label: "Email / SMTP & notifications", description: "Platform SMTP server plus invite/lead/alert notification emails and toggles.", groups: ["Email / SMTP", "Notifications"], scopes: ["platform", "client"], test: "email" },
+  { id: "advanced", label: "Advanced", description: "Anything not covered by the sections above.", groups: ["Advanced"], scopes: ["platform", "client"] },
+];
+export const sectionOfEntry = (def: RegistryEntryDef): string =>
+  SETTINGS_SECTIONS.find((sec) => sec.groups.includes(def.group))?.id || "advanced";
+export const sectionDef = (id: string): SettingsSectionDef | undefined =>
+  SETTINGS_SECTIONS.find((sec) => sec.id === String(id || "").toLowerCase());
+export const entriesForSection = (scope: RegistryScope, sectionId: string): RegistryEntryDef[] =>
+  REGISTRY_ENTRIES.filter((e) => e.scopes.includes(scope) && sectionOfEntry(e) === sectionId);
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+/** Per-key value validation so forms never need raw JSON and bad values are
+ *  refused with a classified, key-named error instead of silently stored. */
+export function validateRegistryValues(values: Record<string, unknown>): void {
+  for (const [k, v] of Object.entries(values)) {
+    const def = byKey.get(k); if (!def) continue;
+    if (v === null || v === undefined || v === "") continue; // blank = clear/keep-secret
+    const bad = (why: string) => { throw new ClassifiedError(400, `${def.label} (${k}): ${why}`, "SETTINGS_VALUE_INVALID"); };
+    if (def.type === "email" || /(^|_)email$/.test(k)) { if (!EMAIL_RE.test(String(v).trim())) bad("enter a valid email address."); }
+    else if (k === "smtp_port") { const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 65535) bad("port must be a whole number 1–65535 (587 or 465)."); }
+    else if (def.type === "number") { const n = Number(v); if (!Number.isFinite(n) || n < 0) bad("enter a number from 0 up (blank = unlimited/default)."); }
+    else if (def.type === "boolean") { if (!(v === true || v === false || v === "true" || v === "false")) bad("must be on or off."); }
+    else if (def.type === "color") { if (!/^#[0-9a-fA-F]{3,8}$/.test(String(v).trim())) bad("enter a hex colour like #dc0050."); }
+    else if (def.type === "select" && def.options?.length) { if (!def.options.some((o) => o.value === String(v))) bad(`choose one of: ${def.options.map((o) => o.label).join(", ")}.`); }
+    else if (k === "chatbot_backend_url" || k === "chatbot_ai_base_url" || k === "chatbot_support_messenger_url") {
+      try { const u = new URL(String(v)); if (u.protocol !== "http:" && u.protocol !== "https:") bad("enter an http(s) URL."); }
+      catch (e: any) { if (e instanceof ClassifiedError) throw e; bad("enter a valid http(s) URL."); }
+    }
+    else if (/gift_wrap_.*_fee$/.test(k)) { const n = Number(String(v).replace(/[^0-9.]/g, "")); if (!Number.isFinite(n) || n < 0) bad("enter a fee amount (number)."); }
+    else if (k === "smtp_host") { if (/\s|:\/\//.test(String(v))) bad("host only, no scheme or spaces — e.g. smtp.gmail.com."); }
+  }
+}
+
 
 async function rowsFor(scopeKey: string): Promise<Record<string, string>> {
   const rows: any[] = await db.chatbotSetting.findMany({ where: { clientKey: scopeKey } }).catch(() => []);
@@ -125,6 +191,7 @@ export async function getSettingsRegistry(scope: RegistryScope, clientKey?: stri
       isSet = stored !== undefined && plainValue(stored) !== "";
       const raw = plainValue(stored);
       value = def.secret ? undefined
+        : stored === undefined && def.defaultValue !== undefined ? def.defaultValue
         : def.type === "boolean" ? raw === "true"
         : def.type === "number" ? (raw === "" ? null : Number(raw))
         : def.type === "json" ? (() => { try { return raw ? JSON.parse(raw) : null; } catch { return raw; } })()
@@ -134,7 +201,8 @@ export async function getSettingsRegistry(scope: RegistryScope, clientKey?: stri
     const siteLocked = scope === "client" && CHATBOT_KEY_SET.has(def.key) && connection && !connection.editable;
     const portalSecret = actor?.actorType === "portal" && def.secret;
     return {
-      key: def.key, label: def.label, group: def.group, type: def.type, scope,
+      key: def.key, label: def.label, group: def.group, section: sectionOfEntry(def), type: def.type, scope,
+      ...(def.defaultValue !== undefined ? { defaultValue: def.defaultValue } : {}),
       secret: def.secret, isSet, ...(def.secret ? {} : { value }),
       source, help: def.help, options: def.options,
       editable: !siteLocked && !portalSecret,
@@ -144,6 +212,10 @@ export async function getSettingsRegistry(scope: RegistryScope, clientKey?: stri
   });
   return {
     scope, clientKey: scope === "client" ? scopeKey : null,
+    sections: SETTINGS_SECTIONS.filter((sec) => sec.scopes.includes(scope)).map((sec) => ({
+      id: sec.id, label: sec.label, description: sec.description, test: sec.test || null,
+      keys: entries.filter((e: any) => e.section === sec.id).map((e: any) => e.key),
+    })).filter((sec) => sec.keys.length),
     connection: connection ? { master: connection.master, editable: connection.editable, saveTarget: connection.saveTarget, line: connection.line, howToEnable: connection.howToEnable } : null,
     entries,
   };
@@ -166,6 +238,7 @@ export async function updateSettingsRegistry(
     if (secretKeys.length)
       throw new ClassifiedError(403, `Secret settings cannot be changed from the portal: ${secretKeys.join(", ")}.`, "SETTINGS_SECRET_PORTAL_FORBIDDEN");
   }
+  validateRegistryValues(values);
   const chatbotValues: Record<string, unknown> = {};
   const extraValues: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(values)) (CHATBOT_KEY_SET.has(k) ? chatbotValues : extraValues)[k] = v;
@@ -208,6 +281,7 @@ export async function updateSettingsRegistry(
   }
   for (const [k, v] of Object.entries(extraValues)) {
     const def = byKey.get(k)!;
+    if (def.secret && (v === "" || v === null || v === undefined)) continue; // blank secret = keep (clear via reset)
     if (k === "connector_routes") {
       if (v && typeof v === "object") await saveConnectorRoutes(scopeKey, v);
       continue;
@@ -299,4 +373,97 @@ export async function clearRegistryDraft(scope: RegistryScope, clientKey?: strin
     }
   }
   return { cleared: true };
+}
+
+/* ── per-section load / save / reset (form-friendly, no raw JSON) ─────── */
+export async function getSettingsSection(scope: RegistryScope, clientKey: string | undefined, sectionId: string, actor?: RegistryActor) {
+  const sec = sectionDef(sectionId);
+  if (!sec || !sec.scopes.includes(scope))
+    throw new ClassifiedError(404, `Unknown ${scope}-scope settings section "${sectionId}". Sections: ${SETTINGS_SECTIONS.filter((x) => x.scopes.includes(scope)).map((x) => x.id).join(", ")}.`, "SETTINGS_SECTION_UNKNOWN");
+  const reg = await getSettingsRegistry(scope, clientKey, actor);
+  return { scope, clientKey: reg.clientKey, connection: reg.connection,
+    section: { id: sec.id, label: sec.label, description: sec.description, test: sec.test || null },
+    entries: reg.entries.filter((e: any) => e.section === sec.id) };
+}
+
+export async function updateSettingsSection(scope: RegistryScope, clientKey: string | undefined,
+  sectionId: string, values: Record<string, unknown>, actor: RegistryActor) {
+  const sec = sectionDef(sectionId);
+  if (!sec || !sec.scopes.includes(scope))
+    throw new ClassifiedError(404, `Unknown ${scope}-scope settings section "${sectionId}".`, "SETTINGS_SECTION_UNKNOWN");
+  const allowed = new Set(entriesForSection(scope, sec.id).map((e) => e.key));
+  const outside = Object.keys(values || {}).filter((k) => !allowed.has(k));
+  if (outside.length)
+    throw new ClassifiedError(400, `Key(s) not in the "${sec.id}" section: ${outside.join(", ")}.`, "SETTINGS_KEY_UNKNOWN");
+  await updateSettingsRegistry(scope, clientKey, values, actor);
+  return getSettingsSection(scope, clientKey, sec.id, actor);
+}
+
+/** Reset one section (or explicit keys) to defaults: deletes the saved rows
+ *  at THIS scope only (platform defaults / env / site values then apply).
+ *  Portal actors cannot clear secrets (skipped + reported). Site-master
+ *  chatbot_* keys refuse like a save does. */
+export async function resetSettingsSection(scope: RegistryScope, clientKey: string | undefined,
+  input: { section?: string; keys?: string[] }, actor: RegistryActor) {
+  if (scope === "platform" && actor.actorType === "portal")
+    throw new ClassifiedError(403, "Platform settings are owner-only.", "SETTINGS_PLATFORM_OWNER_ONLY");
+  const scopeKey = scope === "platform" ? "platform" : String(clientKey || "");
+  if (scope === "client" && !scopeKey) throw new ClassifiedError(400, "clientKey is required for client-scope settings.", "VALIDATION_ERROR");
+  let defs: RegistryEntryDef[];
+  if (input.keys?.length) {
+    defs = input.keys.map((k) => {
+      const def = byKey.get(k);
+      if (!def || !def.scopes.includes(scope))
+        throw new ClassifiedError(400, `Unknown ${scope}-scope setting key: ${k}.`, "SETTINGS_KEY_UNKNOWN");
+      return def;
+    });
+  } else {
+    const sec = sectionDef(String(input.section || ""));
+    if (!sec || !sec.scopes.includes(scope))
+      throw new ClassifiedError(404, `Unknown ${scope}-scope settings section "${input.section}". Sections: ${SETTINGS_SECTIONS.filter((x) => x.scopes.includes(scope)).map((x) => x.id).join(", ")}.`, "SETTINGS_SECTION_UNKNOWN");
+    defs = entriesForSection(scope, sec.id);
+  }
+  const chatbotDefs = defs.filter((d) => CHATBOT_KEY_SET.has(d.key));
+  if (scope === "client" && chatbotDefs.length) {
+    const connection = await getSettingsConnection(scopeKey, { shopJwt: actor.shopJwt || undefined, probe: false });
+    if (!connection.editable) {
+      void audit({ clientKey: scopeKey, actorType: actor.actorType as any, actorId: actor.actorId || null,
+        action: "settings.reset.refused.site-master", metadata: { keys: chatbotDefs.map((d) => d.key) }, ip: actor.ip || null });
+      throw new ClassifiedError(403, `${connection.line} ${connection.howToEnable || ""}`.trim(), "SETTINGS_SITE_MASTER");
+    }
+    if (connection.saveTarget === "site")
+      throw new ClassifiedError(403, "These settings live on the site (settings-master) — reset them in the site's Settings → Chatbot.", "SETTINGS_SITE_MASTER");
+  }
+  const resetKeys: string[] = []; const skippedSecretKeys: string[] = [];
+  for (const def of defs) {
+    if (actor.actorType === "portal" && def.secret) { skippedSecretKeys.push(def.key); continue; }
+    if (def.key === "connector_routes") { await deleteConnectorRoutes(scopeKey); resetKeys.push(def.key); continue; }
+    if (def.key === "client_monthly_cap" || def.key === "client_rate_limit_per_min") {
+      await updateSettingsRegistry(scope, clientKey, { [def.key]: null }, actor);
+      resetKeys.push(def.key); continue;
+    }
+    await putRow(scopeKey, def.key, null, def.secret, actor.actorId || actor.actorType);
+    resetKeys.push(def.key);
+  }
+  // Clear the legacy per-client overlay for reset chatbot_* keys.
+  if (scope === "client" && chatbotDefs.length) {
+    try {
+      const row: any = await db.clientConfig.findUnique({ where: { clientKey: scopeKey } });
+      if (row) {
+        const cfg = (row.config && typeof row.config === "object") ? row.config : {};
+        const settings = { ...sanitiseClientOverrides(cfg.settings) };
+        for (const d of chatbotDefs) delete settings[d.key];
+        await db.clientConfig.update({ where: { clientKey: scopeKey }, data: { config: { ...cfg, settings } } });
+      }
+    } catch { /* rows above are the source of truth */ }
+  }
+  invalidateSettingsCache(scope === "client" ? scopeKey : undefined);
+  if (scope === "client") invalidateClientOverrides(scopeKey);
+  void audit({ clientKey: scope === "client" ? scopeKey : null, actorType: actor.actorType as any,
+    actorId: actor.actorId || null, action: "settings.registry.reset",
+    metadata: { scope, section: input.section || null, keys: resetKeys, skippedSecretKeys }, ip: actor.ip || null });
+  const registry = await getSettingsRegistry(scope, clientKey, actor);
+  return { scope, clientKey: registry.clientKey, section: input.section || null,
+    resetKeys, skippedSecretKeys, entries: registry.entries.filter((e: any) => resetKeys.includes(e.key) || skippedSecretKeys.includes(e.key)),
+    sections: registry.sections };
 }

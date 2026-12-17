@@ -3,6 +3,7 @@ import { config } from "./config";
 import { ProductIndexService } from "./app/modules/ProductIndex/productindex.service";
 import { SetupService, formatSetupReport } from "./app/modules/Setup/setup.service";
 import { startMemoryScheduler } from "./app/modules/KnowledgeBase/website.crawl";
+import { ensureOwnClient } from "./app/modules/Platform/own-client";
 
 app.listen(config.port, () => {
   // V5.0: keep the product knowledge index fresh in the background
@@ -12,6 +13,14 @@ app.listen(config.port, () => {
   // Memory module: scheduled website-memory refresh for due sources
   // (MEMORY_WEBSITE_SCHEDULER_INTERVAL_MIN, 0 = off; single-instance timer).
   try { startMemoryScheduler(); } catch { /* scheduler is best-effort */ }
+  // Platform's own chatbot client (admin-only, no licence key): idempotent
+  // seed so chatbot.webcraft.com.bd answers like any client. Best-effort —
+  // a DB blip must never stop the server; POST /api/dev/own-client/seed retries.
+  if (process.env.CHATBOT_OWN_CLIENT_SEED !== "false") {
+    ensureOwnClient()
+      .then((r) => console.log(`  Own chatbot client ready: ${r.clientKey} (${r.domains.join(", ")})${r.created ? " [created]" : ""}`))
+      .catch((e) => console.log(`  Own chatbot client seed skipped: ${String(e?.message || e).slice(0, 200)}`));
+  }
   console.log(`chatbot-api listening on :${config.port} (${config.nodeEnv})`);
   // Print platform diagnostics at startup, so a true blocker (database,
   // database or key is visible in the console immediately — with the fix.

@@ -180,3 +180,42 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   drafts `…/settings-registry/draft` (secrets stripped). Entries
   `{key,label,group,type,scope,secret,isSet,value?,source,editable,help}`.
   `GET /api/portal/settings` includes `catalog`.
+
+## Settings sections / email / tests / own client (17 Dec 2026, no licence keys)
+- Sections: `ai|appearance|support|gift|channels|connection|limits|connector|email|advanced`.
+  Owner: `GET|PUT|PATCH /api/dev/settings-registry/sections/:section?scope=platform|client&clientKey=`,
+  `POST …/sections/:section/reset`, `POST /api/dev/settings-registry/reset {section?|keys[]}`,
+  per-client mirrors `/api/dev/clients/:id/settings-registry/sections/:section[/reset]`.
+  Portal (client scope, staff writes, non-secret): `/api/portal/settings-registry/sections/:section[/reset]`.
+  Section view `{scope,clientKey,connection,section{id,label,description,test},entries[]}`;
+  registry view gains `sections[]`; entries gain `section`, `defaultValue?`.
+  Reset → `{resetKeys,skippedSecretKeys,entries,sections}` (this scope only;
+  portal secret keys skipped; site-master chatbot_* refused 403).
+  Bad values → 400 `SETTINGS_VALUE_INVALID`; unknown section → 404
+  `SETTINGS_SECTION_UNKNOWN`; key outside section → 400 `SETTINGS_KEY_UNKNOWN`.
+- Email keys: platform `smtp_enabled/host/port/secure/user/password(secret)/
+  from_name/from_email/reply_to`; client `client_notification_email`,
+  `client_lead_notification_email`, `client_alert_email`; both scopes
+  `email_invite/lead/alert_enabled` (default true) + `email_*_subject`
+  templates (`{{clientName}}` etc.). `GET /api/dev/settings-registry/email-status[?clientKey=]`
+  → `{smtp{enabled,host,port,secure,user,passwordSet,fromName,fromEmail,replyTo,configured,missing[],source},routing{toggles,subjects,recipients}}`.
+  Invite creation returns `inviteEmail{ok,code,skipped,message}|null` + `inviteUrl`.
+- Tests (real attempts; result `{ok,code,message,messageBn,latencyMs,…}`,
+  HTTP 200 with `ok:false` on classified failure; unsaved `values` overrides,
+  blank secret = saved; portal secret overrides stripped):
+  `POST …/settings-registry/test-email {to?,verifyOnly?,values?}` →
+  `EMAIL_SENT|SMTP_VERIFIED|SMTP_NOT_CONFIGURED|SMTP_DISABLED|SMTP_AUTH_FAILED|SMTP_HOST_NOT_FOUND|SMTP_PORT_CLOSED|SMTP_TLS_FAILED|SMTP_TIMEOUT|SMTP_RECIPIENT_REJECTED|EMAIL_RECIPIENT_INVALID|EMAIL_RECIPIENT_NOT_SET` (+`messageId,accepted,rejected,smtp{passwordSet,…}`);
+  `POST …/test-ai {values?}` → `AI_TEST_OK|AI_NOT_CONFIGURED|AI_AUTH_FAILED|AI_MODEL_NOT_FOUND|AI_RATE_LIMITED|AI_TIMEOUT|AI_UNREACHABLE` (+`provider,model,reply?`);
+  `POST /api/dev/clients/:id/settings-registry/test-channel {channel?}` and
+  portal `POST /api/portal/settings-registry/test-channel` →
+  `CHANNEL_TEST_OK|CHANNEL_NOT_CONNECTED|CHANNEL_TOKEN_INVALID|CHANNEL_UNKNOWN` (+`channels[]` probe);
+  `POST …/test-webhook {url,secret?,event?}` →
+  `WEBHOOK_TEST_OK|WEBHOOK_URL_INVALID|WEBHOOK_SSRF_BLOCKED|WEBHOOK_HTTP_ERROR|WEBHOOK_TIMEOUT|WEBHOOK_UNREACHABLE`.
+  Owner paths under `/api/dev/settings-registry/…` (scope/clientKey) and
+  `/api/dev/clients/:id/settings-registry/…`; portal under
+  `/api/portal/settings-registry/…` (staff).
+- Own client: `GET /api/dev/own-client`, `POST /api/dev/own-client/seed {forceKnowledge?}`
+  → `{clientKey:"webcraft-chatbot",clientId,created,licenceKeyRequired:false,licenceCommander:"admin-only",domains,features,knowledge{seeded,skipped,total},settingsSeeded,installSnippet}`.
+  Also seeded idempotently at startup. Chat: `POST /api/chat/message` with
+  `x-chatbot-client-key: webcraft-chatbot` from `chatbot.webcraft.com.bd`
+  or localhost; other origins 403 `DOMAIN_NOT_ALLOWED`.

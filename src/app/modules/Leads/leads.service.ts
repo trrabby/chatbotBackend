@@ -1,5 +1,6 @@
 import { prisma } from "../../../shared/prisma";
 import { mergeLeadFields, normalisePhone } from "./leads";
+import { notifyLeadEmail } from "../Email/email.service";
 /**
  * V4 leads — permanent, per-shop (clientKey) records of customers who
  * chose to share their details after a value-first offer.
@@ -70,8 +71,12 @@ export const LeadsService = {
       }
       const row = await (prisma as any).lead.create({ data: { clientKey, name: base.name, phone: base.phone, email: base.email, address: base.address,
         channel: base.channel, source: base.source, productInterest: base.productInterest, optIn: base.optIn, status: base.status, linkedOrderRef: base.linkedOrderRef } });
+      void notifyLeadEmail({ clientKey, lead: { ...base } }).catch(() => null); // new lead only
       return toLead(row);
-    } catch { return mem; /* DB not migrated yet — memory record stands */ }
+    } catch {
+      if (memIdx < 0) void notifyLeadEmail({ clientKey, lead: { ...base } }).catch(() => null);
+      return mem; /* DB not migrated yet — memory record stands */
+    }
   },
 
   async listLeads(clientKey: string, filters: { channel?: string; status?: string; search?: string } = {}): Promise<Lead[]> {

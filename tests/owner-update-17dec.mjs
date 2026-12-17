@@ -264,7 +264,7 @@ r = await call("POST", "/api/connector/config", { headers: T, body: { clientKey:
 } } });
 ok(r.s === 200 && r.j.data.connector.preset && r.j.data.connector.routes?.productList && r.j.data.connector.endpoints?.products, "connector config preserve preset+routes+endpoints mirror: " + JSON.stringify(r.j.data.connector).slice(0, 300));
 r = await call("GET", `/api/connector/config?clientKey=${C.clientId}`, { headers: T });
-ok(r.j.data.connector.routes?.categories && r.j.data.connector.fieldMap?.name === "title", "connector config round-trip frontend keys");
+ok(r.j.data.connector.routes?.categoryList && r.j.data.connector.fieldMap?.name === "title", "connector config round-trip frontend keys (categories alias canonicalised to categoryList by elite catalog)");
 r = await call("POST", "/api/connector/test-route", { headers: T, body: { clientKey: C.clientId, route: "categories",
   connector: { preset: "elite", type: "webcraft-app", baseUrl: MOCK, routes: { categories: { method: "GET", path: "/api/groups" } },
     endpoints: { products: "/api/items" }, fieldMap: { id: "id", name: "title" }, listPath: "data.items" },

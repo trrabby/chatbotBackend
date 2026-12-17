@@ -20,6 +20,11 @@ import { prisma } from "../../../shared/prisma";
 import { hashPassword, verifyPassword } from "../Developer/dev.auth";
 import { audit, ipOf } from "../Platform/platform.audit";
 import { messageBnFor } from "../../../shared/errors";
+import { config } from "../../../config";
+import { notifyInviteEmail } from "../Email/email.service";
+const inviteUrlFor = (token: string) =>
+  `${(config.frontendUrl || "https://chatbot.webcraft.com.bd").replace(/\/+$/, "")}/portal?invite=${token}`;
+const emailSummary = (r: any) => r ? { ok: !!r.ok, code: r.code, skipped: !!r.skipped, message: r.message } : null;
 
 const db = prisma as any;
 export { hashPassword, verifyPassword };
@@ -225,8 +230,13 @@ export async function createPortalUserWithPreset(clientKey: string, input: Creat
     action: "portal.user.create_preset", entity: "PortalUser", entityId: String(user.id),
     metadata: { email: email || null, username: username || null, role, invite: !!inviteToken },
     ip: actor?.req ? ipOf(actor.req) : null });
+  const inviteEmail = inviteToken && email
+    ? emailSummary(await notifyInviteEmail({ clientKey, to: email, name: input.name, inviteUrl: inviteUrlFor(inviteToken),
+        expiresAt: inviteExpiresAt?.toISOString() }, { actorType: actor?.actorType || "owner", actorId: actor?.actorId }).catch(() => null))
+    : null;
   return { user: userView(user), mustChangePassword: true,
     inviteToken, invitePath: inviteToken ? `/portal?invite=${inviteToken}` : null,
+    inviteUrl: inviteToken ? inviteUrlFor(inviteToken) : null, inviteEmail,
     inviteExpiresAt: inviteExpiresAt ? inviteExpiresAt.toISOString() : null };
 }
 /** Owner/portal-owner reset: new preset, must-change again, sessions revoked. */
@@ -279,7 +289,10 @@ export async function createInvite(clientKey: string, emailRaw: string, role: st
   const user = existing
     ? await db.portalUser.update({ where: { id: existing.id }, data })
     : await db.portalUser.create({ data: { clientKey, email, ...data } });
-  return { user: userView(user), inviteToken: token as string | null, inviteExpiresAt: inviteExpiresAt.toISOString(), alreadyActive: false };
+  const inviteEmail = emailSummary(await notifyInviteEmail({ clientKey, to: email, name, inviteUrl: inviteUrlFor(token),
+    expiresAt: inviteExpiresAt.toISOString() }).catch(() => null));
+  return { user: userView(user), inviteToken: token as string | null, invitePath: `/portal?invite=${token}`,
+    inviteUrl: inviteUrlFor(token), inviteEmail, inviteExpiresAt: inviteExpiresAt.toISOString(), alreadyActive: false };
 }
 
 export async function acceptInvite(token: string, password: string, name?: string, req?: Request) {
