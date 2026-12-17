@@ -13,10 +13,10 @@ app.listen(config.port, () => {
   // (MEMORY_WEBSITE_SCHEDULER_INTERVAL_MIN, 0 = off; single-instance timer).
   try { startMemoryScheduler(); } catch { /* scheduler is best-effort */ }
   console.log(`chatbot-api listening on :${config.port} (${config.nodeEnv})`);
-  // V4.2: print the live setup checklist at startup, so a missing licence,
+  // Print platform diagnostics at startup, so a true blocker (database,
   // database or key is visible in the console immediately — with the fix.
   // Guarded: a failed check must NEVER stop the server from running.
   SetupService.getStatus()
     .then((status) => console.log(formatSetupReport(status, config.port)))
-    .catch(() => console.log(`  Setup check could not run — open http://localhost:${config.port}/setup for details.`));
+    .catch(() => console.log("  Platform diagnostics could not run — see /health."));
 });

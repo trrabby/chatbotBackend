@@ -571,7 +571,7 @@ assert.ok(toCsv(leadsExport.rows).includes("01712345678"), "leads CSV contains t
 const fbRes = mockRes();
 FacebookController.verifyWebhook(mockReq({}), fbRes);
 assert.equal(fbRes.statusCode, 404, "FB webhook inert when unconfigured");
-// V4.2 setup visibility: /api/setup/status shape + root and /setup serve the setup page
+// Platform diagnostics (optional WebCraft): /api/setup/status shape, no legacy single-shop checks
 const setupAppModule = await import("../dist/app.js");
 const setupApp = setupAppModule.default?.default || setupAppModule.default; // CJS interop: express app is on .default
 const setupServer = await new Promise((resolve) => { const s = setupApp.listen(0, () => resolve(s)); });
@@ -581,19 +581,18 @@ assert.equal(statusRes.status, 200, "setup status responds 200");
 const statusJson = await statusRes.json();
 assert.equal(statusJson.success, true, "setup status success flag");
 assert.ok(["ready", "action_needed"].includes(statusJson.overall), "setup overall is valid");
-assert.ok(Array.isArray(statusJson.checks) && statusJson.checks.length >= 10, "setup checks array present");
+assert.ok(Array.isArray(statusJson.checks) && statusJson.checks.length >= 7, "setup checks array present");
 for (const c of statusJson.checks) {
   assert.ok(["ok", "warn", "error"].includes(c.status), `setup check ${c.id} has a valid status`);
   assert.ok(c.id && c.label && c.detail, `setup check ${c.id} has id/label/detail`);
   if (c.status === "error") assert.ok(c.fix, `errored setup check ${c.id} carries a fix instruction`);
 }
-assert.ok(statusJson.checks.some(c => c.id === "license"), "setup checks include license");
+assert.ok(statusJson.checks.some(c => c.id === "license_mode"), "setup checks include licence enforcement");
 assert.ok(statusJson.checks.some(c => c.id === "database"), "setup checks include database");
-const visionCheck = statusJson.checks.find(c => c.id === "ai_vision");
-assert.ok(visionCheck, "V4.4: setup checks include a separate vision line");
-if (visionCheck.status === "ok") assert.ok(/model/i.test(visionCheck.detail), "V4.4: ok vision line names the model that will be used");
-else assert.ok(visionCheck.fix && /AI_API_KEY|chatbot_ai_api_key|vision/i.test(visionCheck.fix), "V4.4: non-ok vision line carries a fix instruction");
-assert.equal(statusJson.links.admin, "/admin");
+assert.ok(statusJson.checks.some(c => c.id === "webcraft"), "setup checks include optional WebCraft connection");
+for (const legacy of ["client_key","shop_url","shop_reachable","ai_vision","web_search","product_index","facebook"])
+  assert.ok(!statusJson.checks.some(c => c.id === legacy), `legacy single-shop check removed: ${legacy}`);
+assert.ok(statusJson.links.admin.endsWith("/owner") || statusJson.links.admin === "/health", "admin link points at frontend Owner Console");
 assert.equal(statusJson.links.health, "/health");
 // Generic backend root (owner 17 Dec 2026): plain text only, no HTML —
 // the separate frontend shows everything (home/owner/portal).

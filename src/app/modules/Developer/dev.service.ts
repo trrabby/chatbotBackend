@@ -187,7 +187,7 @@ const envClientView = (sessions: number): ClientView | null => {
     id: "env",
     source: "env",
     clientKey: config.clientKey,
-    shopName: "Primary shop (from .env)",
+    shopName: "Legacy single-shop client (from .env)",
     shopApiBaseUrl: process.env.SHOP_API_BASE_URL || "",
     licenseStatus: (process.env.LICENSE_STATUS || "ACTIVE").toUpperCase(),
     validUntil: process.env.LICENSE_VALID_UNTIL || null,
@@ -197,8 +197,8 @@ const envClientView = (sessions: number): ClientView | null => {
     features,
     settings: {},
     notes: open
-      ? "LICENSE_MODE=open — every feature is on. Create a client row to gate this shop."
-      : "Licence comes from LICENSE_* in .env.",
+      ? "Legacy .env client, LICENSE_MODE=open — every feature is on. Platform clients are gated by their own licence record."
+      : "Legacy licence from LICENSE_* in .env (deprecated single-shop fallback).",
     widget: null,
     stats: { sessions },
     license: {
@@ -349,10 +349,9 @@ export const DevService = {
       v.featurePatch !== undefined ||
       v.cap !== undefined ||
       b.active !== undefined; // active toggle flips licence status below
-    // V6 W-04: WebCraft is the only commercial commander. A WebCraft-managed
-    // client's licence is READ-ONLY here — no force override anymore. The
-    // developer console stays technical (name/URL/notes/settings, break-glass
-    // pause). Manually-managed clients (no WebCraft) remain editable.
+    // One licence commander per client. A WebCraft-commanded client's
+    // licence (embedded product project or standalone) is READ-ONLY here.
+    // Admin-only clients (no WebCraft) are commanded from this console.
     if ((bk.managedBy === "webcraft" || (row as any).webcraftProjectId) && touchesLicence)
       throw new DevError(
         403,

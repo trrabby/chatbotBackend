@@ -1,6 +1,6 @@
 # How the chatbot connects with WebCraft (V6)
 
-**WebCraft is the only commercial commander; the chatbot is the executor.**
+**WebCraft is optional.** This document covers only WebCraft-commanded clients: embedded (chatbot feature inside a product project licence) and standalone (chatbot as its own WebCraft project). Admin-only clients are managed in the Owner Console with no WebCraft connection.
 WebCraft provisions clients, pushes licence state, suspends/renews, and
 reads reports back. The chatbot never phones home, never invents licence
 state, and its admin console + client portal show the licence **read-only**.

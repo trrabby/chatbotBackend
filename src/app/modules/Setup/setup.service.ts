@@ -1,21 +1,21 @@
 import { config } from "../../../config";
-import { settingsServiceConfig } from "../../../config/settings.config";
-import { shopConfig } from "../../../config/shop.config";
 import { prisma } from "../../../shared/prisma";
-import { fbConfig, fbMissingConfig, isFbConfigured } from "../Facebook/facebook.config";
-import { resolveVisionModel, testAiConnection, AiTestResult } from "../Ai/ai.client";
-import { LicenseService, licenseFixFor } from "../License/license.service";
-import { ProductIndexService } from "../ProductIndex/productindex.service";
-import { SettingsService } from "../Settings/settings.service";
+import { developerEnabled, developerUsesPlainPassword } from "../Developer/dev.auth";
+import { testAiConnection, AiTestResult } from "../Ai/ai.client";
 
 /**
- * V4.2 — setup visibility & diagnostics.
+ * Platform startup diagnostics (optional-WebCraft model).
  *
- * One live checklist answering "is this install set up correctly, and if
- * not, exactly what do I add?" — used by GET /api/setup/status, the /setup
- * page (and the site root) and the server startup console block, so all
- * three always agree. Every check is guarded: a failed check is DATA here,
- * never an exception, and this module must never stop the server starting.
+ * One platform, many clients. WebCraft is OPTIONAL: a client is commanded
+ * by exactly one of embedded (chatbot feature inside a product project
+ * such as Elite Store / SchoolOS / ApartmentOS), webcraft-standalone
+ * (chatbot sold as its own WebCraft project), or admin-only (managed only
+ * in the Owner Console). Per-client things (shop connector, AI key,
+ * Facebook/WhatsApp) are configured per client in Settings/portal, so
+ * their absence is information here — never a startup error.
+ *
+ * Overall is ACTION NEEDED only for true blockers: database unreachable,
+ * missing encryption key in production, Owner Console login not configured.
  * No secret values are ever returned — only set / not set.
  */
 export type SetupCheckStatus = "ok" | "warn" | "error";
@@ -28,41 +28,28 @@ export interface SetupStatus {
 }
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e ?? "unknown error"));
-
-/** One-line version of a (possibly multi-line) error — Prisma errors in
- *  particular bury the useful line ("Can't reach database server at …")
- *  under invocation boilerplate. */
 const shortErr = (e: unknown): string => {
   const lines = errMsg(e).split("\n").map((s) => s.trim()).filter(Boolean);
   const line = lines.find((s) => /can't reach|timed out|authentication failed|does not exist|ECONNREFUSED/i.test(s)) || lines[0] || "unknown error";
   return line.length > 180 ? `${line.slice(0, 180)}…` : line;
 };
-
-/** Race a promise against a timeout; the underlying promise keeps its own
- *  catch handlers, so a late rejection never becomes unhandled. */
 const withTimeout = async <T>(p: Promise<T>, ms: number): Promise<T | null> => {
   let t: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<null>((resolve) => { t = setTimeout(() => resolve(null), ms); });
   try { return await Promise.race([p, timeout]); } finally { if (t) clearTimeout(t); }
 };
 
-const fetchWithTimeout = async (url: string, ms: number): Promise<Response | null> => {
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), ms);
-  try { return await fetch(url, { signal: ctl.signal }); } catch { return null; } finally { clearTimeout(t); }
-};
+const COMMANDERS = ["embedded", "webcraft-standalone", "admin-only"] as const;
 
 async function buildChecks(): Promise<SetupCheck[]> {
   const checks: SetupCheck[] = [];
   const push = (c: SetupCheck) => { checks.push(c); };
+  const production = config.nodeEnv === "production";
 
-  /* ── DATABASE_URL ─────────────────────────────────────────────────── */
+  push({ id: "server", label: "Server", status: "ok", detail: `Chatbot backend server is running at port ${config.port} (${config.nodeEnv}). Frontend (home / Owner Console / Client Portal) is the separate chatbotFrontend service.` });
+
+  /* ── Database (blocker) ───────────────────────────────────────────── */
   const databaseUrlSet = Boolean(process.env.DATABASE_URL);
-  push(databaseUrlSet
-    ? { id: "env_database_url", label: "DATABASE_URL", status: "ok", detail: "DATABASE_URL is set in .env." }
-    : { id: "env_database_url", label: "DATABASE_URL", status: "error", detail: "DATABASE_URL is not set — the chatbot has nowhere to store chats, leads and settings.", fix: "Set DATABASE_URL in .env (see .env.example), then run npm run migrate." });
-
-  /* ── Database reachable ───────────────────────────────────────────── */
   let dbOk = false;
   let dbErr = "";
   if (databaseUrlSet) {
@@ -74,178 +61,154 @@ async function buildChecks(): Promise<SetupCheck[]> {
     if (!dbOk && !dbErr) dbErr = "timed out after 3s";
   }
   push(!databaseUrlSet
-    ? { id: "database", label: "Database connection", status: "error", detail: "Cannot connect — DATABASE_URL is not set.", fix: "Set DATABASE_URL in .env, make sure PostgreSQL is running, then run npm run migrate." }
+    ? { id: "database", label: "Database", status: "error", detail: "DATABASE_URL is not set — clients, memory, leads and settings have nowhere to live.", fix: "Set DATABASE_URL in .env (serial 6 database port 5501), then run npm run deploy." }
     : dbOk
-      ? { id: "database", label: "Database connection", status: "ok", detail: "PostgreSQL answered SELECT 1." }
-      : { id: "database", label: "Database connection", status: "error", detail: `Could not reach PostgreSQL (${dbErr}).`, fix: "Check PostgreSQL is running and DATABASE_URL is correct, then run npm run migrate." });
+      ? { id: "database", label: "Database", status: "ok", detail: "PostgreSQL answered SELECT 1." }
+      : { id: "database", label: "Database", status: "error", detail: `Could not reach PostgreSQL (${dbErr}).`, fix: "Check PostgreSQL is running and DATABASE_URL is correct, then run npm run deploy." });
 
-  /* ── Migrations applied (only meaningful when the DB answers) ────── */
-  if (!dbOk) {
-    push({ id: "migrations", label: "Database migrations", status: "error", detail: "Could not check migrations — the database is unreachable.", fix: "Fix the database connection first, then run npm run migrate." });
-  } else {
+  /* ── Migrations / platform tables (blocker when DB answers) ───────── */
+  if (dbOk) {
     try {
+      const wanted = ["client_configs", "portal_users", "channel_configs", "knowledge_entries", "chatbot_settings", "leads"];
       const tables = await prisma.$queryRaw<{ table_name: string }[]>`
         SELECT table_name FROM information_schema.tables
-        WHERE table_schema = 'public' AND table_name IN ('leads', 'chatbot_settings', 'pending_return_requests', 'product_index_entries')`;
-      const cols = await prisma.$queryRaw<{ column_name: string }[]>`
-        SELECT column_name FROM information_schema.columns
-        WHERE table_schema = 'public' AND table_name = 'pending_return_requests' AND column_name = 'kind'`;
+        WHERE table_schema = 'public' AND table_name IN ('client_configs','portal_users','channel_configs','knowledge_entries','chatbot_settings','leads')`;
       const have = new Set(tables.map((r) => r.table_name));
-      const missing: string[] = [];
-      if (!have.has("pending_return_requests")) missing.push("the pending_return_requests table");
-      if (!have.has("leads")) missing.push("the leads table (V4 lead capture)");
-      if (!have.has("chatbot_settings")) missing.push("the chatbot_settings table (V3.2 settings overrides)");
-      if (!have.has("product_index_entries")) missing.push("the product_index_entries table (V5.0 product knowledge index)");
-      if (have.has("pending_return_requests") && cols.length === 0) missing.push("the pending_return_requests.kind column (V4 exchanges)");
+      const missing = wanted.filter((t) => !have.has(t));
       push(missing.length === 0
-        ? { id: "migrations", label: "Database migrations", status: "ok", detail: "All key tables are present, including leads and the V4 exchange column." }
-        : { id: "migrations", label: "Database migrations", status: "error", detail: `Migrations are not fully applied — missing ${missing.join(", ")}.`, fix: "Run npm run migrate (development) or npm run deploy (production) in the chatbot-api folder." });
+        ? { id: "migrations", label: "Migrations", status: "ok", detail: "Platform tables are present (clients, portal users, channels, knowledge, settings, leads)." }
+        : { id: "migrations", label: "Migrations", status: "error", detail: `Migrations are not fully applied — missing ${missing.join(", ")}.`, fix: "Run npm run deploy (production) or npm run migrate (development)." });
     } catch (e) {
-      push({ id: "migrations", label: "Database migrations", status: "error", detail: `Could not inspect the database schema (${shortErr(e)}).`, fix: "Run npm run migrate in the chatbot-api folder." });
+      push({ id: "migrations", label: "Migrations", status: "error", detail: `Could not inspect the database schema (${shortErr(e)}).`, fix: "Run npm run deploy." });
     }
   }
 
-  /* ── Client key ───────────────────────────────────────────────────── */
-  push(config.clientKey
-    ? { id: "client_key", label: "Client key", status: "ok", detail: "CHATBOT_CLIENT_KEY is set." }
-    : { id: "client_key", label: "Client key", status: "error", detail: "CHATBOT_CLIENT_KEY is not set — the widget cannot identify this shop.", fix: "Set CHATBOT_CLIENT_KEY in .env and use the same value as NEXT_PUBLIC_CHATBOT_KEY in the shop frontend." });
-
-  /* ── Licence ──────────────────────────────────────────────────────── */
-  try {
-    const decision = await LicenseService.isChatbotEnabled(config.clientKey);
-    if (!decision.enabled) {
-      push({ id: "license", label: "Licence", status: "error", detail: `Chat is blocked: ${decision.reason}.`, fix: licenseFixFor(decision.reason) });
-    } else if (decision.reason.startsWith("licensed via client config")) {
-      push({ id: "license", label: "Licence", status: "ok", detail: "Licensed via the client_configs row for this shop (feature \"chatbot\" granted)." });
-    } else if (decision.reason === "licensed via env") {
-      push({ id: "license", label: "Licence", status: "ok", detail: "Licensed via .env (LICENSE_MODE=enforce, feature \"chatbot\" granted)." });
-    } else {
-      push({ id: "license", label: "Licence", status: "warn", detail: "Chat works only because LICENSE_MODE=open (local/test mode) — no licence is actually configured for this shop.", fix: "Before production, set LICENSE_MODE=enforce, LICENSE_STATUS=ACTIVE and LICENSE_FEATURES including chatbot in .env, or sync a client_configs row granting the chatbot feature. See shop-patch/LICENSE-GATING.md." });
+  /* ── Clients by licence commander (information) ───────────────────── */
+  if (dbOk) {
+    try {
+      const rows = await prisma.$queryRaw<{ commander: string; n: bigint }[]>`
+        SELECT COALESCE("licenceCommander", 'webcraft-standalone') AS commander, COUNT(*)::bigint AS n
+        FROM client_configs WHERE "deletedAt" IS NULL GROUP BY 1`;
+      const counts = new Map(rows.map((r) => [r.commander, Number(r.n)]));
+      const total = [...counts.values()].reduce((a, b) => a + b, 0);
+      const parts = COMMANDERS.map((c) => `${c} ${counts.get(c) ?? 0}`).join(" · ");
+      push({ id: "clients", label: "Clients", status: "ok", detail: total === 0
+        ? "No clients yet — create one in the Owner Console (admin-only), provision from WebCraft (standalone), or bind from a product project (embedded)."
+        : `${total} client(s) by licence commander: ${parts}.` });
+    } catch {
+      // Pre-migration database: commander column not there yet.
+      try {
+        const rows = await prisma.$queryRaw<{ n: bigint }[]>`SELECT COUNT(*)::bigint AS n FROM client_configs WHERE "deletedAt" IS NULL`;
+        push({ id: "clients", label: "Clients", status: "warn", detail: `${Number(rows[0]?.n ?? 0)} client(s). Licence-commander column not migrated yet — existing clients count as webcraft-standalone.`, fix: "Run npm run deploy to apply the licence-commander migration." });
+      } catch (e) {
+        push({ id: "clients", label: "Clients", status: "warn", detail: `Could not count clients (${shortErr(e)}).` });
+      }
     }
-  } catch (e) {
-    push({ id: "license", label: "Licence", status: "error", detail: `Licence check failed (${errMsg(e)}).`, fix: "Check the licence configuration in .env (LICENSE_MODE, LICENSE_STATUS, LICENSE_FEATURES). See shop-patch/LICENSE-GATING.md." });
   }
 
-  /* ── Shop URL + reachability ──────────────────────────────────────── */
-  const shopUrlSet = Boolean(process.env.SHOP_API_BASE_URL);
-  push(shopUrlSet
-    ? { id: "shop_url", label: "Shop API URL", status: "ok", detail: `SHOP_API_BASE_URL is set (${shopConfig.baseUrl}).` }
-    : { id: "shop_url", label: "Shop API URL", status: "error", detail: "SHOP_API_BASE_URL is not set — falling back to the local default http://localhost:5100/api, which is wrong for most installs.", fix: "Set SHOP_API_BASE_URL in .env to your shop backend's /api URL." });
-  const shopSettingsUrl = `${shopConfig.baseUrl}${shopConfig.paths.settings}`;
-  const shopRes = await fetchWithTimeout(shopSettingsUrl, 3000);
-  push(shopRes && shopRes.ok
-    ? { id: "shop_reachable", label: "Shop API reachable", status: "ok", detail: `Shop answered at ${shopSettingsUrl}.` }
-    : { id: "shop_reachable", label: "Shop API reachable", status: "warn", detail: shopRes ? `Shop answered HTTP ${shopRes.status} at ${shopSettingsUrl}.` : `Could not reach the shop at ${shopSettingsUrl}.`, fix: "Check the shop backend is running and SHOP_API_BASE_URL is correct. Until then the chatbot uses .env fallback values and product/order lookups will fail." });
+  /* ── Licence enforcement (platform-wide) ──────────────────────────── */
+  const licenseMode = (process.env.LICENSE_MODE || "open").toLowerCase();
+  push(licenseMode === "enforce"
+    ? { id: "license_mode", label: "Licence enforcement", status: "ok", detail: "LICENSE_MODE=enforce — each client's features/cap/status are enforced from its own licence record, whichever commander issued it." }
+    : { id: "license_mode", label: "Licence enforcement", status: production ? "warn" : "ok", detail: `LICENSE_MODE=${licenseMode} — features are not licence-gated (local/test behaviour).`, fix: production ? "Set LICENSE_MODE=enforce in production .env." : undefined });
 
-  /* ── Shop config secret (optional two-way settings) ───────────────── */
-  push(settingsServiceConfig.shopConfigSecret
-    ? { id: "shop_config_secret", label: "Shop config secret", status: "ok", detail: "SHOP_CONFIG_SECRET is set — shop-managed secret settings can load." }
-    : { id: "shop_config_secret", label: "Shop config secret", status: "warn", detail: "SHOP_CONFIG_SECRET is not set — secret settings managed in the shop dashboard (AI key, search key) will not load; .env values are used instead.", fix: "Set SHOP_CONFIG_SECRET in .env to the same value as CHATBOT_CONFIG_SECRET in the shop's .env (requires the shop patch — see shop-patch/SHOP-PATCH.md)." });
+  /* ── WebCraft connection — OPTIONAL ───────────────────────────────── */
+  push(process.env.WEBCRAFT_LICENSE_KEY
+    ? { id: "webcraft", label: "WebCraft connection (optional)", status: "ok", detail: "WEBCRAFT_LICENSE_KEY is set — WebCraft can provision clients and push licences for embedded and standalone clients." }
+    : { id: "webcraft", label: "WebCraft connection (optional)", status: "ok", detail: "Not configured — that is fine. Admin-only clients are managed fully in the Owner Console; set WEBCRAFT_LICENSE_KEY only when WebCraft will provision/push licences." });
 
-  /* ── AI key (resolved: shop settings > DB overrides > .env) ───────── */
-  const ai = await withTimeout(SettingsService.getAiConfig().catch(() => null), 6000);
-  push(ai && ai.apiKey
-    ? { id: "ai", label: "AI provider", status: "ok", detail: `AI is configured (provider: ${ai.provider}, model: ${ai.model}). The key itself is never shown.` }
-    : { id: "ai", label: "AI provider", status: "warn", detail: "No AI API key found in shop settings, DB overrides or .env.", fix: "Set chatbot_ai_api_key in the shop's Chatbot settings (or AI_API_KEY in .env). Without it, AI-written replies are off — the bot still answers product, shipping, tracking and returns questions with built-in replies." });
+  /* ── Owner Console login (blocker) ────────────────────────────────── */
+  push(developerEnabled()
+    ? { id: "owner_login", label: "Owner Console login", status: developerUsesPlainPassword() ? "warn" : "ok", detail: developerUsesPlainPassword()
+        ? "Configured with plain DEV_PASSWORD — prefer DEV_PASSWORD_HASH (npm run dev:hash-password)."
+        : "Configured (DEV_USERNAME + DEV_PASSWORD_HASH)." }
+    : { id: "owner_login", label: "Owner Console login", status: "error", detail: "Not configured — nobody can sign in to the Owner Console to manage clients.", fix: "Set DEV_USERNAME, DEV_PASSWORD_HASH (npm run dev:hash-password) and DEV_TOKEN_SECRET in .env." });
 
-  /* ── Vision / picture search (V4.4: reported SEPARATELY and truthfully)
-   * Before V4.4 the AI check above said "AI OK" while picture search
-   * silently demanded a separate AI_VISION_MODEL env and failed in chat.
-   * Now the vision model is derived from the configured provider/model
-   * when no explicit override is set — this check shows which model will
-   * actually be used, or exactly what is missing. */
-  const visionModel = ai ? resolveVisionModel(ai.provider, ai.model, ai.visionModel) : "";
-  push(!ai || !ai.apiKey
-    ? { id: "ai_vision", label: "Vision AI (picture search)", status: "warn", detail: "Picture search is OFF — no AI API key is configured, so uploaded photos cannot be read.", fix: "Configure an AI provider + key (chatbot_ai_api_key in the shop's Chatbot settings, or AI_API_KEY in .env). The vision model is then derived automatically; set chatbot_ai_vision_model / AI_VISION_MODEL only to override it." }
-    : visionModel
-      ? { id: "ai_vision", label: "Vision AI (picture search)", status: "ok", detail: `Picture search can read photos with model "${visionModel}" (${ai.visionModel ? "explicitly configured" : "derived from the configured AI provider/model"}).` }
-      : { id: "ai_vision", label: "Vision AI (picture search)", status: "warn", detail: "Picture search is OFF — no vision model could be derived from the configured AI provider/model.", fix: "Set chatbot_ai_vision_model in the shop's Chatbot settings (or AI_VISION_MODEL in .env) to a vision-capable model for your provider." });
+  /* ── Encryption key (blocker in production) ───────────────────────── */
+  const encryptionSet = Boolean(process.env.SETTINGS_ENCRYPTION_KEY || process.env.CHANNEL_ENCRYPTION_KEY);
+  push(encryptionSet
+    ? { id: "encryption", label: "Encryption key", status: "ok", detail: "SETTINGS_ENCRYPTION_KEY is set — channel/settings secrets are encrypted at rest. Never change it after secrets are stored." }
+    : { id: "encryption", label: "Encryption key", status: production ? "error" : "warn", detail: "SETTINGS_ENCRYPTION_KEY is not set — channel/settings secrets cannot be stored.", fix: "Set SETTINGS_ENCRYPTION_KEY in .env (long random value, backed up separately) and keep it stable for the life of stored secrets." });
 
-  /* ── Web search (product-usefulness live lookups) ─────────────────── */
-  const ws = await withTimeout(SettingsService.getWebSearchConfig().catch(() => null), 6000);
-  push(ws && ws.provider !== "none" && ws.apiKey
-    ? { id: "web_search", label: "Web search", status: "ok", detail: `Web search is configured (provider: ${ws.provider}) for live product-usefulness lookups.` }
-    : { id: "web_search", label: "Web search", status: "warn", detail: "Web search is not configured — \"what is it good for?\" answers can only come from the local cache, and anything not cached yet cannot be looked up live.", fix: "Set WEB_SEARCH_PROVIDER (tavily or brave) and WEB_SEARCH_API_KEY in .env, or the matching keys in the shop's Chatbot settings." });
+  /* ── Frontend URL (information) ───────────────────────────────────── */
+  push(config.frontendUrl
+    ? { id: "frontend", label: "Frontend", status: "ok", detail: `CHATBOT_FRONTEND_URL=${config.frontendUrl} — home, Owner Console and Client Portal live there; old /admin /portal links redirect to it.` }
+    : { id: "frontend", label: "Frontend", status: "warn", detail: "CHATBOT_FRONTEND_URL is not set — the separate frontend still works, but old /admin /portal links on this backend cannot redirect to it.", fix: "Set CHATBOT_FRONTEND_URL=https://<frontend-domain> in backend .env." });
 
-  /* ── Product knowledge index (V5.0) ──────────────────────────────────
-   * Problem→solution matching at any catalogue size reads this index.
-   * States are reported honestly: which embedding mode is in use (the
-   * owner's existing AI key, or the zero-cost built-in local matcher),
-   * how many products are indexed, and when it last synced. An empty or
-   * local-mode index is a warning, not an error — the V4.9 live snapshot
-   * path still answers meanwhile. A missing TABLE is an error: the fix
-   * is the V5.0 migration. */
-  try {
-    const idx = await ProductIndexService.getStatus(config.clientKey);
-    const lastSync = idx.lastSyncedAt ? ` Last synced ${idx.lastSyncedAt}.` : "";
-    if (idx.tableMissing) {
-      push({ id: "product_index", label: "Product index", status: "error", detail: "The product_index_entries table does not exist — the V5.0 migration has not been applied, so the product index is running in temporary in-process memory only.", fix: "Run npm run deploy (production) or npm run migrate (development) in the chatbot-api folder, then restart. Until then, problem→solution matching still works via the live catalogue snapshot (first ~100 products)." });
-    } else if (idx.building) {
-      push({ id: "product_index", label: "Product index", status: "warn", detail: `The product index is building now (${idx.productCount} products so far, mode: ${idx.embeddingLabel}). Problem→solution questions use the best available state meanwhile.`, fix: "Wait for the sync to finish, then reload this page. You can watch progress via GET /api/admin/product-index/status." });
-    } else if (idx.productCount === 0) {
-      push({ id: "product_index", label: "Product index", status: "warn", detail: "The product index is empty — problem→solution matching currently falls back to the live catalogue snapshot (first ~100 products). The index builds automatically in the background and refreshes periodically.", fix: "To build it now, call POST /api/admin/product-index/rebuild with the server service key, or simply ask the chatbot a problem question (e.g. \"I have low energy — any solution?\") and wait a moment." });
-    } else if (idx.embeddingId === "local:tfidf-v1") {
-      push({ id: "product_index", label: "Product index", status: "warn", detail: `Ready: ${idx.productCount} products indexed, using the built-in local matcher (TF-IDF) — no embedding provider is available, so matching is keyword-semantic rather than neural. It still works at zero cost.${lastSync}${idx.storage === "memory" ? " Storage: in-process memory (database unavailable)." : ""}`, fix: "For the most precise problem→product matching, configure an AI provider whose embeddings the index can reuse at no extra cost — e.g. provider gemini (free tier) in the shop's Chatbot settings — then rebuild via POST /api/admin/product-index/rebuild. Nothing else changes; the same key is used." });
-    } else {
-      push({ id: "product_index", label: "Product index", status: "ok", detail: `Ready: ${idx.productCount} products indexed with ${idx.embeddingLabel}.${lastSync}${idx.storage === "memory" ? " Storage: in-process memory (database unavailable)." : ""}` });
+  /* ── Channels summary, per client from DB (information) ───────────── */
+  if (dbOk) {
+    try {
+      const rows = await prisma.$queryRaw<{ channel: string; n: bigint }[]>`
+        SELECT channel, COUNT(*)::bigint AS n FROM channel_configs
+        WHERE status = 'connected' AND "deletedAt" IS NULL GROUP BY channel`;
+      const byChannel = new Map(rows.map((r) => [r.channel, Number(r.n)]));
+      const fb = byChannel.get("facebook") ?? 0;
+      const wa = byChannel.get("whatsapp") ?? 0;
+      push({ id: "channels", label: "Channels (per client)", status: "ok", detail: `Connected in portal/Owner Console: Facebook ${fb} client(s) · WhatsApp ${wa} client(s). Channels are per-client; none connected yet is normal for a fresh platform.` });
+    } catch (e) {
+      push({ id: "channels", label: "Channels (per client)", status: "warn", detail: `Could not summarise channels (${shortErr(e)}).` });
     }
-  } catch (e) {
-    push({ id: "product_index", label: "Product index", status: "warn", detail: `Could not read the product index state (${shortErr(e)}). Problem→solution matching falls back to the live catalogue snapshot.`, fix: "Check the database connection, then reload this page." });
   }
 
-  /* ── Server service key ─────────────────────────────────────────── */
+  /* ── AI summary, per client/settings (information, no secrets) ────── */
+  if (dbOk) {
+    try {
+      const rows = await prisma.$queryRaw<{ n: bigint }[]>`
+        SELECT COUNT(DISTINCT "clientKey")::bigint AS n FROM chatbot_settings
+        WHERE key IN ('chatbot_ai_api_key','ai_api_key') AND value <> ''`;
+      const clientsWithAi = Number(rows[0]?.n ?? 0);
+      const envAi = Boolean(process.env.AI_API_KEY);
+      push({ id: "ai", label: "AI (per client)", status: "ok", detail: `AI key configured for ${clientsWithAi} client(s) in settings${envAi ? ", plus a platform .env fallback key" : ""}. Clients without an AI key still get built-in replies; keys are managed per client in Settings/portal, never shown here.` });
+    } catch (e) {
+      push({ id: "ai", label: "AI (per client)", status: "warn", detail: `Could not summarise AI configuration (${shortErr(e)}).` });
+    }
+  }
+
+  /* ── Server service key (optional) ────────────────────────────────── */
   push(config.adminKey
-    ? { id: "admin_key", label: "Server service key", status: "ok", detail: "CHATBOT_ADMIN_KEY is set — server-to-server admin calls are available (no human key login)." }
-    : { id: "admin_key", label: "Server service key", status: "warn", detail: "CHATBOT_ADMIN_KEY is not set — server service-key admin calls are REFUSED (fail closed). Developer login and shop ADMIN / SUPER_ADMIN login still work.", fix: "Set CHATBOT_ADMIN_KEY in .env for server-to-server admin calls." });
-
-  /* ── Facebook / Messenger (optional channel) ──────────────────────── */
-  push(isFbConfigured()
-    ? { id: "facebook", label: "Facebook / Messenger", status: "ok", detail: `Facebook channel is configured for Page ${fbConfig.pageId} (comment auto-reply ${fbConfig.autoReplyEnabled ? "on" : "OFF"}, Messenger ordering ${fbConfig.messengerOrdersEnabled ? "on" : "off — lead fallback"}). Still needs chatbot_fb_enabled=true in settings and the chatbotMessenger licence feature.` }
-    : { id: "facebook", label: "Facebook / Messenger", status: "warn", detail: `Facebook channel is OFF (fail closed). Missing: ${fbMissingConfig().join(", ") || "none"}. Comment auto-reply and Messenger chat stay off until all FB_* values are set.`, fix: "Add the missing FB_* values in .env — see FB-SETUP.md. FB_APP_SECRET is required so forged webhooks are refused." });
+    ? { id: "service_key", label: "Server service key (optional)", status: "ok", detail: "CHATBOT_ADMIN_KEY is set — server-to-server admin calls are available (no human key login)." }
+    : { id: "service_key", label: "Server service key (optional)", status: "ok", detail: "CHATBOT_ADMIN_KEY is not set — service-key admin calls stay refused (fail closed); Owner Console and portal logins are unaffected." });
 
   return checks;
 }
 
 export const SetupService = {
-  /**
-   * V4.6: REAL AI connection test — sends an actual prompt to the
-   * configured provider/model and returns its reply or the real error.
-   * (getStatus only checks that a key EXISTS; this proves it WORKS.)
-   * Never throws.
-   */
+  /** Real AI round-trip for the configured default client (diagnostic only). Never throws. */
   async testAi(): Promise<AiTestResult & { success: boolean }> {
     try { return { success: true, ...(await testAiConnection()) }; }
     catch (e) { return { success: true, ok: false, provider: "", model: "", latencyMs: 0, error: errMsg(e) }; }
   },
-  /** Live setup checklist. Never throws. */
+  /** Live platform diagnostics. Never throws. */
   async getStatus(): Promise<SetupStatus> {
     let checks: SetupCheck[];
     try { checks = await buildChecks(); }
     catch (e) {
-      checks = [{ id: "setup", label: "Setup check", status: "error", detail: `The setup check itself failed (${errMsg(e)}).`, fix: "Check the server console for details, then reload this page." }];
+      checks = [{ id: "setup", label: "Diagnostics", status: "error", detail: `The diagnostics check itself failed (${errMsg(e)}).`, fix: "Check the server console for details." }];
     }
     return {
       success: true,
       overall: checks.some((c) => c.status === "error") ? "action_needed" : "ready",
       checks,
-      links: { admin: "/admin", health: "/health" },
+      links: { admin: config.frontendUrl ? `${config.frontendUrl}/owner` : "/health", health: "/health" },
     };
   },
 };
 
 const SYMBOL: Record<SetupCheckStatus, string> = { ok: "✓", warn: "!", error: "✗" };
 
-/** The startup console block — same checks, plain text, no colours. */
+/** Startup console block — same checks, plain text. */
 export const formatSetupReport = (status: SetupStatus, port: number): string => {
-  const lines = ["── Chatbot setup ──────────────────────────────"];
+  const lines = ["── Chatbot platform ───────────────────────────"];
   for (const c of status.checks) {
     lines.push(`  ${SYMBOL[c.status]} ${c.label}: ${c.detail}`);
     if (c.fix && c.status !== "ok") lines.push(`      → Fix: ${c.fix}`);
   }
   lines.push(status.overall === "ready"
-    ? "  Overall: READY — no blocking setup problems."
-    : "  Overall: SETUP NEEDED — fix the ✗ items above (warnings are optional).");
-  lines.push(`  Setup page: http://localhost:${port}/setup   Admin: http://localhost:${port}/admin`);
+    ? "  Overall: READY — platform can serve clients (warnings, if any, are optional)."
+    : "  Overall: ACTION NEEDED — fix the ✗ blocker(s) above.");
+  lines.push(config.frontendUrl
+    ? `  Frontend: ${config.frontendUrl}   Owner Console: ${config.frontendUrl}/owner   Health: /health (port ${port})`
+    : `  Health: /health (port ${port})   Frontend: separate chatbotFrontend service (set CHATBOT_FRONTEND_URL to link it here)`);
   lines.push("───────────────────────────────────────────────");
   return lines.join("\n");
 };

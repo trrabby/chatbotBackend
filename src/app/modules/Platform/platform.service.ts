@@ -1,9 +1,10 @@
 /**
  * V6 W-01/W-03/W-04 — WebCraft ↔ chatbot platform contract.
  *
- * WebCraft is the only commercial commander: it provisions clients
- * (idempotently), pushes licences (existing /internal/license-sync), and
- * reads reports back. The chatbot never initiates commercial changes.
+ * WebCraft is OPTIONAL. This contract serves WebCraft-commanded clients
+ * only (embedded product project or standalone chatbot project): WebCraft
+ * provisions them (idempotently), pushes licences (/internal/license-sync)
+ * and reads reports back. Admin-only clients never touch this contract.
  * Auth mirrors licence sync: the shared WEBCRAFT_LICENSE_KEY, or a
  * per-client licence key (stored only as a SHA-256 hash).
  */

@@ -82,7 +82,18 @@ for frontend `credentials:"include"` calls. Fixed + audited vs saved contexts.
 |A-03|Health `/health` + `/api/health` honest DB check; 503 carries message+code|cors-auth-errors|Done|
 |A-04|5xx messages sanitised (dev/portal/platform/KB/memory/admin/settings/licence wraps log original, never leak)|cors-auth-errors+grep|Done|
 |A-05|Serial 6: backend 5500/db 5501/frontend 3500 in scripts+README; generic plain-text root; script names unprefixed (migrate/deploy/studio/reset/push/status/format/validate/generate)|inspect+smoke|Done|
-|A-06|Mandatory env only (PORT/NODE_ENV/DATABASE_URL/LICENSE_MODE/DEV_USERNAME/DEV_PASSWORD_HASH/DEV_TOKEN_SECRET/SETTINGS_ENCRYPTION_KEY/WEBCRAFT_LICENSE_KEY/CHATBOT_ADMIN_KEY/PUBLIC_BASE_URL), rest Settings/portal; `CHATBOT_FRONTEND_URL` optional; README env table = .env.example (172 keys)|script cross-check|Done|
+|A-06|Mandatory env only (PORT/NODE_ENV/DATABASE_URL/LICENSE_MODE/DEV_USERNAME/DEV_PASSWORD_HASH/DEV_TOKEN_SECRET/SETTINGS_ENCRYPTION_KEY/PUBLIC_BASE_URL; WEBCRAFT_LICENSE_KEY + CHATBOT_ADMIN_KEY optional), rest Settings/portal; `CHATBOT_FRONTEND_URL` optional; README env table = .env.example (172 keys)|script cross-check|Done|
 |A-07|Licence contract flat/policy/FULL_LOCK exact copy, settings-master 403+audit, tenant isolation, audit trail, two doors (Owner Console + Client Portal, no admin-key human login)|v55-contract+v6-platform+v6-settings-connection|Done|
 |A-08|README truth: no backend HTML (legacy public/*.html unserved), run/deploy/setup-status paths, CORS/error contract, mandatory env|inspect|Done|
 Licence keys added in this audit: none. Tests: tsc clean; smoke; cors-auth-errors 35; v55-contract 29; v6-platform 77; v6-settings-connection 26; v7-schema-cleanup 85.
+
+## Optional WebCraft + startup diagnostics (17 Dec 2026, no licence keys)
+Owner log showed legacy single-shop blend. WebCraft dependency is optional:
+embedded (feature in product project licence) / webcraft-standalone /
+admin-only (Owner Console), exactly one licence commander per client.
+| # | Feature | Test | Status |
+|---|---|---|---|
+|O-01|Startup log is platform diagnostics: port 5500, DB, migrations, clients by commander, licence enforce, WebCraft optional (unset=OK), Owner login, encryption, frontend URL, per-client channels/AI summary, READY unless true blocker|startup-diagnostics+smoke|Done|
+|O-02|Legacy checks removed: CHATBOT_CLIENT_KEY required, single-shop LICENSE_MODE licence, SHOP_API_BASE_URL localhost:5100, shop reachable/config secret, global AI/vision/websearch/product-index, FB_* env, localhost setup/admin URLs, shop-patch refs in diagnostics|startup-diagnostics grep|Done|
+|O-03|`licenceCommander` column (default webcraft-standalone for existing clients) + migration 20261219000000; WEBCRAFT_LICENSE_KEY optional in README/.env.example; legacy env (CHATBOT_CLIENT_KEY, SHOP_*, LICENSE_FEATURES/STATUS, FB_*) marked deprecated|inspect+env sync 172|Done|
+Licence keys added: none.

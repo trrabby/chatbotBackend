@@ -129,6 +129,11 @@ model ClientConfig {
   // V7 tenant core (ClientConfig IS the client/tenant row — no separate
   // Client table, so every existing clientKey reference stays valid).
   status        String    @default("active") // active | suspended | archived (operational; licence is licenseStatus)
+  // Licence commander — exactly ONE per client (WebCraft is optional):
+  // embedded = chatbot feature inside a product project (Elite Store /
+  // SchoolOS / ApartmentOS licence), webcraft-standalone = chatbot sold as
+  // its own WebCraft project, admin-only = managed only in Owner Console.
+  licenceCommander String @default("webcraft-standalone")
   businessType  String?   // shop | school | apartment | service | other …
   timezone      String    @default("Asia/Dhaka")
   locale        String    @default("bn") // bn | en
@@ -137,6 +142,7 @@ model ClientConfig {
   updatedAt     DateTime  @updatedAt
 
   @@index([status, licenseStatus])
+  @@index([licenceCommander])
   @@index([deletedAt])
   @@map("client_configs")
 }
@@ -295,7 +301,9 @@ model StockAlertSubscription {
 }
 
 // ── V6 platform models ────────────────────────────────────────────────────
-// One platform, many clients. WebCraft is the only commercial commander
+// One platform, many clients. WebCraft is OPTIONAL: each client has
+// exactly one licence commander (embedded product project, WebCraft
+// standalone project, or Owner Console admin-only).
 // (licence/provisioning); the client portal is operational only. Every row
 // is clientKey-scoped; cross-client reads are blocked in the services.
 

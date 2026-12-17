@@ -3,10 +3,14 @@
 **One platform, many clients.** A separate, resellable customer-chatbot
 service: each client (shop, school, apartment, any business) gets its own
 portal, knowledge base, settings, channels and licence — on one deployment.
-**WebCraft is the only commercial commander**: WebCraft provisions clients,
-pushes licence state, suspends/renews, and reads reports back. The chatbot
-is the executor; it never phones home on its own, and its admin console is
-technical-only with a read-only licence view.
+**WebCraft is OPTIONAL.** Each client has exactly one licence commander:
+**embedded** (chatbot sold as a feature inside a product project — Elite
+Store / SchoolOS / ApartmentOS; chatbot keys live in that project's licence,
+no separate chatbot project), **webcraft-standalone** (chatbot sold as its
+own product; one WebCraft project for billing/accountability, licence push +
+portal invite), or **admin-only** (no WebCraft at all; client, licence, cap
+and invite managed in the Owner Console). Never two commanders for one
+client. The chatbot enforces each client's licence identically in all modes.
 
 > **Property of WebCraft** (webcraft.com.bd). Private project — not for
 > redistribution.
@@ -23,7 +27,7 @@ technical-only with a read-only licence view.
 > licence keys added (or explicitly "none"), and deploy notes. A change
 > that makes this file untrue is not done.
 
-**Licence keys added in the 17 Dec 2026 CORS/auth audit: none.**
+**Licence keys added in the 17 Dec 2026 optional-WebCraft/startup-diagnostics round: none.**
 
 **Licence keys added in V6: `whatsappChannel` (NEW — add it in the WebCraft
 catalog as BOOLEAN).** `chatbotMessenger` already existed.
@@ -391,7 +395,7 @@ verified site admin login).
 
 ## WebCraft connection (one-way)
 
-WebCraft is the source of truth and the only commercial commander. The
+When a client's commander is WebCraft (embedded product project or standalone chatbot project), WebCraft is the source of truth for that client. Admin-only clients are commanded from the Owner Console instead. The
 chatbot never initiates contact with WebCraft; every call below is
 WebCraft → chatbot, authenticated with the per-project **licence key**
 (`Authorization: Bearer <key>`), and the chatbot stores + enforces the
@@ -564,9 +568,11 @@ fields pushed flat by WebCraft — **never** add them as catalog keys.
 managed from Settings / the portal, or is an optional fallback:
 `PORT=5500` · `NODE_ENV=production` · `DATABASE_URL` (database port 5501) ·
 `LICENSE_MODE=enforce` · `DEV_USERNAME` · `DEV_PASSWORD_HASH` ·
-`DEV_TOKEN_SECRET` · `SETTINGS_ENCRYPTION_KEY` · `WEBCRAFT_LICENSE_KEY`
-(the per-project licence key) · `CHATBOT_ADMIN_KEY` (server service key) ·
-`PUBLIC_BASE_URL`. `CHATBOT_FRONTEND_URL` is **optional** (only drives the
+`DEV_TOKEN_SECRET` · `SETTINGS_ENCRYPTION_KEY` · `PUBLIC_BASE_URL`.
+`WEBCRAFT_LICENSE_KEY` is **optional** — set it only when WebCraft will
+provision/push licences (embedded or standalone clients); admin-only
+operation needs no WebCraft key. `CHATBOT_ADMIN_KEY` (server service key)
+and `CHATBOT_FRONTEND_URL` are **optional** (only drives the
 `/admin` `/portal` `/setup` redirects; it never restricts CORS by itself).
 
 **CORS:** browser calls are cross-origin (frontend port 3500, widgets on
@@ -636,7 +642,7 @@ failures:
 
 | Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
 |---|---|---|---|---|---|---|---|
-| `WEBCRAFT_LICENSE_KEY` | Conditional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | **Pair: the per-project licence key WebCraft generates for this project** (or per-client key stored hashed in the chatbot) | Secret | `<licence-key-issued-by-webcraft>` | Licence push/drift/provision/report endpoints answer 503. Wrong key = WebCraft push 401, licence never updates. |
+| `WEBCRAFT_LICENSE_KEY` | Optional (only for WebCraft-commanded clients) | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | **Pair: the per-project licence key WebCraft generates for this project** (or per-client key stored hashed in the chatbot) | Secret | `<licence-key-issued-by-webcraft>` | Unset = admin-only mode: platform runs fully, WebCraft push endpoints answer 503. Wrong key = WebCraft push 401, licence never updates. |
 | `WEBCRAFT_AUTO_PROVISION` | Optional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `true` | Default true: first push for an unknown clientKey creates the client. False = client must be created first or pushes are refused. |
 | `WEBCRAFT_CONTACT_URL` | Optional | Chatbot server .env | Operator | — | Public | `https://webcraft.com.bd/contact` | Blank/invalid (non-http) = default https://webcraft.com.bd/contact used for the public-home CTA. Owner: verify exact WebCraft contact path. |
 | `CHATBOT_LOCK_UNTIL_FIRST_SYNC` | Optional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `true` | Default true: WebCraft-managed client stays locked until first push. False = may serve before WebCraft grants anything. |
@@ -645,13 +651,13 @@ failures:
 | `LICENSE_STATUS` | Conditional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `ACTIVE` | Single-client .env licence status. Not ACTIVE/TRIAL/PAST_DUE = locked. |
 | `LICENSE_VALID_UNTIL` | Optional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `(blank)` | Single-client .env expiry. Past date = locked (PAST_DUE grace excepted). Blank = no expiry. |
 | `LICENSE_CACHE_TTL_MS` | Optional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | WebCraft project licence | Public | `30000` | Default 30000. Licence rows cached this long; a WebCraft push clears the cache instantly. |
-| `CHATBOT_CLIENT_KEY` | Conditional | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | **Pair: widget `NEXT_PUBLIC_CHATBOT_KEY` must equal this clientKey** (per-client keys live in DB in multi-client mode) | Public | `demo-client-key-change-me` | Default/single client key the widget sends. Wrong value = widget refused for that client. |
+| `CHATBOT_CLIENT_KEY` | Deprecated legacy (single-shop default client) | Chatbot server .env; issued in WebCraft | Operator (WebCraft issues) | **Pair: widget `NEXT_PUBLIC_CHATBOT_KEY` must equal this clientKey** (per-client keys live in DB in multi-client mode) | Public | `demo-client-key-change-me` | Default/single client key the widget sends. Wrong value = widget refused for that client. |
 
 ### Shop connector
 
 | Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
 |---|---|---|---|---|---|---|---|
-| `SHOP_API_BASE_URL` | Conditional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `http://localhost:5100/api` | No shop API = no live products/prices/stock/shipping; knowledge-only clients may leave the connector unconfigured. |
+| `SHOP_API_BASE_URL` | Deprecated legacy (single-shop connector fallback; per-client connector in DB wins) | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `http://localhost:5100/api` | No shop API = no live products/prices/stock/shipping; knowledge-only clients may leave the connector unconfigured. |
 | `SHOP_API_KEY` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Secret | `(blank)` | Only if the shop API requires a key; wrong key = shop calls 401 and answers degrade. |
 | `SHOP_CONFIG_SECRET` | Conditional | Chatbot server .env; values from the shop API | Operator | **Pair: shop server `CHATBOT_CONFIG_SECRET` must be the identical value** | Secret | `(blank)` | Secret chatbot_* settings cannot be fetched from the shop; AI/search secrets fall back to DB/.env. |
 | `SETTINGS_CACHE_TTL_MS` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `60000` | Default 60000. Longer = settings changes take longer to appear. |

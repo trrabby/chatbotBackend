@@ -19,14 +19,14 @@ export const licenseFixFor = (reason: string): string => {
   if (r.includes("unsynced") || r.includes("waiting for webcraft"))
     return "This client is managed by WebCraft and has not received its first licence push yet. Push it from WebCraft (POST /internal/license-sync with this client's key) or, in the developer console, switch the client to manual licence management.";
   if (r.includes("not in license_features") || r.includes("feature not granted"))
-    return "Add \"chatbot\" to LICENSE_FEATURES in .env (with LICENSE_MODE=enforce), or grant the chatbot feature to this client — in WebCraft (then push), or in the developer console for manually managed clients. See shop-patch/LICENSE-GATING.";
+    return "Grant the chatbot feature to this client from its licence commander: the product project licence (embedded), WebCraft Save & Push (standalone), or the Owner Console (admin-only).";
   if (r.includes("expired"))
     return "The licence has expired — renew it in WebCraft (the new valid-until date arrives by push), or extend it in the developer console for manually managed clients.";
   if (r.includes("suspended") || r.includes("cancelled") || r.includes("status"))
     return "The licence status blocks the chatbot. Fix the status in WebCraft (it is pushed automatically), or in the developer console for manually managed clients.";
   if (r.includes("unknown client key"))
     return "The client key sent by the widget does not match any client — use the same value as NEXT_PUBLIC_CHATBOT_KEY in the shop frontend, or create the client in the developer console.";
-  return "Check the licence configuration in .env (LICENSE_MODE, LICENSE_STATUS, LICENSE_FEATURES) or the client's row in the developer console. See shop-patch/LICENSE-GATING.";
+  return "Check this client's licence record and its commander (embedded product project, WebCraft standalone, or Owner Console admin-only), plus LICENSE_MODE=enforce in backend .env.";
 };
 const envFeatures = (): string[] => (process.env.LICENSE_FEATURES || "").split(",").map(s => s.trim()).filter(Boolean);
 const envDecisionFor = (feature: string): LicenseDecision => {
