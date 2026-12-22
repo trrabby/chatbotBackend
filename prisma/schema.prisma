@@ -959,3 +959,20 @@ model OfflineSyncOperation {
   @@index([expiresAt])
   @@map("offline_sync_operations")
 }
+
+model PushSubscription {
+  id         String   @id @default(cuid())
+  endpoint   String   @unique
+  p256dh     String
+  auth       String
+  audience   String   @default("public") // public | owner | portal
+  clientKey  String? // portal audience: bound client
+  actorId    String? // owner username / portal user id
+  userAgent  String?
+  lastSeenAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([audience, clientKey])
+  @@map("push_subscriptions")
+}

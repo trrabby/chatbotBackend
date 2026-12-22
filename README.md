@@ -1198,6 +1198,9 @@ failures:
 | `DEV_TOKEN_SECRET` | Conditional | Chatbot server .env | Operator | — | Secret | `<long-random-secret>` | Developer session tokens cannot be signed/verified = developer login off. |
 | `DEV_TOKEN_TTL_HOURS` | Optional | Chatbot server .env | Operator | — | Public | `8` | Default 8h developer session lifetime. |
 | `SETTINGS_ENCRYPTION_KEY` | Conditional | Chatbot server .env | Operator | Pair: same value must stay for the life of stored secrets; back it up separately | Secret | `<64-hex-chars-or-long-random-secret>` | Production refuses to store channel/settings secrets without it (or CHANNEL_ENCRYPTION_KEY). Changing it later = previously stored secrets cannot be decrypted; re-enter them. |
+| `VAPID_PUBLIC_KEY` | Conditional | Chatbot server .env | Operator | Pair: `VAPID_PRIVATE_KEY` (generate once: `npm run generate-vapid`) | Public | `` | Footer notification bell push; unset = bell shows "not set up yet", nothing breaks. |
+| `VAPID_PRIVATE_KEY` | Conditional | Chatbot server .env | Operator | Pair: `VAPID_PUBLIC_KEY`; keep stable | Secret | `` | Changing it invalidates existing push subscriptions. |
+| `VAPID_SUBJECT` | Optional | Chatbot server .env | Operator | — | Public | `mailto:you@example.com` | Contact shown to push services. |
 | `CHANNEL_ENCRYPTION_KEY` | Conditional | Chatbot server .env | Operator | Pair: keep stable; back up separately from DB | Secret | `<64-hex-chars-or-long-random-secret>` | Per-client Facebook/WhatsApp tokens cannot be stored (never plaintext). Falls back to SETTINGS_ENCRYPTION_KEY. Changing it = stored channel tokens undecryptable; reconnect channels. |
 
 ### WebCraft licence

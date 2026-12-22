@@ -21,6 +21,7 @@ import { SetupRoutes } from "../modules/Setup/setup.route";
 import { ChannelsRoutes } from "../modules/Channels/channels.route";
 import { ConnectorRoutes } from "../modules/Connector/connector.route";
 import { FeedbackRoutes } from "../modules/Answering/answering.controller";
+import { PushRoutes } from "../modules/Push/push.route";
 const router = Router();
 // V6 T-03: every public, clientKey-bearing surface passes the domain
 // allowlist + rate-limit guard first (webhooks/admin/portal/platform have
@@ -50,5 +51,6 @@ router.use("/admin", AdminExportRoutes); // GET /api/admin/exports/* (V4)
 router.use("/admin", ProductIndexAdminRoutes); // GET/POST /api/admin/product-index/* (V5.0)
 router.use("/facebook", FacebookRoutes); // GET/POST /api/facebook/webhook (V4) - inert when unconfigured
 router.use("/channels", ChannelsRoutes); // V6 per-client Facebook/WhatsApp
-router.use("/connector", ConnectorRoutes); // V6 generic REST connector
+router.use("/connector", ConnectorRoutes);
+router.use("/push", PushRoutes); // footer bell: config/subscribe/unsubscribe (click-only enable) // V6 generic REST connector
 export const ApiRoutes = router;
