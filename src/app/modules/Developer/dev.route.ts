@@ -2,6 +2,7 @@ import { Router } from "express";
 import { DevController, requireDeveloper } from "./dev.controller";
 import { OwnerUpdateController } from "./owner-update.controller";
 import { registerOwnerAnsweringRoutes } from "../Answering/answering.controller";
+import { ownerOfflineSync } from "../OfflineSync/offline-sync.controller";
 const router = Router();
 router.post("/login", DevController.login);                       // the only public route
 router.use(requireDeveloper);                                     // everything below needs a valid developer session
@@ -79,6 +80,7 @@ router.delete("/clients/:id/preset-lines/:presetId", OwnerUpdateController.delet
 router.get("/own-client", OwnerUpdateController.ownClient);
 router.post("/own-client/seed", OwnerUpdateController.seedOwnClient);
  // GET /api/dev/audit[?clientKey&limit] — unfiltered owner audit (memory-only view: /api/dev/memory/audit)
+router.post("/offline-sync", ownerOfflineSync); // §18.10 offline queue replay (drafts, idempotent)
 registerOwnerAnsweringRoutes(router); // answering: per-client FAQ / learning-logs / synonyms / summary
 export const DeveloperRoutes = router;
 

@@ -4,6 +4,7 @@ import path from "node:path";
 import { ApiRoutes } from "./app/routes";
 import { InternalLicenseRoutes } from "./app/modules/License/license.sync";
 import { publicStatsHandler } from "./app/modules/Public/public.stats";
+import { onlineOnlyGuard } from "./app/modules/OfflineSync/online-only";
 import { config } from "./config";
 import { corsOptionsFromEnv, errorEnvelopeMiddleware, globalErrorHandler, notFoundHandler } from "./shared/http";
 const app = express();
@@ -21,6 +22,10 @@ app.use(errorEnvelopeMiddleware);
 // X-Hub-Signature-256 HMAC over the exact bytes received.
 app.use(express.json({ limit: "1mb", verify: (req: any, _res, buf) => { req.rawBody = buf; } }));
 app.use(express.urlencoded({ extended: true }));
+// §18.10: offline-queued writes may only replay through offline-sync /
+// registry-draft; licence/billing/channel/client/test (and every other
+// mutating) endpoint explicitly rejects the offline-queued flag.
+app.use(onlineOnlyGuard);
 // V5.4: the embeddable widget bundle (built by `npm run build:widget`). Stores load it cross-origin with a plain <script>,
 // so it is served with CORS open and a short cache + ETag: a widget fix reaches every shop within minutes of a deploy.
 // (Plain script load, no credentials — "*" is correct here and only here.)

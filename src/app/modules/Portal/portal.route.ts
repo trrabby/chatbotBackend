@@ -5,6 +5,7 @@ import { KnowledgeBaseRoutes } from "../KnowledgeBase/knowledgebase.controller";
 import { requirePortal, requirePortalRole } from "./portal.auth";
 import { PortalController } from "./portal.controller";
 import { portalAnsweringRoutes } from "../Answering/answering.controller";
+import { portalOfflineSync } from "../OfflineSync/offline-sync.controller";
 
 const router = Router();
 // Public (credential-bearing) endpoints.
@@ -64,6 +65,7 @@ router.put("/preset-lines/:presetId", requirePortalRole("staff"), PortalControll
 router.delete("/preset-lines/:presetId", requirePortalRole("staff"), PortalController.deletePresetLine);
 router.get("/install-snippet", PortalController.installSnippet);
 router.post("/test-bot", PortalController.testBot); // read-only simulation: viewer allowed
+router.post("/offline-sync", requirePortalRole("staff"), portalOfflineSync); // §18.10 offline queue replay (drafts, idempotent)
 router.get("/users", requirePortalRole("owner"), PortalController.users);
 router.get("/users/password-suggestion", requirePortalRole("owner"), PortalController.passwordSuggestion);
 router.post("/users", requirePortalRole("owner"), PortalController.createUser);

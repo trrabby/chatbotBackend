@@ -400,7 +400,11 @@ const stripSecrets = (values: Record<string, unknown>) => {
 };
 export async function saveRegistryDraft(scope: RegistryScope, clientKey: string | undefined, values: Record<string, unknown>, actor: RegistryActor) {
   const { kept, strippedKeys } = stripSecrets(values);
-  const payload = JSON.stringify({ values: kept, savedAt: new Date().toISOString(), savedBy: actor.actorId || actor.actorType });
+  // §18.10 offline sync: monotonic draft version for conflict detection.
+  // Legacy drafts without a version count as version 0 (or 1 once saved).
+  const existing: any = await getRegistryDraft(scope, clientKey).catch(() => null);
+  const version = (Number(existing?.version) || 0) + 1;
+  const payload = JSON.stringify({ values: kept, savedAt: new Date().toISOString(), savedBy: actor.actorId || actor.actorType, version });
   if (scope === "platform") await putRow("platform", DRAFT_KEY, payload, false, actor.actorId || actor.actorType);
   else {
     const row: any = await db.clientConfig.findUnique({ where: { clientKey } }).catch(() => null);
@@ -408,7 +412,7 @@ export async function saveRegistryDraft(scope: RegistryScope, clientKey: string 
     const cfg = (row.config && typeof row.config === "object") ? row.config : {};
     await db.clientConfig.update({ where: { clientKey }, data: { config: { ...cfg, settingsDraft: JSON.parse(payload) } } });
   }
-  return { scope, clientKey: clientKey || null, savedKeys: Object.keys(kept), strippedSecretKeys: strippedKeys, savedAt: JSON.parse(payload).savedAt };
+  return { scope, clientKey: clientKey || null, savedKeys: Object.keys(kept), strippedSecretKeys: strippedKeys, savedAt: JSON.parse(payload).savedAt, version };
 }
 export async function getRegistryDraft(scope: RegistryScope, clientKey?: string) {
   if (scope === "platform") {

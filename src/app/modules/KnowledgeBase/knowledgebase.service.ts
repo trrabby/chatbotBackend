@@ -270,6 +270,8 @@ export const entryView = (row: any, chunkCount?: number) => {
     fetchedAt: metadata.fetchedAt || null,
     createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : undefined,
     updatedAt: row.updatedAt ? new Date(row.updatedAt).toISOString() : undefined,
+    // §18.10 offline-sync version token (baseVersion for conflict checks).
+    version: `${row.updatedAt ? new Date(row.updatedAt).toISOString() : ""}#${Number(metadata.offlineVersion) || 0}`,
   };
 };
 

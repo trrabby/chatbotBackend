@@ -1131,6 +1131,25 @@ Chat replies carry `answerLogId`/`feedbackId`, `faqEntryId` and
 `answering: {kind: faq|answer|clarify, confidence}` for the frontend
 thumbs buttons. Tests: `npm run test:answering`.
 
+## PWA offline queue sync (§18.10, backend)
+
+The frontend PWA queues draft writes offline and replays them on
+reconnect through `POST /api/portal/offline-sync` (portal staff+, own
+client) or `POST /api/dev/offline-sync` (owner). Each operation carries
+a client-generated `idempotencyKey`; the server stores the processed
+key + request hash + result (`offline_sync_operations`, 30-day
+retention, additive migration `20261222000000`) and returns the stored
+result on replay — no duplicate settings/reply/memory drafts. Kinds:
+`settings-draft` (registry draft, secrets stripped), `reply-draft`
+(FAQ candidate only), `memory-draft` (knowledge draft only); publish
+and approve stay online. Updates may send `baseVersion`; a stale
+version is `409 VERSION_CONFLICT` with the server version/state and no
+overwrite. Licence, billing/cap, channel, client/user, connector and
+test endpoints explicitly reject the offline-queued flag
+(`x-offline-queued: 1` / `offlineQueued:true`) with
+`409 OFFLINE_QUEUED_NOT_ALLOWED`. Full contract: API-CONTRACT.md.
+Licence keys added: none. No new env keys.
+
 ## ENV KEYS (complete)
 
 Every key in `.env.example` appears in the tables below and vice versa

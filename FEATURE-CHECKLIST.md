@@ -228,3 +228,34 @@ approval default ON, thumbs feedback → accuracy, Banglish synonym memory.
 |AP-11|Prisma FaqEntry+AnswerLearningLog+SynonymEntry, additive migration 20261221000000, in-memory fallback when DB/tables unavailable|prisma validate+answering-process|Done|
 |AP-12|README answering diagram (easy words) + API-CONTRACT; chat reply answerLogId/feedbackId/faqEntryId/answering meta (message+stream)|inspect|Done|
 Licence keys added in answering-process round: none.
+
+## PWA §18.10 offline queue sync — backend (21 Dec 2026, no licence keys)
+Frontend PWA queues draft writes offline (IndexedDB) and replays them on
+reconnect. Backend half only: server-side idempotency dedupe + version
+conflicts + online-only rejection. Draft kinds map to existing stores:
+settings-draft = settings-registry draft autosave (secrets stripped),
+reply-draft = FAQ entry held as candidate (never auto-approved),
+memory-draft = KnowledgeEntry held as draft (never auto-published).
+| # | Feature | Test | Status |
+|---|---|---|---|
+|OS-01|Checklist rows appended before build (this section)|inspect|Done|
+|OS-02|POST /api/portal/offline-sync (portal staff+) + POST /api/dev/offline-sync (owner): single op or batch<=50 {idempotencyKey,kind,baseVersion?,payload,queuedAt?}; auth required, viewer 403, portal bound to own client|offline-sync|Done|
+|OS-03|Idempotency: client-generated key scoped per actor, processed key+request hash+result stored (OfflineSyncOperation, additive migration, 30d retention); replay same key+payload returns stored result (status replayed) with NO duplicate write; same key+different payload 409 IDEMPOTENCY_KEY_REUSED; in-flight claim 409 retry|offline-sync|Done|
+|OS-04|settings-draft sync via registry draft (secrets stripped+reported), draft version counter increments; stale baseVersion 409 VERSION_CONFLICT with serverVersion+server draft, no overwrite|offline-sync|Done|
+|OS-05|reply-draft sync creates/updates FAQ candidate only (status forced candidate); memory-draft sync creates/updates KnowledgeEntry draft only (status forced draft, re-indexed); version token = updatedAt#offlineVersion, stale baseVersion 409 with server state|offline-sync|Done|
+|OS-06|Audit log entries offline_sync.applied/replayed/conflict/rejected/key_reused/online_only_rejected (actor, clientKey, kind, idempotencyKey, version; no secret/payload values)|offline-sync|Done|
+|OS-07|Online-only guard: offline-queued flag (x-offline-queued header or offlineQueued/queuedOffline body) on any mutating endpoint except offline-sync + registry-draft save explicitly rejected 409 OFFLINE_QUEUED_NOT_ALLOWED with category licence/billing/channel/client/test/other; reads unaffected|offline-sync|Done|
+|OS-08|Additive Prisma model+migration (no destructive change), in-memory fallback pre-migration; README+API-CONTRACT documented; tsc+new suite+relevant existing suites|run|Done|
+Licence keys added in PWA offline-sync backend round: none.
+
+Offline-sync counts: 8 rows — 8 Done, 0 Partial, 0 Pending. Tests:
+offline-sync 93 (replay dedupe memory/reply/settings/batch, key-reuse,
+version conflict x3 kinds + conflict replay, audit applied/replayed/
+conflict/key_reused/rejected/online_only_rejected, online-only
+licence/billing/channel/client/test/other, auth 401/viewer 403/
+cross-client 403, owner platform+client sync) + smoke + cors 36 +
+owner-model 51 + owner-audit 25 + answering 90 + settings-email-own 69
++ v6-platform 77 + v6-settings-connection 26 + owner-update 62;
+tsc clean; prisma validate ok; additive migration 20261222000000.
+Not pushed (no .git in this tree; parent handles delivery).
+Licence keys added: none.

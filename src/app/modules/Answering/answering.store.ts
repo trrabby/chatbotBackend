@@ -182,6 +182,8 @@ export const faqView = (r: any, settings?: AnsweringSettings) => ({
   approvedBy: r.approvedBy || null, approvedAt: iso(r.approvedAt),
   createdBy: r.createdBy || null, metadata: r.metadata || {},
   createdAt: iso(r.createdAt), updatedAt: iso(r.updatedAt),
+  // §18.10 offline-sync version token (baseVersion for conflict checks).
+  version: `${iso(r.updatedAt) || ""}#${Number((r.metadata as any)?.offlineVersion) || 0}`,
 });
 export const learningLogView = (r: any) => ({
   id: String(r.id), clientKey: String(r.clientKey), sessionId: r.sessionId || null,

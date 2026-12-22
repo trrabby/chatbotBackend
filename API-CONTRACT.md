@@ -300,3 +300,53 @@ Chat reply additions (message + stream meta/done): `answerLogId` and
   `answering_clarify_enabled`, `answering_clarify_threshold`,
   `answering_synonym_learning_enabled`,
   `answering_learning_approval_required` (default ON).
+
+## PWA offline queue sync (§18.10, 21 Dec 2026, no licence keys)
+
+Draft writes queued offline by the PWA (IndexedDB) replay through one
+door per console; the server dedupes by client-generated idempotency
+key, so a replay never duplicates a draft.
+
+- `POST /api/portal/offline-sync` — portal session, staff+ (viewer 403),
+  bound to the portal's own client.
+- `POST /api/dev/offline-sync` — owner session; per-op `payload.clientKey`
+  (or `payload.scope:"platform"` for a platform settings draft).
+
+Body: one operation, or `{ "operations": [ … ] }` (max 50, applied in
+order; batch replies 200 with `data.results[]` + `data.summary`, a
+single op mirrors its own httpStatus).
+
+```json
+{ "idempotencyKey": "<client UUID>", "kind": "memory-draft",
+  "baseVersion": "<version token last seen, updates only>",
+  "queuedAt": "2026-12-21T10:00:00Z", "offlineQueued": true,
+  "payload": { "entryId": "…", "title": "…", "body": "…" } }
+```
+
+Kinds (drafts only — publish/approve stay online):
+`settings-draft` `{values}` → registry draft autosave, secrets stripped
++ reported, version = integer counter; `reply-draft`
+`{faqId?,question,answer,language?}` → FAQ forced `candidate`;
+`memory-draft` `{entryId?,title,body,category?,language?,visibility?}`
+→ KnowledgeEntry forced `draft` (re-indexed). Reply/memory version
+token is `updatedAt#offlineVersion`, also returned as `version` on
+FAQ/knowledge views and on every sync result.
+
+Per-op result: `{idempotencyKey, kind, status, httpStatus, version,
+entityId, result}` with status `applied` | `replayed` (same key+payload
+seen before — stored result returned, no second write) | `conflict`
+(409 `VERSION_CONFLICT`, `error.serverVersion` + `error.serverState`,
+nothing overwritten; resolve and retry with a NEW key) | `rejected`
+(400/403/404, or 409 `IDEMPOTENCY_KEY_REUSED` for same key + different
+payload) | `error` (409 `IDEMPOTENCY_IN_PROGRESS` retry same key, or
+500 retry same key). Processed keys are stored 30 days
+(`offline_sync_operations`, migration `20261222000000`), scoped per
+actor. Every outcome is audit-logged as `offline_sync.*`.
+
+Online-only: any other mutating endpoint called with header
+`x-offline-queued: 1` or body `offlineQueued:true` is rejected
+`409 {code:"OFFLINE_QUEUED_NOT_ALLOWED", category, onlineOnly:true}`
+where category is `licence` | `billing` | `channel` | `client` |
+`test` | `other`. Reads are unaffected; the registry-draft autosave
+door stays allowed. Do not queue licence, billing/cap, channel,
+client/user, connector, test, publish or approve actions offline.

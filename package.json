@@ -34,7 +34,8 @@
     "test:settings-email": "node tests/settings-email-own.mjs",
     "test:preset-lines": "node tests/preset-lines-orbit.mjs",
     "test:master-data": "node tests/webcraft-master-data.mjs",
-    "test:answering": "node tests/answering-process.mjs"
+    "test:answering": "node tests/answering-process.mjs",
+    "test:offline-sync": "node tests/offline-sync.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",

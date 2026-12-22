@@ -929,3 +929,33 @@ model SynonymEntry {
   @@index([clientKey, status])
   @@map("synonym_entries")
 }
+
+// §18.10 PWA offline queue sync: processed idempotency keys. One row per
+// (actorScope, idempotencyKey); the stored result is returned verbatim on
+// replay so a queued draft write is never applied twice. Rows expire after
+// 30 days (expiresAt) — after that the same key may be reused as new.
+model OfflineSyncOperation {
+  id             String    @id @default(cuid())
+  actorScope     String // portal:<clientKey>:<userId> | owner:<username>
+  actorType      String // portal | owner
+  actorId        String?
+  clientKey      String?
+  idempotencyKey String // client-generated (UUID recommended)
+  kind           String // settings-draft | reply-draft | memory-draft
+  entityId       String?
+  requestHash    String // sha256 of canonical {kind,scope,clientKey,baseVersion,payload}
+  status         String    @default("processing") // processing | completed | conflict | rejected
+  httpStatus     Int?
+  result         Json      @default("{}") // stored per-op result returned on replay
+  baseVersion    String?
+  resultVersion  String?
+  queuedAt       DateTime?
+  expiresAt      DateTime
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([actorScope, idempotencyKey])
+  @@index([clientKey, createdAt])
+  @@index([expiresAt])
+  @@map("offline_sync_operations")
+}
