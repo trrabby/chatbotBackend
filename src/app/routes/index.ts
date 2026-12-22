@@ -52,5 +52,5 @@ router.use("/admin", ProductIndexAdminRoutes); // GET/POST /api/admin/product-in
 router.use("/facebook", FacebookRoutes); // GET/POST /api/facebook/webhook (V4) - inert when unconfigured
 router.use("/channels", ChannelsRoutes); // V6 per-client Facebook/WhatsApp
 router.use("/connector", ConnectorRoutes);
-router.use("/push", PushRoutes); // footer bell: config/subscribe/unsubscribe (click-only enable) // V6 generic REST connector
+router.use("/push", PushRoutes); // dashboard bell: config/subscribe/unsubscribe (click-only enable) // V6 generic REST connector
 export const ApiRoutes = router;

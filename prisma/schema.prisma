@@ -976,3 +976,16 @@ model PushSubscription {
   @@index([audience, clientKey])
   @@map("push_subscriptions")
 }
+
+model NotificationRead {
+  id        String   @id @default(cuid())
+  audience  String // owner | portal (registered users only)
+  actorId   String // owner username / portal user id
+  clientKey String?
+  notifKey  String // lead:<id> | unanswered:<id>
+  createdAt DateTime @default(now())
+
+  @@unique([audience, actorId, notifKey])
+  @@index([audience, actorId])
+  @@map("notification_reads")
+}

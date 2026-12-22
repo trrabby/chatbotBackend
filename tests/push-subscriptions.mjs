@@ -1,4 +1,4 @@
-// Footer bell push storage: validation + VAPID config gate. Run after tsc.
+// Dashboard bell push storage (registered users only): validation + VAPID config gate. Run after tsc.
 import assert from "node:assert";
 let checks = 0; const ok = (c, m) => { checks++; assert.ok(c, m); };
 process.env.VAPID_PUBLIC_KEY = "B".repeat(87);
@@ -12,5 +12,6 @@ const good = { audience: "portal", subscription: { endpoint: "https://push.examp
 ok(P.validateSubscription(good).value.audience === "portal", "valid subscription");
 ok(!!P.validateSubscription({ subscription: { endpoint: "http://x.example/a", keys: good.subscription.keys } }).error, "http endpoint refused");
 ok(!!P.validateSubscription({ subscription: { endpoint: "https://x.example/a", keys: { p256dh: "short", auth: "B".repeat(22) } } }).error, "bad p256dh refused");
-ok(P.validateSubscription({ ...good, audience: "hacker" }).value.audience === "public", "unknown audience falls to public");
+ok(!!P.validateSubscription({ ...good, audience: "hacker" }).error, "unknown/public audience refused");
+ok(!!P.validateSubscription({ subscription: good.subscription }).error, "missing audience refused");
 console.log(`push-subscriptions: ${checks} checks passed`);

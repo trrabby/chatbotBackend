@@ -259,4 +259,4 @@ owner-model 51 + owner-audit 25 + answering 90 + settings-email-own 69
 tsc clean; prisma validate ok; additive migration 20261222000000.
 Not pushed (no .git in this tree; parent handles delivery).
 Licence keys added: none.
-| PUSH-01 | Web-push subscription storage for footer bell (click-only enable, no auto prompt): GET /api/push/config, POST/DELETE /api/push/subscribe, audience public/owner(dev session)/portal(session-bound clientKey), endpoint+keys validation, PushSubscription model + migration 20261223000000, VAPID env + generate-vapid script; no licence keys | owner directive 22 Dec 2026 | src/app/modules/Push, prisma | test:push 6 + tsc + prisma validate | Done (not pushed) |
+| PUSH-01 | Dashboard notifications+web-push registered only (public refused): GET /api/push/notifications, POST read (leads/unanswered per-user unread, migration 20261224000000), config/subscribe owner/portal session-bound, VAPID; no licence keys | owner 22 Dec 2026 | src/app/modules/Push, prisma | test:push + tsc + live | Done |

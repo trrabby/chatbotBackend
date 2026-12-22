@@ -1,11 +1,11 @@
-/* Web-push subscription storage (footer bell, click-only enable).
+/* Web-push subscription storage (dashboard bell, click-only enable).
    No auto prompt anywhere: the browser permission request happens only
    when the user taps the bell in the footer. This module stores the
    subscription; VAPID keys come from env (generate once:
    `npm run generate-vapid`, keep the private key secret/stable).
    Audience binding: owner subscriptions need a developer session,
    portal subscriptions a portal session (bound to its clientKey),
-   public (home footer) needs none. Endpoint possession authorises
+   public audience is REFUSED — notifications are for registered users only. Endpoint possession authorises
    unsubscribe. Licence keys: none. */
 import { Router, Request, Response } from "express";
 import { prisma } from "../../../shared/prisma";
@@ -32,7 +32,8 @@ export function validateSubscription(body: any): { error?: string; value?: any }
   const p256dh = sub?.keys?.p256dh, auth = sub?.keys?.auth;
   if (!b64urlOk(p256dh, 80, 120)) return { error: "Subscription key (p256dh) is missing or malformed." };
   if (!b64urlOk(auth, 16, 64)) return { error: "Subscription auth secret is missing or malformed." };
-  const audience = ["public", "owner", "portal"].includes(body?.audience) ? body.audience : "public";
+  const audience = ["owner", "portal"].includes(body?.audience) ? body.audience : null;
+  if (!audience) return { error: "Notifications are for registered users only — sign in to a dashboard first." };
   return { value: { endpoint, p256dh, auth, audience } };
 }
 
@@ -57,7 +58,8 @@ const bindAudience = async (req: Request, res: Response, audience: string):
     const p = principalOf(req);
     return { clientKey: p.clientKey, actorId: p.userId };
   }
-  return { clientKey: null, actorId: null };
+  res.status(401).json({ success: false, code: "UNAUTHORIZED", message: "Notifications are for registered users only — sign in to a dashboard first." });
+  return null;
 };
 
 router.post("/subscribe", async (req: Request, res: Response) => {
@@ -84,6 +86,49 @@ router.delete("/subscribe", async (req: Request, res: Response) => {
   if (!endpoint) { res.status(400).json({ success: false, code: "VALIDATION_ERROR", message: "Endpoint is required to unsubscribe." }); return; }
   const r = await db.pushSubscription.deleteMany({ where: { endpoint } });
   res.json({ success: true, data: { unsubscribed: r.count > 0 } });
+});
+
+/* Dashboard notifications: derived live from new leads + open unanswered
+   questions (portal scoped to its client, owner across clients), unread
+   tracked per logged-in user in notification_reads. */
+async function notificationItems(bound: { clientKey: string | null }, audience: string) {
+  const scope = audience === "portal" ? { clientKey: bound.clientKey as string } : {};
+  const [leads, unanswered] = await Promise.all([
+    db.lead.findMany({ where: { ...scope, status: "NEW", deletedAt: null }, orderBy: { createdAt: "desc" }, take: 30 }).catch(() => []),
+    db.unansweredQuestion.findMany({ where: { ...scope, resolved: false, deletedAt: null }, orderBy: { createdAt: "desc" }, take: 30 }).catch(() => []),
+  ]);
+  const items = [
+    ...leads.map((l: any) => ({ key: `lead:${l.id}`, type: "lead", title: "New lead",
+      body: [l.name, l.phone, l.productInterest].filter(Boolean).join(" · ") || "A visitor left their details.",
+      clientKey: l.clientKey, at: l.createdAt })),
+    ...unanswered.map((q: any) => ({ key: `unanswered:${q.id}`, type: "unanswered", title: "Unanswered question",
+      body: String(q.question || "").slice(0, 160), clientKey: q.clientKey, at: q.createdAt })),
+  ].sort((a, b) => +new Date(b.at) - +new Date(a.at)).slice(0, 50);
+  return items;
+}
+router.get("/notifications", async (req: Request, res: Response) => {
+  const audience = String(req.query.audience || "");
+  if (!["owner", "portal"].includes(audience)) {
+    res.status(401).json({ success: false, code: "UNAUTHORIZED", message: "Notifications are for registered users only — sign in to a dashboard first." }); return;
+  }
+  const bound = await bindAudience(req, res, audience); if (!bound) return;
+  const items = await notificationItems(bound, audience);
+  const reads = await db.notificationRead.findMany({ where: { audience, actorId: bound.actorId || "" }, select: { notifKey: true } }).catch(() => []);
+  const readSet = new Set(reads.map((r: any) => r.notifKey));
+  const out = items.map(i => ({ ...i, read: readSet.has(i.key) }));
+  res.json({ success: true, data: { items: out, unread: out.filter(i => !i.read).length } });
+});
+router.post("/notifications/read", async (req: Request, res: Response) => {
+  const audience = String(req.body?.audience || "");
+  if (!["owner", "portal"].includes(audience)) {
+    res.status(401).json({ success: false, code: "UNAUTHORIZED", message: "Notifications are for registered users only — sign in to a dashboard first." }); return;
+  }
+  const bound = await bindAudience(req, res, audience); if (!bound) return;
+  const keys = (Array.isArray(req.body?.keys) ? req.body.keys : []).map(String).slice(0, 100);
+  for (const notifKey of keys)
+    await db.notificationRead.upsert({ where: { audience_actorId_notifKey: { audience, actorId: bound.actorId || "", notifKey } },
+      create: { audience, actorId: bound.actorId || "", clientKey: bound.clientKey, notifKey }, update: {} }).catch(() => null);
+  res.json({ success: true, data: { read: keys.length } });
 });
 
 export const PushRoutes = router;
