@@ -316,7 +316,7 @@ r = await call("POST", "/api/chat/message", { headers: { "x-chatbot-client-key":
   body: { message: "What is WebCraft Chatbot and how does it work?", sessionId: "own-1", language: "en" } });
 ok(r.s === 200 && r.j.data.reply && r.j.data.reply.length > 10, "own chat answers on own domain: " + JSON.stringify(r.j).slice(0, 300));
 guard.__resetPublicGuard();
-r = await call("POST", "/api/chat/message", { headers: { "x-chatbot-client-key": "webcraft-chatbot", origin: "http://localhost:3500" },
+r = await call("POST", "/api/chat/message", { headers: { "x-chatbot-client-key": "webcraft-chatbot", origin: "http://localhost:3400" },
   body: { message: "hello", sessionId: "own-2", language: "en" } });
 ok(r.s === 200, "own chat answers on localhost dev");
 guard.__resetPublicGuard();

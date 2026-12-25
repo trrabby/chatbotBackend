@@ -38,7 +38,7 @@ Wrong key = clean **401**; admin-only push = **403**.
    keys — WebCraft sends them automatically as first-class licence fields.
 3. Set the product type sync settings:
    - Backend URL: the chatbot service origin, e.g. `https://chatbot.example.com`
-     (port 5500 behind the proxy).
+     (port 5400 behind the proxy).
    - Sync endpoint path: `/api/internal/license-sync`
    - Auth strategy: **BEARER_HEADER** (raw key header also accepted).
 4. Set the chatbot server env (see README → ENV KEYS): at minimum

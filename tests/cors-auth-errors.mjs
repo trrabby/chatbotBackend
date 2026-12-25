@@ -5,7 +5,7 @@
 // { success:false, message, code }.
 import assert from "node:assert";
 
-process.env.PORT = "5500";
+process.env.PORT = "5400";
 process.env.NODE_ENV = "production";
 process.env.DATABASE_URL = "postgresql://u:p@127.0.0.1:1/chatbot?schema=public&connect_timeout=2";
 process.env.DEV_USERNAME = "owner-test";
@@ -39,7 +39,7 @@ ok(await originAllowed(corsOptionsFromEnv({ CHATBOT_FRONTEND_URL: "https://chat.
 const restricted = corsOptionsFromEnv({ CORS_ORIGINS: "https://chat.example.com", CHATBOT_FRONTEND_URL: "https://owner.example.com" });
 ok(await originAllowed(restricted, "https://chat.example.com"), "allowlisted origin reflected");
 ok(await originAllowed(restricted, "https://owner.example.com"), "frontend origin joins explicit allowlist");
-ok(await originAllowed(restricted, "http://localhost:3500"), "loopback reflected for local frontend");
+ok(await originAllowed(restricted, "http://localhost:3400"), "loopback reflected for local frontend");
 ok(!(await originAllowed(restricted, "https://evil.example.com")), "unlisted origin not reflected when CORS_ORIGINS set");
 ok(await originAllowed(restricted, undefined), "no-Origin server callers allowed");
 assert.equal(restricted.credentials, true); passed++; console.log("ok - credentials:true");
@@ -140,7 +140,7 @@ try {
 
   // generic root stays plain text
   r = await fetch(`${base}/`);
-  ok(r.status === 200 && (await r.text()) === "Chatbot backend server is running at port 5500", "generic root plain text");
+  ok(r.status === 200 && (await r.text()) === "Chatbot backend server is running at port 5400", "generic root plain text");
 } finally {
   server.close();
 }

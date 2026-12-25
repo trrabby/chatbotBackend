@@ -16,7 +16,7 @@ process.env.BACKEND_PUBLIC_URL = "https://chatbotapi.example.com";
 
 const { SetupService, formatSetupReport } = await import("../dist/app/modules/Setup/setup.service.js");
 const status = await SetupService.getStatus();
-const report = formatSetupReport(status, 5500);
+const report = formatSetupReport(status, 5400);
 const ids = status.checks.map((c) => c.id);
 
 // Platform checks present
@@ -45,7 +45,7 @@ const blockers = new Set(["database", "migrations", "owner_login", "encryption",
 for (const c of status.checks.filter((c) => c.status === "error"))
   assert.ok(blockers.has(c.id), `non-blocker error: ${c.id}`);
 assert.match(report, /Chatbot platform/);
-assert.match(report, /port 5500/);
+assert.match(report, /port 5400/);
 assert.match(report, /chat\.example\.com\/owner/);
 assert.match(report, /FRONTEND_URL=https:\/\/chat\.example\.com/);
 assert.match(report, /BACKEND_PUBLIC_URL=https:\/\/chatbotapi\.example\.com/);

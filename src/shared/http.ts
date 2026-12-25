@@ -2,7 +2,7 @@
  * Cross-origin + error-envelope baseline (owner login "failed to fetch" fix,
  * 17 Dec 2026).
  *
- * CORS: the separate frontend (chatbotFrontend, port 3500) and client-site
+ * CORS: the separate frontend (chatbotFrontend, port 3400) and client-site
  * widgets call this API cross-origin with `credentials: "include"`. Browsers
  * reject credentialed responses whose Access-Control-Allow-Origin is "*"
  * (the old `cors()` default) or that omit

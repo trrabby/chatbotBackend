@@ -1,6 +1,6 @@
 # API Contract — for the separate frontend (V7)
 
-Backend base: same origin in production, port **5500** locally.
+Backend base: same origin in production, port **5400** locally.
 All JSON responses use `{ success: boolean, data?: …, message?: string }`;
 every error is `{ success: false, message, code }` with a stable code
 (`UNAUTHORIZED`/`FORBIDDEN`/`NOT_FOUND`/`INTERNAL_ERROR`/
@@ -13,8 +13,8 @@ unless noted (webhooks, health, exports, SSE stream). **V7 changed no
 route, method, or response shape** — only additive fields (dev-login
 `user.id`/`user.role`) and the removals listed at the end. **Generic
 backend root:** `GET /` and `GET /api` answer plain text only —
-`Chatbot backend server is running at port 5500` (actual configured
-port), no HTML. The separate frontend (`chatbotFrontend`, port 3500)
+`Chatbot backend server is running at port 5400` (actual configured
+port), no HTML. The separate frontend (`chatbotFrontend`, port 3400)
 shows everything: public home `/`, Owner Console `/owner`, Client
 Portal `/portal`. Backend `/admin`, `/portal`, `/setup` redirect to the
 frontend when `FRONTEND_URL` (alias `CHATBOT_FRONTEND_URL`) is set, else answer a plain

@@ -56,7 +56,7 @@ catalog as BOOLEAN).** `chatbotMessenger` already existed.
 first-class licence fields, never catalog keys. See
 [Licence keys](#licence-keys) and `WEBCRAFT-CONNECT.md`.
 
-**Port: 5500 (project serial 6; database 5501, frontend 3500).** Node **≥ 22**. Build:
+**Port: 5400 (project serial 5; database 5401, frontend 3400).** Node **≥ 22**. Build:
 `prisma generate && prisma migrate deploy && tsc`.
 
 ---
@@ -125,7 +125,7 @@ a domain allowlist and rate limiting.
   (owner features/cap/domain/rate never overwritten), drift endpoint,
   usage/health/leads/conversations/channels reporting, break-glass pause
   with audit.
-- **Generic backend root:** `GET /` and `GET /api` answer plain text `Chatbot backend server is running at port 5500` — no HTML from the backend. The separate frontend (`chatbotFrontend`, port 3500) shows everything.
+- **Generic backend root:** `GET /` and `GET /api` answer plain text `Chatbot backend server is running at port 5400` — no HTML from the backend. The separate frontend (`chatbotFrontend`, port 3400) shows everything.
 - **Public home** (frontend `/`): Bengali-first marketing site (EN toggle) expressing the
   chatbot, with live aggregate stats from `GET /api/public/stats` (real DB
   counts only, no client names/PII; hidden when zero/unavailable) and every
@@ -151,12 +151,12 @@ a domain allowlist and rate limiting.
                                        │  HTTPS + licence key (Bearer)
                                        ▼
 ┌────────────────────────────────────────────────────────────────────────┐
-│  Chatbot Platform V7  (Express 5 + Prisma 6.7 + PostgreSQL, port 5500) │
+│  Chatbot Platform V7  (Express 5 + Prisma 6.7 + PostgreSQL, port 5400) │
 │                                                                        │
 │   / and /api     plain text: "Chatbot backend server is running       │
-│                  at port 5500" (generic backend, no HTML)              │
+│                  at port 5400" (generic backend, no HTML)              │
 │   /admin /portal /setup   redirect to the separate frontend           │
-│                  (chatbotFrontend 3500: home + /owner + /portal)       │
+│                  (chatbotFrontend 3400: home + /owner + /portal)       │
 │   /embed/widget.js   widget bundle served to every site                │
 │   /api/chat/*        website chat (domain allowlist + rate limit)      │
 │   /api/portal/*      portal API (owner/staff/viewer, SSO)              │
@@ -228,16 +228,16 @@ built-in local TF-IDF matcher.
 cp .env.example .env        # fill DATABASE_URL + keys (see ENV KEYS)
 npm install
 npm run migrate             # create tables in your local PostgreSQL
-npm run dev                 # http://localhost:5500  (plain-text root; UI is the separate frontend, port 3500)
+npm run dev                 # http://localhost:5400  (plain-text root; UI is the separate frontend, port 3400)
 ```
 
-Then check `GET http://localhost:5500/api/health` (database reachable) and
+Then check `GET http://localhost:5400/api/health` (database reachable) and
 `GET /api/setup/status` (setup checklist JSON: database, client key,
 licence, shop connection, AI keys). The backend serves **no HTML**: `/` and
 `/api` answer plain text, `/admin` `/portal` `/setup` redirect to the
 separate frontend when `FRONTEND_URL` is set. Public home, Owner
 Console (`/owner`) and Client Portal (`/portal`) all live in
-`chatbotFrontend` (port 3500) — the only two human doors.
+`chatbotFrontend` (port 3400) — the only two human doors.
 
 For a first local chat test only, `LICENSE_MODE=open` disables licence
 enforcement — **never in production** (production is `enforce`; note that
@@ -251,9 +251,9 @@ backend startup (see Full installation, Step 13).
 
 | Script | Command | Purpose |
 |---|---|---|
-| `npm run dev` | `PORT=5500 tsx watch src/server.ts` | Run backend locally with reload (port 5500). |
+| `npm run dev` | `PORT=5400 tsx watch src/server.ts` | Run backend locally with reload (port 5400). |
 | `npm run build` | `prisma generate && prisma migrate deploy && tsc` | Production build; auto-migrates (`DATABASE_URL` needed at build time). |
-| `npm run start` | `PORT=5500 node dist/server.js` | Run the production build (port 5500). |
+| `npm run start` | `PORT=5400 node dist/server.js` | Run the production build (port 5400). |
 | `npm run typecheck` | `tsc --noEmit` | TypeScript check without emitting. |
 | `npm run smoke` | `node tests/smoke.mjs` | Smoke test suite. |
 | `npm run test:cors` | `node tests/cors-auth-errors.mjs` | CORS preflight/credentials + auth error-envelope assertions (needs compiled `dist/`). |
@@ -294,7 +294,7 @@ credentials are never shared with AI.
 - **Build command:** `npm run build`
   (= `prisma generate && prisma migrate deploy && tsc` — pushes auto-migrate;
   `DATABASE_URL` must be available at build time).
-- **Start command:** `npm start` (`node dist/server.js`). **Port 5500.**
+- **Start command:** `npm start` (`node dist/server.js`). **Port 5400.**
 - Set every production env key from the ENV KEYS table in the Dokploy/
   Hostinger env panel — especially `NODE_ENV=production`,
   `LICENSE_MODE=enforce`, `DATABASE_URL`, `CHATBOT_ADMIN_KEY`,
@@ -311,19 +311,19 @@ credentials are never shared with AI.
 ## Full installation — step by step (easy words)
 
 This is the complete process, in order. Two parts: **backend** (this repo,
-`trrabby/chatbotBackend`, port **5500**) and **frontend**
+`trrabby/chatbotBackend`, port **5400**) and **frontend**
 (`trrabby/chatbotFrontend`, port **3500** — public home, Owner Console
-`/owner`, Client Portal `/portal`). Database is PostgreSQL on port **5501**.
-Project serial 6: backend 5500, database 5501, frontend 3500 — do not change
+`/owner`, Client Portal `/portal`). Database is PostgreSQL on port **5401**.
+Project serial 5: backend 5400, database 5401, frontend 3400 — do not change
 these ports.
 
 ### Step 1 — Create the database
 
 1. In Dokploy (or your PostgreSQL server) create a PostgreSQL database,
    e.g. name `chatbot`, with a strong password. Expose/map it on port
-   **5501** if your setup uses host ports.
+   **5401** if your setup uses host ports.
 2. Note the connection string:
-   `postgresql://<user>:<password>@<host>:5501/chatbot?schema=public`
+   `postgresql://<user>:<password>@<host>:5401/chatbot?schema=public`
    Inside Dokploy the host is usually the database service name, not
    `localhost`.
 
@@ -336,10 +336,10 @@ these ports.
    (= `prisma generate && prisma migrate deploy && tsc` — every deploy
    applies new database migrations automatically, so `DATABASE_URL` must be
    available **at build time**, not only at runtime).
-3. Start command: `npm start`. Port: **5500**.
+3. Start command: `npm start`. Port: **5400**.
 4. Set the mandatory env (Step 3), then deploy.
 5. Check: open `https://chatbotapi.webcraft.com.bd/` — it must answer plain
-   text `Chatbot backend server is running at port 5500` (no HTML — that is
+   text `Chatbot backend server is running at port 5400` (no HTML — that is
    correct). Then `GET /api/health` must be OK (database reachable), and the
    startup log must end with the platform diagnostics / READY lines.
 
@@ -350,9 +350,9 @@ Settings / the portal, or is an optional fallback (full table: ENV KEYS).
 
 | Key | Value | Why |
 |---|---|---|
-| `PORT` | `5500` | Backend port (serial 6). |
+| `PORT` | `5400` | Backend port (serial 5). |
 | `NODE_ENV` | `production` | Turns on production guards. |
-| `DATABASE_URL` | `postgresql://…:5501/chatbot?schema=public` | The database from Step 1. Needed at build + runtime. |
+| `DATABASE_URL` | `postgresql://…:5401/chatbot?schema=public` | The database from Step 1. Needed at build + runtime. |
 | `LICENSE_MODE` | `enforce` | Licence enforcement on. Missing = open — never leave it unset live. |
 | `DEV_USERNAME` | your owner username | Owner Console login name. |
 | `DEV_PASSWORD_HASH` | output of `npm run hash-password` (colon form) | Owner password, hashed. See Step 5. |
@@ -368,8 +368,8 @@ it. Env changes do nothing until you **redeploy**.
 
 ### Step 4 — Domains
 
-1. `chatbotapi.webcraft.com.bd` → backend application (port 5500).
-2. `chatbot.webcraft.com.bd` → frontend application (port 3500).
+1. `chatbotapi.webcraft.com.bd` → backend application (port 5400).
+2. `chatbot.webcraft.com.bd` → frontend application (port 3400).
 3. Both HTTPS. The pair must match `BACKEND_PUBLIC_URL` + `FRONTEND_URL`
    above — API domain in the frontend variable (or the reverse) is the most
    common setup mistake; the startup log warns about it.
@@ -580,7 +580,7 @@ Every error is `{success:false, code, message, messageBn}` — read the code:
 | `WEBHOOK_URL_INVALID` / `WEBHOOK_SSRF_BLOCKED` / `WEBHOOK_HTTP_ERROR` / `WEBHOOK_TIMEOUT` | Webhook URL wrong, private/internal address refused, endpoint returned an error, or did not answer. |
 | `MUST_CHANGE_PASSWORD` | Portal user must change the preset password first. |
 | Widget not showing | Check licence features (`chatbot` on), cap not exhausted, domain approved, frontend rebuilt after `NEXT_PUBLIC_*` change. |
-| Health 503 | Database unreachable → check `DATABASE_URL` (host/port 5501/credentials) in Dokploy. |
+| Health 503 | Database unreachable → check `DATABASE_URL` (host/port 5401/credentials) in Dokploy. |
 
 ## Public home
 
@@ -1005,7 +1005,7 @@ fields pushed flat by WebCraft — **never** add them as catalog keys.
 
 **Only these env keys are mandatory in production** — everything else is
 managed from Settings / the portal, or is an optional fallback:
-`PORT=5500` · `NODE_ENV=production` · `DATABASE_URL` (database port 5501) ·
+`PORT=5400` · `NODE_ENV=production` · `DATABASE_URL` (database port 5401) ·
 `LICENSE_MODE=enforce` · `DEV_USERNAME` · `DEV_PASSWORD_HASH` ·
 `DEV_TOKEN_SECRET` · `SETTINGS_ENCRYPTION_KEY` · the URL pair
 `BACKEND_PUBLIC_URL=https://chatbotapi.webcraft.com.bd` (this API) +
@@ -1023,7 +1023,7 @@ are bound hashed at provision/console; `WEBCRAFT_LICENSE_KEY` env is a
 is **optional**; `FRONTEND_URL` only drives the
 `/admin` `/portal` `/setup` redirects; it never restricts CORS by itself.
 
-**CORS:** browser calls are cross-origin (frontend port 3500, widgets on
+**CORS:** browser calls are cross-origin (frontend port 3400, widgets on
 client sites) and use `credentials: "include"`, so the API **reflects the
 request Origin** (never `*` with credentials) and sends
 `Access-Control-Allow-Credentials: true`; `OPTIONS` preflight is answered
@@ -1172,11 +1172,11 @@ failures:
 
 | Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
 |---|---|---|---|---|---|---|---|
-| `PORT` | Optional | Chatbot server .env | Operator | — | Public | `5500` | Defaults to 5500. Wrong port = Dokploy/proxy cannot reach the service; keep 5500. |
+| `PORT` | Optional | Chatbot server .env | Operator | — | Public | `5400` | Defaults to 5400. Wrong port = Dokploy/proxy cannot reach the service; keep 5400. |
 | `NODE_ENV` | Optional | Chatbot server .env | Operator | — | Public | `development` | Unset = development behaviour (looser guards). Production must be `production`. |
-| `DATABASE_URL` | Required | Chatbot server .env | Operator | — | Secret | `"postgresql://user:password@localhost:5501/chatbot?schema=public"` | No database = service cannot start / health 503. Wrong credentials = same. |
+| `DATABASE_URL` | Required | Chatbot server .env | Operator | — | Secret | `"postgresql://user:password@localhost:5401/chatbot?schema=public"` | No database = service cannot start / health 503. Wrong credentials = same. |
 | `BACKEND_PUBLIC_URL` | Optional | Chatbot server .env | Operator | Backend API origin | Public | `https://chatbotapi.example.com` | THIS backend API origin for embed/install snippets. Pair example: `BACKEND_PUBLIC_URL=https://chatbotapi.webcraft.com.bd` + `FRONTEND_URL=https://chatbot.webcraft.com.bd`. Wrong value = snippets point at the wrong host. |
-| `FRONTEND_URL` | Optional | Chatbot server .env | Operator | Frontend origin (chatbotFrontend, port 3500) | Public | `https://chatbot.example.com` | Interface origin (home/owner/portal). Set = backend `/admin` `/portal` `/setup` redirect there; unset = plain pointer message. Backend `/` and `/api` always plain server-running text. |
+| `FRONTEND_URL` | Optional | Chatbot server .env | Operator | Frontend origin (chatbotFrontend, port 3400) | Public | `https://chatbot.example.com` | Interface origin (home/owner/portal). Set = backend `/admin` `/portal` `/setup` redirect there; unset = plain pointer message. Backend `/` and `/api` always plain server-running text. |
 | `PUBLIC_BASE_URL` | Optional | Chatbot server .env | Operator | Legacy alias of `BACKEND_PUBLIC_URL` | Public | `(blank)` | Legacy alias only — prefer `BACKEND_PUBLIC_URL`. A frontend-looking value (`chatbot.*`) is treated as the frontend and warned about in the startup log, never used for embed snippets. |
 | `CHATBOT_FRONTEND_URL` | Optional | Chatbot server .env | Operator | Legacy alias of `FRONTEND_URL` | Public | `(blank)` | Legacy alias only — prefer `FRONTEND_URL`. |
 | `CORS_ORIGINS` | Optional | Chatbot server .env | Operator | Frontend origin + every client site running the widget | Public | `(blank)` | Unset = reflect any browser Origin with credentials (never `*`), so frontend `credentials:"include"` and widgets on arbitrary client sites work. Set = only listed origins (+ `FRONTEND_URL` + loopback) reflected; a forgotten widget/frontend origin is blocked by the browser ("failed to fetch"). |

@@ -61,7 +61,7 @@ async function buildChecks(): Promise<SetupCheck[]> {
     if (!dbOk && !dbErr) dbErr = "timed out after 3s";
   }
   push(!databaseUrlSet
-    ? { id: "database", label: "Database", status: "error", detail: "DATABASE_URL is not set — clients, memory, leads and settings have nowhere to live.", fix: "Set DATABASE_URL in .env (serial 6 database port 5501), then run npm run deploy." }
+    ? { id: "database", label: "Database", status: "error", detail: "DATABASE_URL is not set — clients, memory, leads and settings have nowhere to live.", fix: "Set DATABASE_URL in .env (serial 5 database port 5401), then run npm run deploy." }
     : dbOk
       ? { id: "database", label: "Database", status: "ok", detail: "PostgreSQL answered SELECT 1." }
       : { id: "database", label: "Database", status: "error", detail: `Could not reach PostgreSQL (${dbErr}).`, fix: "Check PostgreSQL is running and DATABASE_URL is correct, then run npm run deploy." });

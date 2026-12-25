@@ -36,8 +36,8 @@ export function resolveUrls(env: NodeJS.ProcessEnv = process.env): ResolvedUrls 
 }
 const urls = resolveUrls();
 export const config = {
-  port: num(process.env.PORT, 5500),
-  // Separate frontend (chatbotFrontend, port 3500) shows everything:
+  port: num(process.env.PORT, 5400),
+  // Separate frontend (chatbotFrontend, port 3400) shows everything:
   // public home, Owner Console, Client Portal. Backend root stays plain.
   backendPublicUrl: urls.backendPublicUrl,
   frontendUrl: urls.frontendUrl,

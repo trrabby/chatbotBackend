@@ -45,7 +45,7 @@ app.get("/api/health", healthHandler);
 // Generic backend root (owner, 17 Dec 2026): like his other backends, the
 // API root answers plain text only. Everything visible — public home,
 // Owner Console, Client Portal — lives in the separate frontend
-// (trrabby/chatbotFrontend, port 3500). No HTML is served from here.
+// (trrabby/chatbotFrontend, port 3400). No HTML is served from here.
 const runningHandler = (_req: express.Request, res: express.Response) => {
   res.type("text/plain").send(`Chatbot backend server is running at port ${config.port}`);
 };
@@ -55,7 +55,7 @@ app.get("/api", runningHandler);
 // FRONTEND_URL (alias CHATBOT_FRONTEND_URL) is configured, else plain pointer.
 const frontendRedirect = (frontendPath: string) => (_req: express.Request, res: express.Response) => {
   if (config.frontendUrl) { res.redirect(302, `${config.frontendUrl}${frontendPath}`); return; }
-  res.type("text/plain").send(`Chatbot backend server is running at port ${config.port}. The interface is in the separate chatbot frontend (chatbotFrontend, port 3500) at ${frontendPath} — set FRONTEND_URL=https://chatbot.webcraft.com.bd on this backend to redirect here automatically.`);
+  res.type("text/plain").send(`Chatbot backend server is running at port ${config.port}. The interface is in the separate chatbot frontend (chatbotFrontend, port 3400) at ${frontendPath} — set FRONTEND_URL=https://chatbot.webcraft.com.bd on this backend to redirect here automatically.`);
 };
 app.get("/admin", frontendRedirect("/owner"));
 app.get("/portal", frontendRedirect("/portal"));

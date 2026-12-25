@@ -30,7 +30,7 @@ Status: Done=end-to-end+tested here. Partial=honest limit.
 |A-01|Generic REST connector; knowledge-only|v6|Done|
 |A-02|WebCraft-app connector contract doc|doc|Done|
 |D-01|README fully updated|inspect|Done|
-|D-02|.env.example; node>=22; build generate+migrate+compile; port 5500|build|Done|
+|D-02|.env.example; node>=22; build generate+migrate+compile; port 5400|build|Done|
 |D-03|Fresh DB migrations, suites, prod boot smoke, tsc|run|Partial — fresh DB all 6 migrations applied + prod boot/health/portal/admin/widget 200; prisma generate engine download ECONNRESET on this VM, deploy build runs it|
 |D-04|Push main+read-back SHA or blocker+zip|github|Done — ba721ed|
 |P-06|Admin portal invite button: per-client create/resend, email+role owner default, copy link, expiry, already-active, audit, cross-client guard|v6|Done|
@@ -81,7 +81,7 @@ for frontend `credentials:"include"` calls. Fixed + audited vs saved contexts.
 |A-02|Every JSON error `{success:false,message,code}` (401 UNAUTHORIZED/403 FORBIDDEN/404 NOT_FOUND/500 INTERNAL_ERROR/503 SERVICE_UNAVAILABLE…), unknown route JSON 404, malformed JSON 400, licence-sync keeps `synced:false` + gains success/code|cors-auth-errors|Done|
 |A-03|Health `/health` + `/api/health` honest DB check; 503 carries message+code|cors-auth-errors|Done|
 |A-04|5xx messages sanitised (dev/portal/platform/KB/memory/admin/settings/licence wraps log original, never leak)|cors-auth-errors+grep|Done|
-|A-05|Serial 6: backend 5500/db 5501/frontend 3500 in scripts+README; generic plain-text root; script names unprefixed (migrate/deploy/studio/reset/push/status/format/validate/generate)|inspect+smoke|Done|
+|A-05|Serial 5: backend 5400/db 5401/frontend 3400 in scripts+README; generic plain-text root; script names unprefixed (migrate/deploy/studio/reset/push/status/format/validate/generate)|inspect+smoke|Done|
 |A-06|Mandatory env only (PORT/NODE_ENV/DATABASE_URL/LICENSE_MODE/DEV_USERNAME/DEV_PASSWORD_HASH/DEV_TOKEN_SECRET/SETTINGS_ENCRYPTION_KEY/PUBLIC_BASE_URL; WEBCRAFT_LICENSE_KEY + CHATBOT_ADMIN_KEY optional), rest Settings/portal; `CHATBOT_FRONTEND_URL` optional; README env table = .env.example (172 keys)|script cross-check|Done|
 |A-07|Licence contract flat/policy/FULL_LOCK exact copy, settings-master 403+audit, tenant isolation, audit trail, two doors (Owner Console + Client Portal, no admin-key human login)|v55-contract+v6-platform+v6-settings-connection|Done|
 |A-08|README truth: no backend HTML (legacy public/*.html unserved), run/deploy/setup-status paths, CORS/error contract, mandatory env|inspect|Done|
@@ -93,7 +93,7 @@ embedded (feature in product project licence) / webcraft-standalone /
 admin-only (Owner Console), exactly one licence commander per client.
 | # | Feature | Test | Status |
 |---|---|---|---|
-|O-01|Startup log is platform diagnostics: port 5500, DB, migrations, clients by commander, licence enforce, WebCraft optional (unset=OK), Owner login, encryption, frontend URL, per-client channels/AI summary, READY unless true blocker|startup-diagnostics+smoke|Done|
+|O-01|Startup log is platform diagnostics: port 5400, DB, migrations, clients by commander, licence enforce, WebCraft optional (unset=OK), Owner login, encryption, frontend URL, per-client channels/AI summary, READY unless true blocker|startup-diagnostics+smoke|Done|
 |O-02|Legacy checks removed: CHATBOT_CLIENT_KEY required, single-shop LICENSE_MODE licence, SHOP_API_BASE_URL localhost:5100, shop reachable/config secret, global AI/vision/websearch/product-index, FB_* env, localhost setup/admin URLs, shop-patch refs in diagnostics|startup-diagnostics grep|Done|
 |O-03|`licenceCommander` column (default webcraft-standalone for existing clients) + migration 20261219000000; WEBCRAFT_LICENSE_KEY optional in README/.env.example; legacy env (CHATBOT_CLIENT_KEY, SHOP_*, LICENSE_FEATURES/STATUS, FB_*) marked deprecated|inspect+env sync 172|Done|
 Licence keys added: none.
