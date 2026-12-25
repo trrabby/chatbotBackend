@@ -23,6 +23,7 @@ import { testAiSettings, testChannelSettings, testEmailSettings, testWebhookSett
 import { emailRouting, resolveSmtpConfig, smtpPublicView } from "../Email/email.service";
 import { ensureOwnClient, ownClientStatus } from "../Platform/own-client";
 import { memoryStorage } from "../KnowledgeBase/memory.service";
+import { getMirrorStatus, syncMirror } from "../Mirror/mirror.service";
 import {
   addPresetLine, deletePresetLine, getPresetLines, reorderPresetLines,
   replacePresetLines, resetPresetLines, updatePresetLine,
@@ -280,6 +281,16 @@ export const OwnerUpdateController = {
   }),
 
   /* platform's own chatbot client (admin-only, no licence key) */
+  /* Phase 2 mirror: status + sync-now (owner, any client) */
+  mirrorStatus: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id));
+    res.json({ success: true, data: await getMirrorStatus(String(row.clientKey)) });
+  }),
+  mirrorSync: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id));
+    res.json({ success: true, data: await syncMirror(String(row.clientKey),
+      { actorType: "owner", actorId: "owner", ip: ipOf(req) }) });
+  }),
   ownClient: wrap(async (_req, res) => {
     res.json({ success: true, data: await ownClientStatus() });
   }),

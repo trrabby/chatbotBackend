@@ -264,3 +264,50 @@ Licence keys added: none.
 | P0-02 | Phase 0 reconciliation (26 Dec): connector editor sends confirmReplace:true only after accepted dirty-preset confirm; confirmOverwrite:true only after explicit overwrite confirm on backend 409 CONNECTOR_ROUTES_LOAD_FAILED (one retry); backend saveConfig honours confirmOverwrite and runs the routes guard BEFORE any write (refused save changes nothing, legacy connector included); connector route wrap honours ClassifiedError status (409 was flattened to 500 — fixed) + BN messages for both confirm codes. Licence keys: none | Phase 0/1 26 Dec 2026 | Connector service/route, shared/errors, frontend ops.tsx/ops-logic.ts | phase0 50 + frontend test:api 248 + live corrupt-routes 409→confirm→200 | Done |
 | P1-01 | Phase 1 live proof (26 Dec, local): fresh PostgreSQL 16 temp cluster :5401, 14 migrations applied, backend prod :5400, frontend prod :3400 (NEXT_PUBLIC_CHATBOT_API_URL=http://localhost:5400 baked pre-build, verified in .next chunk). E2E 39/39 via API + served pages (/, /owner, /portal 200): owner login wrong user/password classified + right; insider+outsider create (licence key hashed/not returned, domain, cap 5000, rate 120, secret/snippet once); preset-password portal login, dashboard 403 MUST_CHANGE_PASSWORD, forced change, dashboard loads, old password dead; settings greeting save/reload, unknown-section reset 404 + nothing changed; preset multiword BN save/reload exact; connector save/reload, preset 409 without confirmReplace, applies with it, knowledge-only save; widget config allowed domain 200 enabled, wrong domain 403 DOMAIN_NOT_ALLOWED, embed/widget.js 200; problem question answered built-in/no-AI (local mock shop catalogue + seeded memory), thumbs feedback 200 with answerLogId; lead pitch→phone→portal leads list (1 lead); mock SMTP (local protocol server) test email delivered; AI own-key invalid classified AI_AUTH_FAILED (local 401 mock; real provider earlier AI_TIMEOUT). Real SMTP/AI/domain/Dokploy NOT proven — owner live steps remain. Licence keys: none | Phase 1 26 Dec 2026 | whole platform | E2E script 39/39, IDs in plan checklist | Done (local); Dokploy/real-service proof pending owner |
 | V44/V45 | Pre-existing failures triaged 26 Dec (not Phase 0): v44-stub (chat + vision-off) fails only at "setup has a vision line" — SetupService was rewritten per-client and legacy ai_vision check intentionally removed (smoke/startup-diagnostics assert its absence); all earlier v44 assertions incl. vision-derived pass, menu assertion unreached. v45-transcript fails at V4.5/E browse bullet-duplication — locked answering pipeline (17 Dec) unified answer echoes product list from facts; offers assertion before it passes, remaining ~50 assertions unreached. Neither touched by Phase 0 files; fixing = update v44 test to per-client setup + decide browse-list behaviour in answering (Phase 6), not done here | triage 26 Dec 2026 | tests/v44-stub.mjs, tests/v45-transcript.mjs | run vs fresh dist | Documented, pre-existing |
+
+## Phase 2 — WebCraft mirror own-bot, BACKEND only (26 Dec 2026, no licence keys)
+Plan: chatbot-comprehensive-plan EXECUTION-PLAN Phase 2; checklist rows 49/64.
+Public base https://api.webcraft.com.bd/api; list endpoints only; no private/admin data.
+| # | Feature | Test | Status |
+|---|---|---|---|
+|P2-01|Server-side mirror sync: poll scheduler (per-client interval, due check) + hash diff per endpoint/item; products/packages/services/portfolio/testimonials/team + selected site-settings into client memory (KnowledgeEntry sourceType=mirror, indexed) + structured card data in metadata; unchanged items not rewritten|phase2-mirror|Done|
+|P2-02|Last snapshot on 503/failure: failed endpoint keeps previous entries/cards, status degraded + lastError + snapshotServed, other endpoints still sync; master seed remains fallback when no snapshot|phase2-mirror|Done|
+|P2-03|Dashboard-editable per-client mirror settings via registry section "mirror" (no raw JSON): enabled, public API base, endpoint paths (products/services/portfolio/testimonials/team/site-settings), sync interval, display-name mapping (line format), site base + package link template, max cards; defaults seeded for own client|phase2-mirror|Done|
+|P2-04|SSRF guard on dashboard URLs: https public only (no credentials/private/loopback/link-local/metadata/.local/.internal, DNS-resolved check at sync, redirect re-validate), endpoint paths list-only (must end /public, no placeholders/traversal/scheme)|phase2-mirror|Done|
+|P2-05|Owner + portal mirror status + sync-now endpoints (portal staff+ for sync, own client only; owner any client), audit|phase2-mirror|Done|
+|P2-06|Chat answering for mirror-enabled client: product/pricing/package/feature/service questions return unified answer (answering pipeline, skip stale FAQ) + cards[] {type product/package/service,image,name,nameBn,price,comparePrice,planType,features,featuresBn,ctaUrl,slug,tagline...}; package CTA = siteBase + /packages/{productSlug}; BN/EN|phase2-mirror|Done|
+|P2-07|FAQ/process/contact/why-us from site-settings snapshot (allowlisted keys only, pipe-delimited parsed); no snapshot -> master fallback (existing seed/pipeline)|phase2-mirror|Done|
+|P2-08|Quick presets WebCraft business type seeded (products, pricing, chatbot demo, school, apartment, contact; URL action where suitable) + own-client preset migration from previous seeded set|phase2-mirror+preset-lines-orbit|Done|
+Licence keys added in Phase 2: none.
+Phase 2 counts: 8 rows — 8 Done, 0 Partial, 0 Pending. Tests:
+phase2-mirror 61 (mock WebCraft API: sync/memory/cards, hash-diff unchanged,
+price-change 500->550 quoted, 503 snapshot served + degraded status,
+dashboard URL change -> 650 from new base, SSRF/list-only guards, owner+portal
+status/sync-now, card answers BN/EN, FAQ/process/contact snapshot, master
+fallback pre-snapshot, poll due-check, WebCraft presets) + full existing
+suites (all pass except pre-existing documented v44-stub/v45-transcript);
+tsc clean; prisma validate ok; no migration. Licence keys added: none.
+Not pushed (coordinator pushes).
+
+## Phase 2 reconciliation + FULL LIVE TEST (26 Dec 2026, no licence keys, pushed with this commit)
+| # | Feature | Test | Status |
+|---|---|---|---|
+|P2-R01|Frontend reconciled to exact backend contract: canonical keys mirror_enabled/mirror_public_api_base/mirror_site_base_url/mirror_package_link_template/mirror_sync_interval_minutes/mirror_max_cards/mirror_*_path/mirror_display_name_map (was mirror_base_url/mirror_link_base_url/mirror_settings_path/mirror_display_mapping + missing template/max-cards = duplicate assumed fields + unknown-key save); alias-tolerant read kept, backend key preserved; display mapping line format RAW=Display\|বাংলা read/encode; status snapshotServed/lastSuccessAt/counts incl cards+site-settings/created+updated+removed; sync primary POST .../mirror/sync, sync-now 404 fallback; cards featuresBn zipped + tagline/demo/highlighted rendered|test:mirror 28/28 + FE logic vs REAL registry payload (13 fields, 0 assumed, exact savePayload)|Done|
+|P2-R02|Embed widget.js renders cards[] safely (widget 6.2.0): stream meta/done + non-stream fallback capture, React-text only, safe http(s)/same-site URLs, image/price/compare/plan/features BN-EN/CTA/demo/highlighted; sources links sanitised|build:widget 260KB, served /embed/widget.js 200, stream meta+done cards live|Done|
+|P2-R03|Live-found fixes: BN CTA-sentence nameBn rejected; product synonyms name/slug-only (apartment query 6 mixed -> 2 exact); mirror-cards-v2 fingerprint so card-builder fixes refresh snapshot|phase2-mirror 62 + live re-ask|Done|
+|P2-L01|FULL LIVE: fresh PostgreSQL 16 temp cluster, all migrations applied, backend prod 5400, frontend prod 3400 (NEXT_PUBLIC_CHATBOT_API_URL=http://localhost:5400), own client webcraft-chatbot seeded mirror-enabled, REAL https://api.webcraft.com.bd/api sync state ok counts products22/services4/portfolio7/testimonials2/team1/site-settings5 cards26 created41, re-sync unchanged41|live script|Done|
+|P2-L02|Chat BN+EN live cards/prices/links: products 4, pricing 6, chatbot EN 4 (Starter ৳500/mo cmp1000, Standard 999, Premium 1999, Owner ৳10,000), chatbot BN 4 (৳৫০০/মাস BN features), school BN 4 (700/mo,1500/mo,30k,40k), apartment 2 exact, elite BN 6, contact/process from snapshot, presets 6 in public-config (products/pricing/chatbot-demo open-link/school/apartment/contact), stream cards|live script|Done|
+|P2-L03|Dashboard URL change proof: section save mirror_public_api_base -> local mock (MIRROR_ALLOW_PRIVATE_URLS test-only) + max_cards/display map, sync ok, bot quoted mock ৳650; mock products 503 -> sync degraded snapshotServed=true lastError HTTP 503 counts/cards preserved, bot still ৳650; restore real base -> sync ok cards26, bot back to ৳500|live script|Done|
+|P2-L04|Portal live: portal user created, forced password change, GET /api/portal/mirror/status 200 ok cards26, registry section mirror 13 exact keys, POST /api/portal/mirror/sync 200 unchanged41; owner status/sync + registry 13 exact keys|live script|Done|
+Licence keys added in reconciliation: none.
+Finisher re-verification (26 Dec 2026, this commit): fresh PostgreSQL cluster on
+5401, 14 migrations via `npm run build` (prisma generate + migrate deploy + tsc),
+backend prod 5400 + frontend prod 3400, own client seeded, REAL
+api.webcraft.com.bd sync ok (products22/services4/portfolio7/testimonials2/
+team1/site-settings5, cards26), BN+EN products/pricing/chatbot(500)/school(700)/
+apartment(1000)/elite(1000) cards with /packages/{slug} links, dashboard URL
+change to mock quoted 650, mock 503 degraded+snapshotServed still 650, restore
+real 500, portal status/registry/sync 200, presets products/pricing/chatbot-demo/
+school/apartment/contact, widget 6.2.0 cards[] (rebuild byte-identical).
+48/48 live assertions; all backend test:* suites pass (phase2-mirror 62);
+frontend test:api + typecheck + lint (0 errors) + prod build pass.

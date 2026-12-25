@@ -23,6 +23,7 @@ import {
 } from "../Settings/settings.registry";
 import { testAiSettings, testChannelSettings, testEmailSettings, testWebhookSettings } from "../Settings/settings.tests";
 import { memoryStorage } from "../KnowledgeBase/memory.service";
+import { getMirrorStatus, syncMirror } from "../Mirror/mirror.service";
 import {
   addPresetLine, deletePresetLine, getPresetLines, reorderPresetLines,
   replacePresetLines, resetPresetLines, updatePresetLine,
@@ -201,6 +202,15 @@ export const PortalController = {
   }),
   memoryStorage: wrap(async (req, res) => {
     res.json({ success: true, data: await memoryStorage(principalOf(req).clientKey) });
+  }),
+  /* Phase 2 mirror: own-client status; sync-now is staff+ (route guard) */
+  mirrorStatus: wrap(async (req, res) => {
+    res.json({ success: true, data: await getMirrorStatus(principalOf(req).clientKey) });
+  }),
+  mirrorSync: wrap(async (req, res) => {
+    const p = principalOf(req);
+    res.json({ success: true, data: await syncMirror(p.clientKey,
+      { actorType: "portal", actorId: p.userId, ip: ipOf(req) }) });
   }),
   /* preset lines (quick queries) — own client only, settings-master via registry */
   presetLines: wrap(async (req, res) => {

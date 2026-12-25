@@ -45,14 +45,15 @@ export interface PresetLine {
   enabled: boolean;
   order: number;
 }
-export type PresetBusinessType = "ecommerce" | "informative" | "school" | "apartment" | "generic";
+export type PresetBusinessType = "ecommerce" | "informative" | "school" | "apartment" | "webcraft" | "generic";
 export const PRESET_BUSINESS_TYPES: PresetBusinessType[] =
-  ["ecommerce", "informative", "school", "apartment", "generic"];
+  ["ecommerce", "informative", "school", "apartment", "webcraft", "generic"];
 
 /** Free-text businessType (wizard) -> preset family. Unknown = generic. */
 export function normaliseBusinessType(raw: unknown): PresetBusinessType {
   const t = String(raw || "").trim().toLowerCase().replace(/[\s_]+/g, "-");
   if (!t) return "generic";
+  if (/(webcraft|agency|software-company|it-company)/.test(t)) return "webcraft";
   if (/(e-?commerce|shop|store|retail|elite|fashion|grocery)/.test(t)) return "ecommerce";
   if (/(school|college|madrasa|education|academy|university|institute)/.test(t)) return "school";
   if (/(apartment|housing|residential|owner|flat|building|society)/.test(t)) return "apartment";
@@ -106,6 +107,18 @@ const DEFAULTS: Record<PresetBusinessType, Omit<PresetLine, "url" | "enabled" | 
     line("manager", "Contact the manager", "ম্যানেজারের সাথে যোগাযোগ", "phone", "lead",
       "Please ask the manager to contact me", "ম্যানেজারকে আমার সাথে যোগাযোগ করতে বলুন"),
   ],
+  webcraft: [
+    line("products", "What products do you offer?", "কী কী পণ্য আছে?", "star", "send-query",
+      "What products and services does WebCraft offer?", "WebCraft-এর কী কী পণ্য ও সেবা আছে?"),
+    line("pricing", "Pricing & packages", "মূল্য ও প্যাকেজ", "wallet", "send-query",
+      "What is the pricing of your packages?", "আপনাদের প্যাকেজের মূল্য কত?"),
+    line("chatbot-demo", "Chatbot demo", "চ্যাটবট ডেমো", "chat", "open-link"),
+    line("school", "School software", "স্কুল সফটওয়্যার", "book", "send-query",
+      "Tell me about the school management software and its pricing", "স্কুল ম্যানেজমেন্ট সফটওয়্যার ও এর মূল্য সম্পর্কে বলুন"),
+    line("apartment", "Apartment software", "অ্যাপার্টমেন্ট সফটওয়্যার", "home", "send-query",
+      "Tell me about Apartment Owner OS and its pricing", "Apartment Owner OS ও এর মূল্য সম্পর্কে বলুন"),
+    line("contact", "Contact WebCraft", "যোগাযোগ করুন", "pin", "open-link"),
+  ],
   generic: [
     line("help", "How can you help?", "কীভাবে সাহায্য করতে পারেন?", "help"),
     line("services", "Services & pricing", "সেবা ও মূল্য", "star", "send-query",
@@ -119,8 +132,12 @@ const DEFAULTS: Record<PresetBusinessType, Omit<PresetLine, "url" | "enabled" | 
 
 /** Seeded defaults for a business type (fresh copies, order 10/20/…). */
 export function defaultPresetLines(businessType?: unknown): PresetLine[] {
-  return DEFAULTS[normaliseBusinessType(businessType)].map((d, i) => ({
-    ...d, url: null, enabled: true, order: (i + 1) * 10,
+  const type = normaliseBusinessType(businessType);
+  const urls: Record<string, string> = type === "webcraft"
+    ? { "chatbot-demo": "https://chatbot.webcraft.com.bd", contact: "https://webcraft.com.bd/contact" }
+    : {};
+  return DEFAULTS[type].map((d, i) => ({
+    ...d, url: urls[d.id] ?? null, enabled: true, order: (i + 1) * 10,
   }));
 }
 

@@ -359,7 +359,7 @@ export const KnowledgeBaseService = {
     // metadata.ownerEdited so version-aware re-seeding never overwrites it.
     // The seeder itself passes metadata.ownerEdited=false explicitly.
     const prevMeta = (row.metadata && typeof row.metadata === "object") ? row.metadata : {};
-    if (prevMeta.seedKey && (input as any)?.metadata?.ownerEdited === undefined &&
+    if ((prevMeta.seedKey || prevMeta.mirrorKey) && (input as any)?.metadata?.ownerEdited === undefined &&
         ((data.title !== undefined && data.title !== row.title) ||
          (data.body !== undefined && data.body !== row.body) ||
          (data.category !== undefined && data.category !== row.category))) {

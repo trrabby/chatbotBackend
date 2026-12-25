@@ -29,6 +29,7 @@ import { ReviewsService } from "../Reviews/reviews.service";
 import { SettingsService } from "../Settings/settings.service";
 import { ShoppingResult, ShoppingService } from "../Shopping/shopping.service";
 import { runAnswering, type AnsweringResult } from "../Answering/answering.pipeline";
+import { mirrorAnswerFor, type MirrorCard } from "../Mirror/mirror.service";
 export interface ChatReply { sessionId: string; reply: string; intent: string; language: Lang; products: ShopProduct[]; recommendations: ShopProduct[]; sources: SourceLink[]; quickReplies: string[];
   /** V4: tap-to-shop menu actions for this reply (widget buttons / Messenger quick replies). */
   actions: MenuAction[]; /** V4: cart snapshot after a shopping action. */ cart?: ShoppingResult["cart"];
@@ -38,7 +39,13 @@ export interface ChatReply { sessionId: string; reply: string; intent: string; l
   /** Answering process: learning-log id for thumbs feedback
    *  (POST /api/chat/feedback {logId, rating:"up"|"down"}). */
   answerLogId?: string; feedbackId?: string; faqEntryId?: string;
-  answering?: { kind: string; confidence: number; faqEntryId?: string; staleFaqRefreshed?: boolean } }
+  answering?: { kind: string; confidence: number; faqEntryId?: string; staleFaqRefreshed?: boolean };
+  /** Phase 2 mirror: structured product/package/service cards (image, name
+   *  bn/en, price/compare, plan type, features, CTA link) for mirror-enabled
+   *  clients. Empty for ordinary shop clients. */
+  cards: MirrorCard[];
+  /** Phase 2 mirror internal state (snapshot served on source failure). */
+  mirror?: { topic: string; snapshotServed: boolean; lastSuccessAt: string | null } }
 export interface ChatInput { sessionId?: string; visitorId?: string; message: string; area?: "inside" | "outside"; subtotal?: number; shopJwt?: string; phone?: string; orderNumber?: string; language?: Lang;
   /** V4 */ channel?: "web" | "messenger"; action?: { type: "add_to_cart" | "apply_coupon" | "product_details" | "see_more" | "track_shipment" | "track_order" | "offers" | "shipping" | "gift" | "support" | "browse" | "menu" | "about" | "lead"; productId?: string; variantId?: number; quantity?: number; code?: string; presetId?: string;
   /** V4.3: guest cart items for coupon eligibility (guests have no shop cart). */
@@ -304,7 +311,7 @@ async function persist(sessionId: string | undefined, clientKey: string, visitor
       // was replied to, not just the follow-up text.
       { sessionId: session.id, role: "user", content: userMsg, ...(replyTo ? { metadata: { replyTo } } : {}) },
       { sessionId: session.id, role: "assistant", content: reply.reply, intent: reply.intent,
-        ...(reply.answerLogId ? { metadata: { answerLogId: reply.answerLogId, faqEntryId: reply.faqEntryId || null, answering: reply.answering || null } } : {}) } ] });
+        ...(reply.answerLogId || reply.cards?.length ? { metadata: { answerLogId: reply.answerLogId || null, faqEntryId: reply.faqEntryId || null, answering: reply.answering || null, cards: reply.cards || [], mirror: reply.mirror || null } as any } : {}) } ] });
     return session.id;
   } catch { return sessionId || "ephemeral-session"; }
 }
@@ -331,6 +338,7 @@ export const ChatService = {
     let flowQuickReplies: string[] | undefined; let handledByFlow = false;
     let shopUnavailable = false; let hadNoResults = false;
     let cart: ShoppingResult["cart"]; let replyIntent = intent as string;
+    let cards: MirrorCard[] = []; let mirrorMeta: ChatReply["mirror"];
     // V5.2: does the listing behind this reply have another page? Drives
     // ChatReply.hasMore → the widget's "See more" button.
     let listingHasMore = false;
@@ -400,6 +408,28 @@ export const ChatService = {
         return result;
       } catch { return null; }
     };
+    // ── PHASE 2 MIRROR: mirror-enabled clients (own WebCraft bot) answer
+    // product/pricing/package/feature/service + FAQ/process/contact from
+    // the synced public snapshot: unified answer via the answering pipeline
+    // (stale stored FAQ skipped — prices must be the synced ones) + cards[].
+    // No snapshot / mirror off / other topic -> null -> master fallback below.
+    // Guided flows and structured actions always win.
+    if (!dir?.pure && !input.action?.type
+        && !GiftService.hasFlow(sessionKey) && !ReturnsService.hasFlow(sessionKey)
+        && !pendingBuy.has(sessionKey) && !pendingNumberAsk.has(sessionKey)
+        && !LeadsService.getPendingLeadAsk(sessionKey)) {
+      const mirror = await mirrorAnswerFor(clientKey, input.message, lang).catch(() => null);
+      if (mirror) {
+        const res = await pipelineAnswer({ extraFacts: mirror.facts, skipFaq: true, fallbackReply: mirror.fallback });
+        if (!res || res.kind === "none" || res.kind === "clarify")
+          reply = await aiCompose(lang, input.message, mirror.facts, mirror.fallback, aiCtx);
+        products = []; // structured mirror cards replace shop product cards
+        cards = mirror.cards;
+        mirrorMeta = { topic: mirror.topic, snapshotServed: mirror.snapshotServed, lastSuccessAt: mirror.lastSuccessAt };
+        sources = mirror.cards.map((c) => ({ title: lang === "bn" ? c.nameBn : c.name, url: c.ctaUrl, snippet: c.priceLabel }));
+        handledByFlow = true; replyIntent = `mirror_${mirror.topic}`;
+      }
+    }
     // V4.7 guard: a "product search" whose text is ALL filler (the search
     // regexes stripped the nouns, e.g. "give me products") is a browse
     // request, never a named search for the filler itself.
@@ -1287,7 +1317,7 @@ export const ChatService = {
     // Messenger, where it renders as quick replies).
     const actions: MenuAction[] = menuEnabled && (replyIntent === "greeting" || replyIntent === "menu" || intent === "about") ? menuFor(lang) : [];
     const out: ChatReply = { sessionId: input.sessionId || "", reply, intent: handledByFlow ? replyIntent : intent, language: lang, products, recommendations, sources,
-      answerLogId: answeringLogId, feedbackId: answeringLogId, faqEntryId: answeringFaqId, answering: answeringMeta, quickReplies: flowQuickReplies ?? suggestionsFor({ lang, intent: handledByFlow ? replyIntent : intent, productCount: products.length, firstProductOutOfStock: products.length > 0 && products[0].stock !== undefined && products[0].stock <= 0, pending: mem.pendingFlow?.kind === "checkout" ? undefined : mem.pendingFlow?.kind, shoppingEnabled: shopConfig.cartActionsEnabled, hadNoResults, shopUnavailable }), actions, cart, hasMore: listingHasMore || undefined };
+      answerLogId: answeringLogId, feedbackId: answeringLogId, faqEntryId: answeringFaqId, answering: answeringMeta, quickReplies: flowQuickReplies ?? suggestionsFor({ lang, intent: handledByFlow ? replyIntent : intent, productCount: products.length, firstProductOutOfStock: products.length > 0 && products[0].stock !== undefined && products[0].stock <= 0, pending: mem.pendingFlow?.kind === "checkout" ? undefined : mem.pendingFlow?.kind, shoppingEnabled: shopConfig.cartActionsEnabled, hadNoResults, shopUnavailable }), actions, cart, cards, mirror: mirrorMeta, hasMore: listingHasMore || undefined };
     out.sessionId = await persist(input.sessionId, clientKey, input.visitorId, input.message, out, channel, replyTo);
     await SessionMemoryService.save(clientKey, out.sessionId).catch(() => undefined);
     if (unanswered) await AdminService.logUnanswered(clientKey, input.message, intent, out.sessionId);

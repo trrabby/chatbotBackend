@@ -58,7 +58,7 @@ for (const cls of ["cb-orbit", "cb-orbit-ring", "cb-orbit-disc", "cb-orbit-core"
   ok(widgetJs.includes(cls), "widget build contains " + cls);
 ok(widgetSrc.includes("prefers-reduced-motion") && widgetSrc.includes("env(safe-area-inset-bottom"), "reduced-motion + safe-area in source");
 ok(widgetSrc.includes("#5c092f") && widgetSrc.includes("#dc0050") && widgetSrc.includes("#180b14"), "plum/pink orbit colours");
-ok(fs.readFileSync(new URL("../public/embed/widget.version", import.meta.url), "utf8").trim() === "6.1.0", "widget version file 6.1.0");
+ok(fs.readFileSync(new URL("../public/embed/widget.version", import.meta.url), "utf8").trim() === "6.2.0", "widget version file 6.2.0");
 ok(fs.readFileSync(new URL("../public/home.html", import.meta.url), "utf8").includes("cb-orbit-ring"), "home static orbit preview");
 
 /* ── fake prisma (house pattern) ── */

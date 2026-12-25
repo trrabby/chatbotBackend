@@ -58,6 +58,30 @@ export interface ChatProduct {
   variants?: { id?: number; label: string; price?: number; stock?: number }[];
 }
 interface ChatSource { title: string; url: string; snippet?: string }
+/** Phase 2 mirror card (rich contract): product/package/service card with
+ *  image, BN/EN name+tagline, price/compare, plan type, features BN/EN,
+ *  CTA + demo links. Rendered as React text only — never raw HTML — and
+ *  only http(s)/same-site URLs may render (safeCardUrl). */
+export interface MirrorCard {
+  id?: string; type?: string; slug?: string; image?: string | null;
+  name?: string; nameBn?: string; tagline?: string; taglineBn?: string;
+  price?: number | null; comparePrice?: number | null;
+  priceLabel?: string; priceLabelBn?: string; planType?: string | null;
+  features?: string[]; featuresBn?: string[];
+  ctaUrl?: string; ctaLabel?: string; ctaLabelBn?: string;
+  demoUrl?: string | null; highlighted?: boolean;
+}
+const safeCardUrl = (v: unknown): string => {
+  const t = typeof v === "string" ? v.trim() : "";
+  if (/^https?:\/\/[^\s]+$/i.test(t)) return t;
+  if (/^\/(?!\/)[^\s]*$/.test(t)) return t;
+  return "";
+};
+const safeCards = (v: unknown): MirrorCard[] => (Array.isArray(v) ? v : [])
+  .filter((c: any) => c && typeof c === "object" && (c.name || c.nameBn || c.ctaUrl))
+  .slice(0, 12)
+  .map((c: any) => ({ ...c, image: safeCardUrl(c.image) || null,
+    ctaUrl: safeCardUrl(c.ctaUrl), demoUrl: safeCardUrl(c.demoUrl) || null }));
 interface MenuItem { id: string; label: string; message: string }
 /** Orbit/preset round: per-client preset line from public-config. */
 interface PresetLine { id: string; label: string; labelEn: string; labelBn: string;
@@ -93,7 +117,7 @@ const PresetIcon = ({ name }: { name: string }) => (
 const IconChat = () => (<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PRESET_ICON_PATHS.chat} /><path d="M8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01" strokeWidth="3" /></svg>);
 /** V5.2: a quoted earlier message (WhatsApp-style reply-to). */
 interface Quote { role: "user" | "assistant"; content: string }
-interface Msg { role: "user" | "assistant"; text: string; products?: ChatProduct[]; recommendations?: ChatProduct[]; sources?: ChatSource[]; checkoutUrl?: string; actions?: MenuItem[];
+interface Msg { role: "user" | "assistant"; text: string; products?: ChatProduct[]; recommendations?: ChatProduct[]; sources?: ChatSource[]; checkoutUrl?: string; actions?: MenuItem[]; cards?: MirrorCard[];
   /** V5.2: the listing behind this message has another page ("See more"). */
   hasMore?: boolean;
   /** V5.2: the quote this user message was sent as a reply to. */
@@ -101,7 +125,7 @@ interface Msg { role: "user" | "assistant"; text: string; products?: ChatProduct
 
 /** Keep equal to CURRENT_WIDGET_VERSION in src/app/modules/Developer/widget.version.ts (a test asserts it). The widget reports
  *  this to the chatbot so the developer console can show which build every shop is really running. */
-export const WIDGET_VERSION = "6.1.0";
+export const WIDGET_VERSION = "6.2.0";
 const API = process.env.NEXT_PUBLIC_CHATBOT_API_URL || "http://localhost:5200/api";
 const CLIENT_KEY = process.env.NEXT_PUBLIC_CHATBOT_KEY || "";
 const ACTIONS_PREVIEW = 3; // actions shown before the "More" button
@@ -233,6 +257,14 @@ const s: Record<string, React.CSSProperties> = {
   quick: { border: "1px solid #d8dee7", background: "#fff", color: "#374151", borderRadius: 999, padding: "5px 11px", fontSize: 12, cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0 },
   addCart: { marginTop: 6, border: "none", color: "#fff", borderRadius: 999, padding: "5px 12px", fontSize: 11.5, fontWeight: 600, cursor: "pointer" },
   notify: { marginTop: 6, marginLeft: 6, border: "1px solid #d8dee7", background: "#fff", color: "#374151", borderRadius: 999, padding: "5px 12px", fontSize: 11.5, cursor: "pointer" },
+  mirrorCard: { background: "#fff", border: "1px solid #e8edf2", borderRadius: 14, overflow: "hidden", marginTop: 6, boxShadow: "0 2px 8px rgba(0,0,0,.05)", maxWidth: "92%" },
+  mirrorImg: { width: "100%", height: 120, objectFit: "cover", display: "block" },
+  mirrorBody: { padding: "10px 12px", fontSize: 13, color: "#1f2937" },
+  mirrorName: { fontWeight: 700, fontSize: 13.5, color: "#111827", lineHeight: 1.35 },
+  mirrorTag: { color: "#6b7280", fontSize: 12, lineHeight: 1.45, marginTop: 2 },
+  mirrorFeat: { margin: "6px 0 0", paddingLeft: 16, fontSize: 12, lineHeight: 1.5, color: "#374151" },
+  mirrorCta: { display: "inline-block", marginTop: 8, marginRight: 6, color: "#fff", borderRadius: 999, padding: "5px 12px", fontSize: 11.5, fontWeight: 600, textDecoration: "none" },
+  mirrorDemo: { display: "inline-block", marginTop: 8, border: "1px solid #d8dee7", background: "#fff", color: "#374151", borderRadius: 999, padding: "5px 12px", fontSize: 11.5, fontWeight: 600, textDecoration: "none" },
   checkout: { alignSelf: "flex-start", marginTop: 8, color: "#fff", borderRadius: 999, padding: "8px 16px", fontSize: 13, fontWeight: 600, textDecoration: "none", boxShadow: "0 4px 12px rgba(0,0,0,.18)" },
   inputRow: { display: "flex", gap: 6, padding: "8px 10px 10px", borderTop: "1px solid #edf0f4", background: "#fff", alignItems: "center", flexShrink: 0 },
   input: { flex: "1 1 90px", border: "1px solid #d8dee7", borderRadius: 999, padding: "10px 14px", fontSize: 16, outline: "none", minWidth: 0, background: "#f8fafc" },   // 16px: iOS Safari zooms the page on focus below that
@@ -390,10 +422,10 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
           if (event === "meta") { gotMeta = true; setSessionId(data.sessionId); if (data.quickReplies) setQuick(data.quickReplies);
             // V4.4: keep the reply's tap-to-shop actions (dropped before V4.4).
             if (Array.isArray(data.actions)) setLastActions(data.actions);
-            patchLast((msg) => ({ ...msg, products: data.products, recommendations: data.recommendations, sources: data.sources, hasMore: !!data.hasMore, actions: Array.isArray(data.actions) ? data.actions : msg.actions })); }
+            patchLast((msg) => ({ ...msg, products: data.products, recommendations: data.recommendations, sources: data.sources, cards: safeCards(data.cards), hasMore: !!data.hasMore, actions: Array.isArray(data.actions) ? data.actions : msg.actions })); }
           if (event === "token") patchLast((msg) => ({ ...msg, text: msg.text + data.text }));
           // V4.8: the final event carries the COMPLETE reply — reconcile so a streamed text can never end up truncated or garbled.
-          if (event === "done" && typeof data.reply === "string") patchLast((msg) => ({ ...msg, text: data.reply }));
+          if (event === "done" && typeof data.reply === "string") patchLast((msg) => ({ ...msg, text: data.reply, cards: Array.isArray(data.cards) && data.cards.length ? safeCards(data.cards) : msg.cards }));
         }
       }
     } catch {
@@ -410,7 +442,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
         // V4.2: on an error body (e.g. licence 403) show the server's own
         // message + fix instruction in the chat, not a generic failure.
         const errText = !r.ok && j?.message ? (j.fix ? `${j.message} ${j.fix}` : j.message) : null;
-        patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: j?.data?.sources, hasMore: !!j?.data?.hasMore, actions: Array.isArray(j?.data?.actions) ? j.data.actions : undefined }));
+        patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: j?.data?.sources, cards: safeCards(j?.data?.cards), hasMore: !!j?.data?.hasMore, actions: Array.isArray(j?.data?.actions) ? j.data.actions : undefined }));
       } catch { patchLast(() => ({ role: "assistant", text: "Sorry, I could not reach the chat service. Please try again." })); }
     } finally { setBusy(false); }
   }
@@ -439,7 +471,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       if (Array.isArray(j?.data?.actions)) setLastActions(j.data.actions);
       // V4.2: surface server error message + fix (e.g. licence 403) in chat.
       const errText = !r.ok && j?.message ? (j.fix ? `${j.message} ${j.fix}` : j.message) : null;
-      patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: j?.data?.sources, hasMore: !!j?.data?.hasMore, checkoutUrl: j?.data?.cart?.checkoutUrl, actions: Array.isArray(j?.data?.actions) ? j.data.actions : undefined }));
+      patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: j?.data?.sources, cards: safeCards(j?.data?.cards), hasMore: !!j?.data?.hasMore, checkoutUrl: j?.data?.cart?.checkoutUrl, actions: Array.isArray(j?.data?.actions) ? j.data.actions : undefined }));
     } catch { patchLast(() => ({ role: "assistant", text: "Sorry, I could not reach the chat service. Please try again." })); }
     finally { setBusy(false); }
   }
@@ -567,6 +599,43 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     </div>
   );
 
+  const bn = effLang === "bn";
+  const taka = (n: number) => `৳${Math.round(n).toLocaleString("en-IN")}`
+    .replace(/[0-9]/g, (d) => (bn ? "০১২৩৪৫৬৭৮৯"[Number(d)] : d));
+  const renderMirrorCard = (c: MirrorCard, i: number) => {
+    const name = (bn ? c.nameBn || c.name : c.name || c.nameBn) || "";
+    const tag = bn ? c.taglineBn || c.tagline : c.tagline || c.taglineBn;
+    const feats = (bn && c.featuresBn?.length ? c.featuresBn : c.features || []).slice(0, 6);
+    const plan = /SUBSCRIPTION|MONTHLY/i.test(String(c.planType || ""))
+      ? (bn ? "/মাস" : "/month")
+      : /ONE.?TIME/i.test(String(c.planType || "")) ? (bn ? " এককালীন" : " one-time") : "";
+    const priceText = c.price !== null && c.price !== undefined && Number.isFinite(Number(c.price))
+      ? `${taka(Number(c.price))}${plan}` : (bn ? c.priceLabelBn : c.priceLabel) || "";
+    return (
+      <article key={c.id || `${name}-${i}`} style={s.mirrorCard} aria-label={name}>
+        {c.image ? <img src={c.image} alt={name} loading="lazy" style={s.mirrorImg}
+          onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} /> : null}
+        <div style={s.mirrorBody}>
+          <div style={s.mirrorName}>{name}
+            {c.highlighted ? <span style={s.badgeIn}>{bn ? "জনপ্রিয়" : "Popular"}</span> : null}</div>
+          {tag ? <div style={s.mirrorTag}>{tag}</div> : null}
+          {priceText ? <div style={{ marginTop: 4 }}><span style={s.price}>{priceText}</span>
+            {c.comparePrice !== null && c.comparePrice !== undefined && c.price !== null && c.price !== undefined
+              && Number(c.comparePrice) > Number(c.price)
+              ? <span style={s.compare}>{taka(Number(c.comparePrice))}</span> : null}</div> : null}
+          {feats.length ? <ul style={s.mirrorFeat}>
+            {feats.map((f, j) => <li key={j}>{String(f)}</li>)}</ul> : null}
+          {c.ctaUrl ? <a href={c.ctaUrl} target="_blank" rel="noopener noreferrer"
+            style={{ ...s.mirrorCta, background: effColor }}>
+            {(bn ? c.ctaLabelBn || c.ctaLabel : c.ctaLabel || c.ctaLabelBn)
+              || (bn ? "প্যাকেজটি দেখুন" : "View package")}</a> : null}
+          {c.demoUrl && c.demoUrl !== c.ctaUrl ? <a href={c.demoUrl} target="_blank"
+            rel="noopener noreferrer" style={s.mirrorDemo}>{bn ? "ডেমো দেখুন" : "View demo"}</a> : null}
+        </div>
+      </article>
+    );
+  };
+
   return (
     <>
       <style>{WIDGET_CSS}</style>
@@ -621,6 +690,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                       onClick={() => startReply(msg)}>↩</button>
                   ) : null}
                 </div>
+                {msg.cards?.map((c, j) => renderMirrorCard(c, j))}
                 {msg.products?.map((p) => renderCard(p, 56))}
                 {msg.recommendations?.length ? (
                   <div style={{ fontSize: 12.5, marginTop: 8, fontWeight: 600, color: "#374151" }}>You may also like:
@@ -629,7 +699,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                 ) : null}
                 {msg.sources?.length ? (
                   <div style={{ fontSize: 12, marginTop: 4 }}>Sources: {msg.sources.map((src, j) => (
-                    <span key={j}> <a href={src.url} target="_blank" rel="noreferrer">{src.title || src.url}</a></span>))}</div>
+                    <span key={j}> {safeCardUrl(src.url) ? <a href={safeCardUrl(src.url)} target="_blank" rel="noopener noreferrer">{src.title || src.url}</a> : (src.title || "")}</span>))}</div>
                 ) : null}
                 {msg.checkoutUrl ? (
                   <a href={msg.checkoutUrl} style={{ ...s.checkout, background: effColor }}>Go to checkout →</a>

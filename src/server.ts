@@ -4,6 +4,7 @@ import { ProductIndexService } from "./app/modules/ProductIndex/productindex.ser
 import { SetupService, formatSetupReport } from "./app/modules/Setup/setup.service";
 import { startMemoryScheduler } from "./app/modules/KnowledgeBase/website.crawl";
 import { ensureOwnClient } from "./app/modules/Platform/own-client";
+import { startMirrorScheduler } from "./app/modules/Mirror/mirror.service";
 
 app.listen(config.port, () => {
   // V5.0: keep the product knowledge index fresh in the background
@@ -13,6 +14,9 @@ app.listen(config.port, () => {
   // Memory module: scheduled website-memory refresh for due sources
   // (MEMORY_WEBSITE_SCHEDULER_INTERVAL_MIN, 0 = off; single-instance timer).
   try { startMemoryScheduler(); } catch { /* scheduler is best-effort */ }
+  // Phase 2 mirror poll: sync due mirror-enabled clients (per-client
+  // interval; MIRROR_SCHEDULER_INTERVAL_MIN, 0 = off). Best-effort.
+  try { startMirrorScheduler(); } catch { /* scheduler is best-effort */ }
   // Platform's own chatbot client (admin-only, no licence key): idempotent
   // seed so chatbot.webcraft.com.bd answers like any client. Best-effort —
   // a DB blip must never stop the server; POST /api/dev/own-client/seed retries.

@@ -247,7 +247,7 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   or localhost; other origins 403 `DOMAIN_NOT_ALLOWED`.
 
 ## Orbit launcher + preset lines (17 Dec 2026, no licence keys)
-- Widget 6.1.0: orbit launcher (`cb-orbit` plum/pink disc, ring + scatter
+- Widget 6.2.0: mirror cards[] rendering (safe URLs, React text) + orbit launcher (`cb-orbit` plum/pink disc, ring + scatter
   discs, hover/tap scale, typing/unread pulse + badge, safe-area,
   reduced-motion) in `widget/ChatWidget.tsx`, rebuilt `public/embed/widget.js`.
 - Preset line (canonical): `{id,labelEn,labelBn,queryEn,queryBn,icon,
@@ -376,3 +376,40 @@ where category is `licence` | `billing` | `channel` | `client` |
 `test` | `other`. Reads are unaffected; the registry-draft autosave
 door stays allowed. Do not queue licence, billing/cap, channel,
 client/user, connector, test, publish or approve actions offline.
+
+## Phase 2 — public-data mirror + cards (26 Dec 2026, no licence keys)
+
+Settings registry section `mirror` (client scope, form fields, no raw
+JSON): `mirror_enabled`, `mirror_public_api_base`, `mirror_site_base_url`,
+`mirror_package_link_template`, `mirror_sync_interval_minutes`,
+`mirror_max_cards`, `mirror_products_path`, `mirror_services_path`,
+`mirror_portfolio_path`, `mirror_testimonials_path`, `mirror_team_path`,
+`mirror_site_settings_path`, `mirror_display_name_map`
+(`RAW_NAME=Display|বাংলা` per line). URLs: https public only (SSRF
+guard); paths: list endpoints ending `/public` only, blank skips.
+Own client seeded enabled, base `https://api.webcraft.com.bd/api`.
+
+- `GET /api/dev/clients/:id/mirror/status` (owner) /
+  `GET /api/portal/mirror/status` (portal, own client)
+- `POST /api/dev/clients/:id/mirror/sync` (owner) /
+  `POST /api/portal/mirror/sync` (portal staff+)
+
+Status: `{clientKey, enabled, state: disabled|never|ok|degraded|failed,
+snapshotServed, publicApiBase, siteBaseUrl, syncIntervalMinutes,
+lastAttemptAt, lastSuccessAt, nextSyncAt, lastError, counts, cards,
+endpoints:{<kind>:{ok,status,hash,count,error,at}}}`; sync adds
+`{created, updated, unchanged, removed, preserved}`. Sync disabled ->
+409 `MIRROR_DISABLED`; bad URL -> 400 `MIRROR_URL_INVALID`.
+503/failure keeps the last snapshot (`degraded` + `snapshotServed:true`).
+
+Chat (`POST /api/chat/message`, stream meta/done too): mirror topics
+(product/pricing/package/feature/service/FAQ/process/contact) on a
+mirror-enabled client add `cards` (always present, `[]` otherwise) and
+`mirror:{topic, snapshotServed, lastSuccessAt}` (internal state).
+Card: `{id, type:"product"|"package"|"service", slug, productSlug?,
+packageId?, image, name, nameBn, tagline, taglineBn, price,
+comparePrice, currency:"BDT", priceLabel, priceLabelBn, planType,
+features[], featuresBn[], ctaUrl, ctaLabel, ctaLabelBn, demoUrl,
+highlighted, sortOrder}`. Package/product `ctaUrl` =
+`mirror_site_base_url` + package template (default
+`https://webcraft.com.bd/packages/{slug}`).

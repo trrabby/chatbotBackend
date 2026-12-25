@@ -38,7 +38,8 @@
     "test:offline-sync": "node tests/offline-sync.mjs",
     "generate-vapid": "node scripts/generate-vapid.mjs",
     "test:push": "node tests/push-subscriptions.mjs",
-    "test:phase0": "node tests/phase0-truth-safety.mjs"
+    "test:phase0": "node tests/phase0-truth-safety.mjs",
+    "test:phase2-mirror": "node tests/phase2-mirror.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",

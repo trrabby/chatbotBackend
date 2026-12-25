@@ -30,6 +30,8 @@ import { invalidateAllowedDomains, normaliseDomain } from "./public.guard";
 import { invalidateLicenseCache } from "../License/license.service";
 import { KnowledgeBaseService } from "../KnowledgeBase/knowledgebase.service";
 import { loadConnectorRoutes, saveConnectorRoutes } from "../Connector/connector.routes-config";
+import { defaultPresetLines } from "../Presets/preset-lines";
+import { MIRROR_DEFAULTS } from "../Mirror/mirror.settings";
 
 const db = prisma as any;
 export const OWN_CLIENT_KEY = (): string =>
@@ -257,15 +259,20 @@ A: Contact WebCraft at webcraft.com.bd/contact, or leave your name, phone and em
   },
 ];
 
-/** Informative-type preset lines for the WebCraft sites (same bot, same
- *  presets on webcraft.com.bd, www and chatbot.webcraft.com.bd). */
-export const OWN_PRESET_LINES = [
+/** WebCraft-type preset lines for the WebCraft sites (Phase 2): products,
+ *  pricing, chatbot demo (URL), school, apartment, contact (URL) — same bot,
+ *  same presets on webcraft.com.bd, www and chatbot.webcraft.com.bd. */
+export const OWN_PRESET_LINES = defaultPresetLines("webcraft");
+/** Previous seeded set: an untouched copy migrates to the Phase 2 set;
+ *  owner-edited presets are never touched. */
+const OWN_PRESET_LINES_PREVIOUS = [
   { id: "products", labelEn: "What products do you offer?", labelBn: "কী কী পণ্য আছে?", queryEn: "What products and services does WebCraft offer?", queryBn: "WebCraft-এর কী কী পণ্য ও সেবা আছে?", icon: "star", action: "send-query", url: null, enabled: true, order: 10 },
   { id: "elite-pricing", labelEn: "Elite Store pricing", labelBn: "Elite Store-এর মূল্য", queryEn: "What is the Elite Store pricing?", queryBn: "Elite Store-এর মূল্য কত?", icon: "wallet", action: "send-query", url: null, enabled: true, order: 20 },
   { id: "process", labelEn: "How does implementation work?", labelBn: "কীভাবে কাজ শুরু হয়?", queryEn: "How does WebCraft implement a project?", queryBn: "WebCraft কীভাবে প্রজেক্ট বাস্তবায়ন করে?", icon: "help", action: "send-query", url: null, enabled: true, order: 30 },
   { id: "contact", labelEn: "How can I contact you?", labelBn: "যোগাযোগের উপায়", queryEn: "How can I contact WebCraft?", queryBn: "WebCraft-এর সঙ্গে কীভাবে যোগাযোগ করব?", icon: "pin", action: "send-query", url: null, enabled: true, order: 40 },
   { id: "callback", labelEn: "Request a callback", labelBn: "কলব্যাক চাই", queryEn: "Please call me back about WebCraft products", queryBn: "WebCraft-এর পণ্য সম্পর্কে আমাকে কল করুন", icon: "phone", action: "lead", url: null, enabled: true, order: 50 },
 ];
+
 
 const OWN_SETTINGS_DEFAULTS: Record<string, string> = {
   chatbot_show: "true",
@@ -310,13 +317,13 @@ export async function ensureOwnClient(opts: { forceKnowledge?: boolean; actor?: 
   if (!row) {
     row = await db.clientConfig.create({
       data: {
-        clientKey, shopName: "WebCraft", businessType: "platform",
+        clientKey, shopName: "WebCraft", businessType: "webcraft",
         features: { chatbot: true },
         licenseStatus: "ACTIVE", validUntil: null,
         licenceCommander: "admin-only", allowedDomains: domains,
         config: {
           active: true, ownerManaged: true, ownClient: true,
-          domain: "webcraft.com.bd", businessType: "platform",
+          domain: "webcraft.com.bd", businessType: "webcraft",
           rateLimitPerMin: 120, createdBy: "system-seed",
           notes: "WebCraft's own chatbot client (admin-only, no licence key) for webcraft.com.bd + www + chatbot.webcraft.com.bd. Managed like any client in the Owner Console.",
           license: { managedBy: "manual", licenceKeySource: "none" },
@@ -337,6 +344,7 @@ export async function ensureOwnClient(opts: { forceKnowledge?: boolean; actor?: 
       where: { clientKey },
       data: {
         licenceCommander: "admin-only", allowedDomains: mergedDomains, features,
+        ...(!row.businessType || row.businessType === "platform" ? { businessType: "webcraft" } : {}),
         config: { ...cfg, ownClient: true, ownerManaged: true, license: lic },
       },
     });
@@ -355,7 +363,36 @@ export async function ensureOwnClient(opts: { forceKnowledge?: boolean; actor?: 
   const settingsSeeded: string[] = [];
   for (const [key, value] of Object.entries(OWN_SETTINGS_DEFAULTS)) {
     const existing = byKey.get(key);
-    if (existing && existing.value !== OWN_SETTINGS_PREVIOUS_DEFAULTS[key]) continue;
+    const previousPreset = key === "chatbot_preset_lines"
+      && existing?.value === JSON.stringify(OWN_PRESET_LINES_PREVIOUS);
+    if (existing && existing.value !== OWN_SETTINGS_PREVIOUS_DEFAULTS[key] && !previousPreset) continue;
+    await db.chatbotSetting.upsert({
+      where: { clientKey_key: { clientKey, key } },
+      create: { clientKey, key, value, source: "own-client-seed", updatedBy: "system" },
+      update: { value, source: "own-client-seed", updatedBy: "system" },
+    }).catch(() => null);
+    settingsSeeded.push(key);
+  }
+
+  // Phase 2 mirror defaults — own bot mirrors WebCraft public data.
+  // Fill missing keys only; dashboard edits (URL/paths/interval/map) stand.
+  const mirrorDefaults: Record<string, string> = {
+    mirror_enabled: "true",
+    mirror_public_api_base: MIRROR_DEFAULTS.publicApiBase,
+    mirror_site_base_url: MIRROR_DEFAULTS.siteBaseUrl,
+    mirror_package_link_template: MIRROR_DEFAULTS.packageLinkTemplate,
+    mirror_sync_interval_minutes: String(MIRROR_DEFAULTS.syncIntervalMinutes),
+    mirror_max_cards: String(MIRROR_DEFAULTS.maxCards),
+    mirror_products_path: MIRROR_DEFAULTS.productsPath,
+    mirror_services_path: MIRROR_DEFAULTS.servicesPath,
+    mirror_portfolio_path: MIRROR_DEFAULTS.portfolioPath,
+    mirror_testimonials_path: MIRROR_DEFAULTS.testimonialsPath,
+    mirror_team_path: MIRROR_DEFAULTS.teamPath,
+    mirror_site_settings_path: MIRROR_DEFAULTS.siteSettingsPath,
+    mirror_display_name_map: MIRROR_DEFAULTS.displayNameMapText,
+  };
+  for (const [key, value] of Object.entries(mirrorDefaults)) {
+    if (byKey.has(key)) continue;
     await db.chatbotSetting.upsert({
       where: { clientKey_key: { clientKey, key } },
       create: { clientKey, key, value, source: "own-client-seed", updatedBy: "system" },

@@ -39,6 +39,9 @@ import {
   PRESET_LINES_KEY, defaultPresetLines,
   parseStoredPresetLines, validatePresetLines,
 } from "../Presets/preset-lines";
+import {
+  MIRROR_SETTING_DEFS, invalidateMirrorSettings, mirrorValueError,
+} from "../Mirror/mirror.settings";
 
 const db = prisma as any;
 export type RegistryScope = "platform" | "client";
@@ -82,6 +85,11 @@ const CHATBOT_ENTRIES: RegistryEntryDef[] = SETTING_KEYS.map((d) => {
     help: m?.help || "", options: m?.options,
   };
 });
+const MIRROR_ENTRIES: RegistryEntryDef[] = MIRROR_SETTING_DEFS.map((d) => ({
+  key: d.key, label: d.label, labelBn: d.labelBn, group: "Public data mirror",
+  type: d.type, scopes: ["client"] as RegistryScope[], secret: false,
+  help: d.help, defaultValue: d.defaultValue,
+}));
 const ANSWERING_ENTRIES: RegistryEntryDef[] = ANSWERING_SETTING_DEFS.map((d) => ({
   key: d.key, label: d.label, labelBn: d.labelBn, group: "Answering & learning",
   type: d.type, scopes: ["platform", "client"] as RegistryScope[], secret: false,
@@ -91,6 +99,7 @@ const ANSWERING_ENTRIES: RegistryEntryDef[] = ANSWERING_SETTING_DEFS.map((d) => 
 export const REGISTRY_ENTRIES: RegistryEntryDef[] = [
   ...CHATBOT_ENTRIES,
   ...ANSWERING_ENTRIES,
+  ...MIRROR_ENTRIES,
   { key: "chatbot_whatsapp_enabled", label: "WhatsApp replies", group: "Channels", type: "boolean", scopes: ["platform", "client"], secret: false, help: "Answer WhatsApp messages (also needs the whatsappChannel licence feature)." },
   { key: "platform_default_monthly_cap", label: "Default monthly message cap", group: "Defaults", type: "number", scopes: ["platform"], secret: false, help: "Applied to new clients when the wizard cap is left blank. Blank = unlimited." },
   { key: "platform_default_rate_limit", label: "Default rate limit (per minute)", group: "Defaults", type: "number", scopes: ["platform"], secret: false, help: "Applied to new clients when the wizard rate is left blank." },
@@ -139,6 +148,7 @@ export const SETTINGS_SECTIONS: SettingsSectionDef[] = [
   { id: "connector", label: "Connector routes", labelBn: "কানেক্টর রুট", descriptionBn: "প্রতি ক্লায়েন্টের ব্যাকএন্ড/ওয়েবসাইট রুট ও ফিল্ড ম্যাপিং।", description: "Per-client backend/website route definitions and field mapping.", groups: ["Connector"], scopes: ["client"], test: "webhook" },
   { id: "email", label: "Email / SMTP & notifications", labelBn: "ইমেইল / SMTP ও নোটিফিকেশন", descriptionBn: "প্ল্যাটফর্ম SMTP সার্ভার ও আমন্ত্রণ/লিড/অ্যালার্ট ইমেইল।", description: "Platform SMTP server plus invite/lead/alert notification emails and toggles.", groups: ["Email / SMTP", "Notifications"], scopes: ["platform", "client"], test: "email" },
   { id: "answering", label: "Answering & learning", labelBn: "উত্তর ও শেখা", descriptionBn: "সমস্যা → মূল শব্দ/কোয়েরি → সেভ করা ইনডেক্স → একীভূত উত্তর; FAQ, শেখার সীমা, স্পষ্টীকরণ ও লাইভ যাচাই।", description: "Problem → core words/queries → saved index → unified answer; FAQ reuse, learning thresholds, clarifying gate and live revalidation.", groups: ["Answering & learning"], scopes: ["platform", "client"] },
+  { id: "mirror", label: "Public data mirror", labelBn: "পাবলিক ডেটা মিরর", descriptionBn: "পাবলিক API থেকে পণ্য/প্যাকেজ/সেবা/FAQ সিঙ্ক — বেস URL, এন্ডপয়েন্ট, বিরতি ও নামের ম্যাপিং ড্যাশবোর্ড থেকেই বদলানো যায়, রিডিপ্লয় ছাড়া।", description: "Sync products/packages/services/FAQ from a public API — base URL, endpoint paths, interval and display-name mapping editable here, no redeploy.", groups: ["Public data mirror"], scopes: ["client"] },
   { id: "advanced", label: "Advanced", labelBn: "অ্যাডভান্সড", descriptionBn: "উপরের বিভাগগুলোতে যা নেই।", description: "Anything not covered by the sections above.", groups: ["Advanced"], scopes: ["platform", "client"] },
 ];
 export const sectionOfEntry = (def: RegistryEntryDef): string =>
@@ -158,6 +168,7 @@ export function validateRegistryValues(values: Record<string, unknown>): void {
     const bad = (why: string) => { throw new ClassifiedError(400, `${def.label} (${k}): ${why}`, "SETTINGS_VALUE_INVALID"); };
     if (k === PRESET_LINES_KEY) { validatePresetLines(v); continue; }
     if (k.startsWith("answering_")) { const err = answeringValueError(k, v); if (err) bad(err); continue; }
+    if (k.startsWith("mirror_")) { const err = mirrorValueError(k, v); if (err) bad(err); continue; }
     if (def.type === "email" || /(^|_)email$/.test(k)) { if (!EMAIL_RE.test(String(v).trim())) bad("enter a valid email address."); }
     else if (k === "smtp_port") { const n = Number(v); if (!Number.isInteger(n) || n < 1 || n > 65535) bad("port must be a whole number 1–65535 (587 or 465)."); }
     else if (def.type === "number") { const n = Number(v); if (!Number.isFinite(n) || n < 0) bad("enter a number from 0 up (blank = unlimited/default)."); }
@@ -359,6 +370,16 @@ export async function updateSettingsRegistry(
       }
       continue;
     }
+    if (k.startsWith("mirror_") && (v === null || v === undefined || v === "")) {
+      // Blank mirror path = "skip this source" must persist as an explicit
+      // empty row; deleting it would resurrect the built-in default path.
+      await db.chatbotSetting.upsert({
+        where: { clientKey_key: { clientKey: scopeKey, key: k } },
+        create: { clientKey: scopeKey, key: k, value: "", source: "registry", updatedBy: actor.actorId || actor.actorType },
+        update: { value: "", source: "registry", updatedBy: actor.actorId || actor.actorType },
+      });
+      continue;
+    }
     if (def.type === "json" && v !== null && v !== "" && typeof v === "object") {
       if (k === "platform_default_features") {
         const bad = Object.keys(v as object).filter((f) => !FEATURE_CATALOG.some((c) => c.key === f));
@@ -371,6 +392,7 @@ export async function updateSettingsRegistry(
   }
   invalidateSettingsCache(scope === "client" ? scopeKey : undefined);
   invalidateAnsweringSettings(scope === "client" ? scopeKey : undefined);
+  invalidateMirrorSettings(scope === "client" ? scopeKey : undefined);
   if (scope === "client") invalidateClientOverrides(scopeKey);
   void audit({ clientKey: scope === "client" ? scopeKey : null, actorType: actor.actorType as any,
     actorId: actor.actorId || null, action: "settings.registry.update",
@@ -521,6 +543,7 @@ export async function resetSettingsSection(scope: RegistryScope, clientKey: stri
   }
   invalidateSettingsCache(scope === "client" ? scopeKey : undefined);
   invalidateAnsweringSettings(scope === "client" ? scopeKey : undefined);
+  invalidateMirrorSettings(scope === "client" ? scopeKey : undefined);
   if (scope === "client") invalidateClientOverrides(scopeKey);
   void audit({ clientKey: scope === "client" ? scopeKey : null, actorType: actor.actorType as any,
     actorId: actor.actorId || null, action: "settings.registry.reset",

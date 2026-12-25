@@ -1080,7 +1080,7 @@ The widget launcher is a classy **orbit disc** (plum `#180b14`/`#5c092f` +
 pink `#dc0050`, orbit ring with scatter discs, hover/tap scale, typing and
 unread pulse with badge, mobile safe-area insets, `prefers-reduced-motion`
 respected) — source in `widget/ChatWidget.tsx`, served build
-`public/embed/widget.js` (widget 6.1.0, `npm run build:widget`).
+`public/embed/widget.js` (widget 6.2.0, `npm run build:widget`).
 
 **Preset lines** are per-client quick-query chips at chat start. Each line:
 BN/EN label + query, icon, action (`send-query` sends the query, `open-link`
@@ -1089,12 +1089,46 @@ capture), enabled flag and order — max 12. They live in the
 `chatbot_preset_lines` setting (Appearance section of the settings registry,
 structured list, never raw JSON in the UI; settings-master rules apply).
 When nothing is saved, defaults are seeded by the client's `businessType`
-(ecommerce / informative / school / apartment / generic); saving an empty
+(ecommerce / informative / school / apartment / webcraft / generic); saving an empty
 list turns presets off. Edit via Owner Console
 `/api/dev/clients/:id/preset-lines…` or Client Portal
 `/api/portal/preset-lines…` (get/replace/add/edit/delete/reorder/reset);
 the widget reads enabled presets from `GET /api/license/public-config`.
 Full shapes: API-CONTRACT.md. Licence keys added: **none**.
+
+## Phase 2 — WebCraft mirror own-bot (26 Dec 2026, backend, no licence keys)
+
+The own WebCraft bot mirrors WebCraft's **public** data server-side, so
+product/pricing answers carry live cards instead of static seed text.
+Sync polls the configured LIST endpoints only (`…/public` — single-item
+endpoints are never fetched) with hash diff: unchanged items are not
+rewritten; changed prices update memory + cards. On 503/failure the
+**last snapshot** keeps serving (status `degraded`, `snapshotServed`);
+with no snapshot, the master seed answers as before. Site-settings
+mirrors an allowlist only (contact/FAQ/process/why-us) — never
+pixel/VAPID/analytics/legal keys.
+
+Dashboard (Settings → **Public data mirror**, per client, no raw JSON):
+`mirror_enabled`, `mirror_public_api_base` (own client seeded
+`https://api.webcraft.com.bd/api`), endpoint paths
+(`mirror_products_path`, `mirror_services_path`, `mirror_portfolio_path`,
+`mirror_testimonials_path`, `mirror_team_path`,
+`mirror_site_settings_path`; blank skips a source),
+`mirror_sync_interval_minutes`, `mirror_display_name_map`
+(`RAW_NAME=Display|বাংলা` per line), `mirror_site_base_url`,
+`mirror_package_link_template` (`/packages/{slug}`), `mirror_max_cards`.
+Dashboard URLs are SSRF-guarded: **https public only** (no credentials,
+private/loopback/metadata, `.local`/`.internal`; DNS re-checked at sync,
+redirects re-validated). Changing the base URL in the dashboard takes
+effect on the next sync — no redeploy.
+
+Status/sync-now: owner `GET /api/dev/clients/:id/mirror/status`,
+`POST /api/dev/clients/:id/mirror/sync`; portal (own client, staff+ to
+sync) `GET /api/portal/mirror/status`, `POST /api/portal/mirror/sync`.
+Chat replies for mirror topics add `cards[]` + internal `mirror` meta —
+card contract in API-CONTRACT.md. WebCraft business-type presets:
+products, pricing, chatbot demo (URL), school, apartment, contact (URL).
+Licence keys added: **none**.
 
 ## Answering process — how the bot answers (owner-locked, 17 Dec 2026)
 
@@ -1418,6 +1452,9 @@ failures:
 | `MEMORY_WEBSITE_USER_AGENT` | Optional | Chatbot server .env | Operator | Client website robots.txt | Public | `WebCraftChatbotMemory/1.0 (+https://webcraft.com.bd)` | Sent to the client's own site; robots.txt group matching uses its first token. |
 | `MEMORY_WEBSITE_ALLOW_PRIVATE` | Optional | Chatbot server .env | Operator | — | Public | `false` | DANGER: `true` disables the private/loopback SSRF block. Local test/dev only — never production. |
 | `MEMORY_WEBSITE_SCHEDULER_INTERVAL_MIN` | Optional | Chatbot server .env | Operator | — | Public | `60` | Minutes between scheduled-refresh checks (default 60); `0` disables the timer (manual refresh + due listing still work). |
+| `MIRROR_SCHEDULER_INTERVAL_MIN` | Optional | Chatbot server .env | Operator | — | Public | `5` | Minutes between mirror poll checks (per-client interval decides due); `0` disables the timer (sync-now still works). |
+| `MIRROR_FETCH_TIMEOUT_MS` | Optional | Chatbot server .env | Operator | — | Public | `10000` | Per-endpoint mirror fetch timeout in milliseconds. |
+| `MIRROR_ALLOW_PRIVATE_URLS` | Optional | Chatbot server .env | Operator | — | Public | `false` | DANGER: `true` allows http/private mirror URLs for a local mock API. Local test/dev only — never production (dashboard URLs are https-public-only otherwise). |
 
 ### Widget / install
 

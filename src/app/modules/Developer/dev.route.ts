@@ -77,6 +77,8 @@ router.post("/clients/:id/preset-lines/reset", OwnerUpdateController.resetPreset
 router.patch("/clients/:id/preset-lines/:presetId", OwnerUpdateController.updatePresetLine);
 router.put("/clients/:id/preset-lines/:presetId", OwnerUpdateController.updatePresetLine);
 router.delete("/clients/:id/preset-lines/:presetId", OwnerUpdateController.deletePresetLine);
+router.get("/clients/:id/mirror/status", OwnerUpdateController.mirrorStatus); // Phase 2 mirror
+router.post("/clients/:id/mirror/sync", OwnerUpdateController.mirrorSync);
 router.get("/own-client", OwnerUpdateController.ownClient);
 router.post("/own-client/seed", OwnerUpdateController.seedOwnClient);
  // GET /api/dev/audit[?clientKey&limit] — unfiltered owner audit (memory-only view: /api/dev/memory/audit)

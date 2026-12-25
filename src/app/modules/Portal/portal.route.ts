@@ -54,6 +54,8 @@ router.post("/settings-registry/test-ai", requirePortalRole("staff"), PortalCont
 router.post("/settings-registry/test-channel", requirePortalRole("staff"), PortalController.testChannel);
 router.post("/settings-registry/test-webhook", requirePortalRole("staff"), PortalController.testWebhook);
 router.get("/memory/storage", PortalController.memoryStorage);
+router.get("/mirror/status", PortalController.mirrorStatus); // Phase 2 mirror (own client)
+router.post("/mirror/sync", requirePortalRole("staff"), PortalController.mirrorSync);
 router.get("/preset-lines", PortalController.presetLines);
 router.put("/preset-lines", requirePortalRole("staff"), PortalController.replacePresetLines);
 router.patch("/preset-lines", requirePortalRole("staff"), PortalController.replacePresetLines);
