@@ -180,7 +180,9 @@ async function rowsFor(scopeKey: string): Promise<Record<string, string>> {
 }
 async function putRow(scopeKey: string, key: string, value: string | null, secret: boolean, updatedBy: string): Promise<void> {
   if (value === null || value === "") {
-    await db.chatbotSetting.deleteMany({ where: { clientKey: scopeKey, key } }).catch(() => undefined);
+    // Phase 0: a failed delete must surface — swallowing it let reset/
+    // clear claim success while the saved row silently survived.
+    await db.chatbotSetting.deleteMany({ where: { clientKey: scopeKey, key } });
     return;
   }
   const stored = secret && !isEncrypted(value) ? encryptSecret(value) : value;

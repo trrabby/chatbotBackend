@@ -18,7 +18,10 @@ export const StockAlertsController = {
       contact: String(b.contact || ""), sessionId: b.sessionId ? String(b.sessionId) : undefined });
     if (!sub) { res.status(400).json({ success: false, message: "A product and a valid phone number or email are required." }); return; }
     const lang = detectLanguage(String(b.contact || ""));
-    res.json({ success: true, data: { id: sub.id, productRef: sub.productRef,
+    res.json({ success: true, data: { id: sub.id, productRef: sub.productRef, status: sub.status,
+      // Honest Phase 0 status: no real sender is wired yet, so delivery
+      // stays pending until Phase 5 — never claim it was sent.
+      deliveryStatus: "pending-no-provider",
       reply: txt(lang, `Done — we will let you know at ${sub.contact} when "${sub.productName || sub.productRef}" is back in stock.`,
                        `হয়ে গেছে — "${sub.productName || sub.productRef}" স্টকে এলেই ${sub.contact}-এ জানিয়ে দেব।`) } });
   },

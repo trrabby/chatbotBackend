@@ -14,7 +14,7 @@
  * Every authenticated request is bound to ONE clientKey (T-02): a portal
  * user can never name another client — a mismatched ?clientKey= is 403.
  */
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { NextFunction, Request, Response } from "express";
 import { prisma } from "../../../shared/prisma";
 import { hashPassword, verifyPassword } from "../Developer/dev.auth";
@@ -169,19 +169,37 @@ export async function portalLogin(emailRaw: string, password: string, req?: Requ
 }
 
 /* ── owner update: preset-password portal users (no email dependency) ── */
-/** Easy verbal preset suggestion, e.g. Elite@17Dec26 — from the domain /
- *  client slug + date ONLY. Never derived from the licence key or any
- *  secret. Suggestion only: the owner edits it before saving. */
+/**
+ * Verbal preset-password suggestion, e.g. Elite@Tiger4829! — Phase 0
+ * truth/safety fix (26 Dec 2026): the old suggestion was DETERMINISTIC
+ * (name/domain + date, reproducible by anyone who knew the shop and the
+ * creation day). Now the shop word is only a verbal anchor; the rest is
+ * crypto-random (random word + 4 digits + symbol, ~64 x 9000 x 4
+ * combinations) and every call differs, so Regenerate really changes it.
+ * Never derived from the licence key or any secret. Suggestion only:
+ * the owner edits it before saving; the user must change it at first
+ * login (mustChangePassword).
+ */
+const PRESET_WORDS = [
+  "Tiger", "River", "Mango", "Falcon", "Lotus", "Harbor", "Cedar", "Comet",
+  "Amber", "Breeze", "Copper", "Delta", "Ember", "Forest", "Garnet", "Haven",
+  "Island", "Jasmine", "Kite", "Lagoon", "Meadow", "Nectar", "Ocean", "Palm",
+  "Quartz", "Rain", "Saffron", "Tulip", "Umber", "Valley", "Willow", "Zephyr",
+  "Anchor", "Bamboo", "Coral", "Dune", "Echo", "Flint", "Glacier", "Horizon",
+  "Indigo", "Juniper", "Koel", "Lemon", "Monsoon", "Nimbus", "Onyx", "Pepper",
+  "Quilt", "Ridge", "Sable", "Teak", "Urchin", "Velvet", "Walnut", "Yarrow",
+  "Zeal", "Almond", "Birch", "Clover", "Dahlia", "Elm", "Fennel", "Ginger",
+];
 export function suggestPresetPassword(input: { domain?: string; name?: string; slug?: string; date?: Date } = {}): string {
   const raw = String(input.slug || input.domain || input.name || "client")
     .replace(/^https?:\/\//i, "").split("/")[0].split(".")[0]
     .replace(/[^a-zA-Z0-9]+/g, " ").trim().split(" ")[0] || "client";
   let word = raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase();
   if (word.length < 3) word = `${word}Shop`;
-  const d = input.date || new Date();
-  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  const stamp = `${String(d.getDate()).padStart(2, "0")}${months[d.getMonth()]}${String(d.getFullYear()).slice(2)}`;
-  return `${word}@${stamp}`;
+  const pick = PRESET_WORDS[randomInt(PRESET_WORDS.length)];
+  const digits = String(randomInt(1000, 10000));
+  const symbol = ["!", "#", "$", "%"][randomInt(4)];
+  return `${word}@${pick}${digits}${symbol}`;
 }
 export function assertPresetPassword(password: unknown): string {
   const pw = String(password || "");
@@ -274,7 +292,12 @@ export async function changePortalPassword(userId: string, currentPassword: stri
   }
   void audit({ clientKey: String(user.clientKey), actorType: "portal", actorId: String(user.id),
     action: "portal.password.changed", entity: "PortalUser", entityId: String(user.id), ip: req ? ipOf(req) : null });
-  return { user: userView(updated), mustChangePassword: false, changed: true };
+  // Token contract (Phase 0): the CURRENT session is kept and NOT
+  // rotated — the client must keep using the token it already has.
+  // Other sessions are revoked above. token:null + sessionKept:true
+  // say so explicitly so no client waits for a replacement token.
+  return { user: userView(updated), mustChangePassword: false, changed: true,
+    token: null as string | null, tokenRotated: false, sessionKept: true };
 }
 
 export async function createInvite(clientKey: string, emailRaw: string, role: string, name?: string) {
@@ -300,15 +323,22 @@ export async function acceptInvite(token: string, password: string, name?: strin
   if (!password || String(password).length < passwordMinLength()) throw new PortalError(400, `Password must be at least ${passwordMinLength()} characters.`, "PASSWORD_TOO_SHORT");
   const user = await db.portalUser.findFirst({ where: { inviteTokenHash: sha256(token) } }).catch(() => null);
   if (!user || user.status === "disabled" || !user.inviteExpiresAt || new Date(user.inviteExpiresAt).getTime() <= Date.now())
-    throw new PortalError(401, "This invite link is invalid or has expired. Ask for a new invite.");
-  const next = await db.portalUser.update({
-    where: { id: user.id },
+    // Classified so the client can clear the stored invite and fall back
+    // to normal login instead of hijacking it (Phase 0).
+    throw new PortalError(401, "This invite link is invalid or has expired. Ask for a new invite.", "INVITE_INVALID_OR_EXPIRED");
+  // Atomic single-use claim: only the request that still sees the token
+  // hash wins; a replay/concurrent accept matches 0 rows and is refused.
+  const claimed = await db.portalUser.updateMany({
+    where: { id: user.id, inviteTokenHash: sha256(token) },
     data: {
       passwordHash: hashPassword(String(password)), status: "active", mustChangePassword: false, passwordChangedAt: new Date(),
       inviteTokenHash: null, inviteExpiresAt: null, lastLoginAt: new Date(),
       ...(name ? { name: String(name).slice(0, 120) } : {}),
     },
-  });
+  }).catch(() => null);
+  if (!claimed || claimed.count !== 1)
+    throw new PortalError(401, "This invite link is invalid or has expired. Ask for a new invite.", "INVITE_INVALID_OR_EXPIRED");
+  const next = await db.portalUser.findUnique({ where: { id: user.id } }).catch(() => null) || user;
   const session = await createPortalSession(next);
   void audit({ clientKey: next.clientKey, actorType: "portal", actorId: String(next.id), action: "portal.invite.accepted", ip: req ? ipOf(req) : null });
   return { user: userView(next), mustChangePassword: false, ...session };
@@ -317,18 +347,18 @@ export async function acceptInvite(token: string, password: string, name?: strin
 /** P-02: verify a WebCraft-signed SSO token. Pure except the nonce insert. */
 export function parseSsoToken(token: string): { payload: any } {
   const secret = process.env.PORTAL_SSO_SECRET || "";
-  if (!secret) throw new PortalError(503, "SSO is not configured on this server. Set PORTAL_SSO_SECRET.");
+  if (!secret) throw new PortalError(503, "SSO is not configured on this server. Set PORTAL_SSO_SECRET.", "SSO_NOT_CONFIGURED");
   const [body, sig] = String(token || "").split(".");
-  if (!body || !sig) throw new PortalError(401, "Invalid SSO token.");
+  if (!body || !sig) throw new PortalError(401, "Invalid SSO token.", "SSO_TOKEN_INVALID");
   const want = createHmac("sha256", secret).update(body).digest("base64url");
   if (sig.length !== want.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(want)))
-    throw new PortalError(401, "Invalid SSO token signature.");
+    throw new PortalError(401, "Invalid SSO token signature.", "SSO_TOKEN_INVALID");
   let payload: any;
   try { payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")); }
-  catch { throw new PortalError(401, "Invalid SSO token payload."); }
+  catch { throw new PortalError(401, "Invalid SSO token payload.", "SSO_TOKEN_INVALID"); }
   const expMs = typeof payload.exp === "number" ? (payload.exp < 1e12 ? payload.exp * 1000 : payload.exp) : NaN;
-  if (!Number.isFinite(expMs) || expMs <= Date.now()) throw new PortalError(401, "SSO token has expired.");
-  if (expMs > Date.now() + 15 * 60_000) throw new PortalError(401, "SSO token expiry is too far in the future (max 15 minutes).");
+  if (!Number.isFinite(expMs) || expMs <= Date.now()) throw new PortalError(401, "SSO token has expired.", "SSO_TOKEN_EXPIRED");
+  if (expMs > Date.now() + 15 * 60_000) throw new PortalError(401, "SSO token expiry is too far in the future (max 15 minutes).", "SSO_TOKEN_INVALID");
   if (!payload.clientKey || !isEmail(normaliseEmail(payload.email)) || !payload.nonce)
     throw new PortalError(401, "SSO token must carry clientKey, email and nonce.");
   return { payload: { ...payload, email: normaliseEmail(payload.email), expMs } };
@@ -345,10 +375,10 @@ export async function portalSso(token: string, req?: Request) {
   const role: PortalRole = (PORTAL_ROLES as readonly string[]).includes(payload.role) ? payload.role : "staff";
   // Replay guard: explicit check + the unique nonce insert (race-safe).
   const seen = await db.ssoNonce.findUnique({ where: { nonce: String(payload.nonce) } }).catch(() => null);
-  if (seen) throw new PortalError(401, "SSO token has already been used.");
+  if (seen) throw new PortalError(401, "SSO token has already been used.", "SSO_TOKEN_REPLAYED");
   try {
     await db.ssoNonce.create({ data: { nonce: String(payload.nonce), clientKey, email: payload.email, expiresAt: new Date(payload.expMs) } });
-  } catch { throw new PortalError(401, "SSO token has already been used."); }
+  } catch { throw new PortalError(401, "SSO token has already been used.", "SSO_TOKEN_REPLAYED"); }
   // A signed token from WebCraft is authority enough to ensure the tenant row
   // exists (licence still arrives by push; an unsynced client stays locked).
   try {

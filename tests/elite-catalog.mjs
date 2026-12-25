@@ -95,7 +95,7 @@ try { cfg.normaliseConnectorRoutes({ preset: "custom", routes: { productList: { 
 ok(threw, "PUT rejected (GET/POST/PATCH/DELETE only)");
 
 /* test-route against mock Elite: GET executes, mapped variant sample */
-await cfg.applyConnectorPreset("elite1", "elite-store", { backendBaseUrl: ORIGIN, websiteUrl: ORIGIN });
+await cfg.applyConnectorPreset("elite1", "elite-store", { backendBaseUrl: ORIGIN, websiteUrl: ORIGIN, confirmReplace: true });
 let r = await cfg.testConnectorRoute("elite1", { routeKey: "productList" }, { allowPrivate: true });
 ok(r.ok && r.count === 1 && r.sample.price === 4500 && r.sample.stock === 3 && r.sample.id === "p11", "mock productList mapped variant price/stock: " + JSON.stringify(r.sample));
 r = await cfg.testConnectorRoute("elite1", { routeKey: "productDetail", vars: { slug: "silk-saree" } }, { allowPrivate: true });
@@ -136,7 +136,7 @@ ok(Object.entries(aliasExpect).every(([a, c]) => cfg.ROUTE_KEY_ALIASES[a] === c 
 ok(cfg.canonicalRouteKey("categories") === "categoryList" && cfg.canonicalRouteKey("productList") === "productList",
   "legacy categories alias + canonical passthrough");
 /* save with frontend keys only (editor payload shape) → stored canonical */
-await cfg.applyConnectorPreset("elite1", "elite-store", { backendBaseUrl: ORIGIN, websiteUrl: ORIGIN });
+await cfg.applyConnectorPreset("elite1", "elite-store", { backendBaseUrl: ORIGIN, websiteUrl: ORIGIN, confirmReplace: true });
 const aliasSaved = await cfg.saveConnectorRoutes("elite1", { preset: "elite", baseUrl: ORIGIN, routes: {
   productList: { path: "/api/products", method: "GET", enabled: true },
   productDetailSlug: { path: "/api/products/slug/{slug}", method: "GET", enabled: false },
@@ -177,7 +177,7 @@ const aliasResave = await cfg.saveConnectorRoutes("elite1", { preset: "elite-sto
   routes: { productDetailSlug: { path: "/api/products/slug/{slug}", method: "GET" } } });
 ok(aliasResave.routes.productDetail?.enabled === false, "alias save without enabled preserves stored enabled:false");
 /* test-route by alias key: GET executes canonical, destructive dry-runs */
-await cfg.applyConnectorPreset("elite1", "elite-store", { backendBaseUrl: ORIGIN, websiteUrl: ORIGIN });
+await cfg.applyConnectorPreset("elite1", "elite-store", { backendBaseUrl: ORIGIN, websiteUrl: ORIGIN, confirmReplace: true });
 r = await cfg.testConnectorRoute("elite1", { routeKey: "productDetailSlug", vars: { slug: "silk-saree" } }, { allowPrivate: true });
 ok(r.ok && r.routeKey === "productDetail" && r.url.endsWith("/api/products/slug/silk-saree"), "test-route alias productDetailSlug executes canonical");
 r = await cfg.testConnectorRoute("elite1", { routeKey: "unifiedSearch", vars: { query: "saree" } }, { allowPrivate: true });

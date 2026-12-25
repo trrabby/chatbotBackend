@@ -105,6 +105,7 @@ export const OwnerUpdateController = {
     const b = (req.body || {}) as any;
     const cfg = await applyConnectorPreset(String(row.clientKey), String(b.preset || ""), {
       backendBaseUrl: b.backendBaseUrl, websiteUrl: b.websiteUrl,
+      confirmReplace: b.confirmReplace === true,
     });
     void audit({ clientKey: String(row.clientKey), actorType: "owner", action: "connector.routes.preset",
       metadata: { preset: cfg.preset }, ip: ipOf(req) });

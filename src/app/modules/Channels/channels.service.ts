@@ -22,7 +22,8 @@ import { detectIntent } from "../Chat/chat.intent";
 import { buildProductCarousel, buildQuickReplies, commentReplyFor, parseWebhookEvents, verifySignature } from "../Facebook/facebook";
 import { detectLanguage, txt } from "../Language/language";
 import { LicenseService } from "../License/license.service";
-import { noteMessageUsed } from "../License/license.usage";
+import { monthlyUsed, noteMessageUsed } from "../License/license.usage";
+import { SettingsService } from "../Settings/settings.service";
 import { claimChannelEvent, logChannelActivity } from "./activity";
 import { graphRequest } from "./graph";
 import {
@@ -38,14 +39,35 @@ const fbVerifyToken = () => process.env.FB_WEBHOOK_VERIFY_TOKEN || "";
 const waVerifyToken = () => process.env.WHATSAPP_VERIFY_TOKEN || process.env.FB_WEBHOOK_VERIFY_TOKEN || "";
 const oauthRedirectUri = () => process.env.FB_OAUTH_REDIRECT_URI || "";
 
-/* ── licence gates ──────────────────────────────────────────────────── */
-/** Facebook: master chatbot licence + chatbotMessenger feature (as V5.5). */
-async function facebookGate(clientKey: string): Promise<{ ok: boolean; reason: string }> {
+/* ── licence + settings + cap gates (Phase 0, 26 Dec 2026) ─────────── */
+/**
+ * Shared tail of both channel gates, mirroring the legacy Facebook gate:
+ * the client's own channel toggle (chatbot_fb_enabled /
+ * chatbot_whatsapp_enabled, off until explicitly enabled), chatbot_show,
+ * and the monthly message cap. Cap 0 blocks; a blocked event is never
+ * handled and never increments usage (noteMessageUsed runs only after a
+ * handled reply). Settings resolution failure fails OPEN on the toggles
+ * only (same as legacy fbGate) — licence and cap still apply.
+ */
+async function channelSettingsCapGate(
+  clientKey: string, toggle: "fbEnabled" | "whatsappEnabled", toggleKey: string,
+): Promise<{ ok: boolean; reason: string }> {
+  const resolved = await SettingsService.getResolved(clientKey).catch(() => null);
+  if (resolved && resolved[toggle] !== true) return { ok: false, reason: `${toggleKey}=false` };
+  if (resolved && resolved.show === false) return { ok: false, reason: "chatbot_show=false" };
+  const cap = await LicenseService.getMessageCap(clientKey).catch(() => null);
+  if (cap !== null && (await monthlyUsed(clientKey)) >= cap)
+    return { ok: false, reason: "monthly message cap reached" };
+  return { ok: true, reason: "" };
+}
+/** Facebook: master chatbot licence + chatbotMessenger feature +
+ *  chatbot_fb_enabled + chatbot_show + monthly cap. */
+export async function facebookGate(clientKey: string): Promise<{ ok: boolean; reason: string }> {
   const master = await LicenseService.isChatbotEnabled(clientKey);
   if (!master.enabled) return { ok: false, reason: master.reason };
   const feat = await LicenseService.isFeatureEnabled(clientKey, "chatbotMessenger");
   if (!feat.enabled) return { ok: false, reason: feat.reason };
-  return { ok: true, reason: "" };
+  return channelSettingsCapGate(clientKey, "fbEnabled", "chatbot_fb_enabled");
 }
 
 /**
@@ -60,12 +82,14 @@ export async function whatsappGate(clientKey: string): Promise<{ ok: boolean; re
   const row = await prisma.clientConfig.findUnique({ where: { clientKey } }).catch(() => null);
   if (row) {
     const features = (row.features && typeof row.features === "object" ? row.features : {}) as Record<string, unknown>;
-    return features.whatsappChannel === true
-      ? { ok: true, reason: "" }
-      : { ok: false, reason: '"whatsappChannel" feature not granted for this client' };
+    if (features.whatsappChannel !== true)
+      return { ok: false, reason: '"whatsappChannel" feature not granted for this client' };
+  } else {
+    const feat = await LicenseService.isFeatureEnabled(clientKey, "whatsappChannel");
+    if (!feat.enabled) return { ok: false, reason: feat.reason };
   }
-  const feat = await LicenseService.isFeatureEnabled(clientKey, "whatsappChannel");
-  return feat.enabled ? { ok: true, reason: "" } : { ok: false, reason: feat.reason };
+  // Phase 0: chatbot_whatsapp_enabled + chatbot_show + monthly cap (0 blocks).
+  return channelSettingsCapGate(clientKey, "whatsappEnabled", "chatbot_whatsapp_enabled");
 }
 
 /* ── config CRUD (POST/GET /channels/config) ────────────────────────── */
@@ -328,7 +352,7 @@ export const ChannelsService = {
   }): Promise<Record<string, unknown>> {
     if (!input.to) throw new AppError(400, "to (customer WhatsApp number, international format) is required.");
     const gate = await whatsappGate(input.clientKey);
-    if (!gate.ok) throw new AppError(403, `WhatsApp channel is not enabled for this client: ${gate.reason}. Add the whatsappChannel licence key in WebCraft and push.`);
+    if (!gate.ok) throw new AppError(403, `WhatsApp channel is not enabled for this client: ${gate.reason}. Check the whatsappChannel licence feature, chatbot_whatsapp_enabled, chatbot_show and the monthly message cap.`);
     const rows = await listChannelsForClient(input.clientKey, "whatsapp");
     const row = input.phoneNumberId ? rows.find(r => r.externalId === String(input.phoneNumberId)) : rows[0];
     if (!row) throw new AppError(404, "No WhatsApp number is connected for this client. Save one via POST /channels/config first.");

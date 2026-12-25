@@ -127,8 +127,8 @@ export async function aiVisionDescribe(imageBase64: string, mime = "image/jpeg")
       return j?.content?.[0]?.text ?? null;
     }
     if (aiConfig.provider === "gemini") {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${visionModel}:generateContent?key=${aiConfig.apiKey}`,
-        { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ contents: [{ parts: [
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${visionModel}:generateContent`,
+        { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": aiConfig.apiKey }, body: JSON.stringify({ contents: [{ parts: [
           { text: VISION_PROMPT },
           { inlineData: { mimeType: mime, data: imageBase64 } },
         ] }] }) });
@@ -179,8 +179,8 @@ export async function testAiConnection(): Promise<AiTestResult> {
       return text ? { ...base, ok: true, reply: text, latencyMs: Date.now() - started } : { ...base, latencyMs: Date.now() - started, error: "The provider answered but returned no text." };
     }
     if (aiConfig.provider === "gemini") {
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${aiConfig.model}:generateContent?key=${aiConfig.apiKey}`,
-        { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }) });
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${aiConfig.model}:generateContent`,
+        { method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": aiConfig.apiKey }, body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }) });
       if (!r.ok) return fail(r);
       const j: any = await r.json();
       const text = String(j?.candidates?.[0]?.content?.parts?.[0]?.text || "").trim();

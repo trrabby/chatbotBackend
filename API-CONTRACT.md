@@ -150,8 +150,34 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   me/change-password/logout. `POST /api/portal/change-password
   {currentPassword,newPassword}` clears flag, revokes other sessions.
   `POST /api/dev/logout` revokes the owner token.
+- Phase 0 token contract (26 Dec 2026, no licence keys):
+  `suggestedPassword` is crypto-random verbal (`Elite@Tiger4829!`),
+  different on every call — Regenerate really changes it, never derived
+  from name/domain/date. Invite accept is single-use (atomic claim);
+  invalid/expired/replayed invite → 401 `INVITE_INVALID_OR_EXPIRED`
+  (client must clear the stored invite and offer normal login).
+  SSO is `POST /api/portal/sso {token}` body-only (never a GET/URL
+  contract); nonce single-use; errors `SSO_NOT_CONFIGURED` /
+  `SSO_TOKEN_INVALID` / `SSO_TOKEN_EXPIRED` / `SSO_TOKEN_REPLAYED`.
+  Change-password does NOT rotate the session: response
+  `{changed:true, token:null, tokenRotated:false, sessionKept:true}` —
+  keep using the existing token.
+- Phase 0 channel gates: Facebook = master `chatbot` +
+  `chatbotMessenger` + `chatbot_fb_enabled` + `chatbot_show` + monthly
+  cap; WhatsApp = master + `whatsappChannel` +
+  `chatbot_whatsapp_enabled` + `chatbot_show` + monthly cap. Cap 0 (or
+  usage at cap) blocks handling and never increments usage.
+- Phase 0 stock alerts: no real sender yet. Subscribe returns
+  `status:"waiting-stock", deliveryStatus:"pending-no-provider"`;
+  list status `waiting-stock|ready-pending-send|notified`; check
+  returns `{checked,ready,notified,pending[{id,status,reason}]}` and
+  `notified` is set only after a real send (never yet).
 - Connector routes: `GET|PUT /api/dev/clients/:id/connector-routes`,
-  `POST …/connector-routes/preset {preset,backendBaseUrl,websiteUrl}`,
+  `POST …/connector-routes/preset {preset,backendBaseUrl,websiteUrl,confirmReplace?}`
+  (Phase 0: preset over saved/edited routes without `confirmReplace:true`
+  → 409 `CONNECTOR_PRESET_CONFIRM_REQUIRED`, nothing changed; save over
+  unloadable stored routes without `confirmOverwrite:true` → 409
+  `CONNECTOR_ROUTES_LOAD_FAILED`, nothing overwritten),
   `POST …/connector-routes/test {routeKey}`; portal mirrors under
   `/api/portal/connector-routes[/preset|/test]`; `GET|PUT /api/connector/routes`,
   `POST /api/connector/routes/preset|test`, and exact frontend

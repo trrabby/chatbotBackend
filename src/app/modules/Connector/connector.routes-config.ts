@@ -294,10 +294,33 @@ export async function loadConnectorRoutes(clientKey: string): Promise<ConnectorR
   catch { return null; }
 }
 
-export async function saveConnectorRoutes(clientKey: string, raw: any): Promise<ConnectorRoutesConfig> {
+/**
+ * Phase 0 overwrite guard: true when a connectorRoutes value EXISTS in
+ * storage but cannot be loaded/normalised (corrupt or written by a newer
+ * shape). loadConnectorRoutes() returns null for that case, which used
+ * to look exactly like "never configured" — so the next save/preset
+ * silently overwrote the saved routes + auth secret. Saves now refuse
+ * unless the caller explicitly confirms the overwrite.
+ */
+export async function connectorRoutesLoadFailed(clientKey: string): Promise<boolean> {
+  const row: any = await db.clientConfig.findUnique({ where: { clientKey } }).catch(() => null);
+  const raw = row?.config?.connectorRoutes;
+  if (!raw || typeof raw !== "object") return false;
+  return (await loadConnectorRoutes(clientKey)) === null;
+}
+const loadFailedError = () => new ClassifiedError(409,
+  "Saved connector routes exist but could not be loaded, so saving would overwrite them. Reload and try again; if this persists, resend with confirmOverwrite:true to replace them deliberately.",
+  "CONNECTOR_ROUTES_LOAD_FAILED");
+
+export async function saveConnectorRoutes(clientKey: string, raw: any,
+  opts: { confirmOverwrite?: boolean } = {}): Promise<ConnectorRoutesConfig> {
   const row: any = await db.clientConfig.findUnique({ where: { clientKey } }).catch(() => null);
   if (!row) throw new ClassifiedError(404, "Client not found.", "CLIENT_NOT_FOUND");
   const existing = await loadConnectorRoutes(clientKey);
+  // Phase 0: never overwrite unloadable saved routes by accident. The
+  // confirm flag may ride in opts or in the payload itself.
+  if (!existing && opts.confirmOverwrite !== true && raw?.confirmOverwrite !== true
+      && await connectorRoutesLoadFailed(clientKey)) throw loadFailedError();
   const cfg = normaliseConnectorRoutes(raw, existing);
   const config = { ...((row.config && typeof row.config === "object") ? row.config : {}), connectorRoutes: cfg };
   await db.clientConfig.update({ where: { clientKey }, data: { config } });
@@ -311,19 +334,36 @@ export async function deleteConnectorRoutes(clientKey: string): Promise<void> {
   delete config.connectorRoutes;
   await db.clientConfig.update({ where: { clientKey }, data: { config } });
 }
-export async function applyConnectorPreset(clientKey: string, presetRaw: string, urls: { backendBaseUrl?: string; websiteUrl?: string } = {}): Promise<ConnectorRoutesConfig> {
+export async function applyConnectorPreset(clientKey: string, presetRaw: string,
+  urls: { backendBaseUrl?: string; websiteUrl?: string; confirmReplace?: boolean } = {}): Promise<ConnectorRoutesConfig> {
   const preset = String(presetRaw || "").toLowerCase();
   if (!(CONNECTOR_PRESETS as readonly string[]).includes(preset))
     throw new ClassifiedError(400, `preset must be one of ${CONNECTOR_PRESETS.join(", ")}.`, "CONNECTOR_PRESET_UNKNOWN");
   const existing = await loadConnectorRoutes(clientKey);
+  // Phase 0: applying a preset REPLACES routes/pagePatterns/fieldMapping
+  // (auth secret + URLs are preserved). When saved routes exist and the
+  // preset would change them, require an explicit confirmReplace so an
+  // accidental preset click cannot wipe a client's configuration.
   const p = presetRoutes(preset as ConnectorPreset);
+  const definedCount = existing ? Object.keys(existing.routes || {}).length : 0;
+  // Re-applying the identical preset over unedited defaults is a no-op
+  // and needs no confirm; anything that would actually lose edits does.
+  const wouldLoseEdits = !!existing && definedCount > 0 && (
+    existing.preset !== preset
+    || JSON.stringify(existing.routes) !== JSON.stringify(p.routes)
+    || JSON.stringify(existing.pagePatterns) !== JSON.stringify(p.pagePatterns)
+    || JSON.stringify(existing.fieldMapping) !== JSON.stringify(p.fieldMapping));
+  if (wouldLoseEdits && urls.confirmReplace !== true)
+    throw new ClassifiedError(409,
+      `This client already has ${definedCount} saved connector route(s) (preset "${existing!.preset}"). Applying "${preset}" replaces routes, page patterns and field mapping. Resend with confirmReplace:true to replace them deliberately.`,
+      "CONNECTOR_PRESET_CONFIRM_REQUIRED");
   return saveConnectorRoutes(clientKey, {
     preset, backendBaseUrl: urls.backendBaseUrl ?? existing?.backendBaseUrl ?? "",
     websiteUrl: urls.websiteUrl ?? existing?.websiteUrl ?? "",
     routes: p.routes, pagePatterns: p.pagePatterns, fieldMapping: p.fieldMapping,
     auth: { headerName: existing?.auth.headerName || "Authorization" },
     timeoutMs: existing?.timeoutMs,
-  });
+  }, { confirmOverwrite: urls.confirmReplace === true });
 }
 
 export const getPathValue = (obj: any, path?: string): any => {

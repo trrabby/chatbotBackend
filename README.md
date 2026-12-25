@@ -59,6 +59,35 @@ first-class licence fields, never catalog keys. See
 **Port: 5400 (project serial 5; database 5401, frontend 3400).** Node **≥ 22**. Build:
 `prisma generate && prisma migrate deploy && tsc`.
 
+## Phase 0 truth (26 Dec 2026) — read before selling from this file
+
+Licence keys added in Phase 0: **none.** This backend is broad and
+mock-tested (suites run against mocked Prisma/shop/AI/SMTP/Graph), but it
+is **not yet live-proven end-to-end** on a fresh database + Dokploy
+deploy (Phase 1 gate). Claims below describe built behaviour, not live
+proof. Known not-yet-real pieces, stated plainly:
+
+- **Stock alerts:** subscriptions + in-stock detection work; there is
+  **no real SMS/email/WhatsApp sender yet**. A ready subscription stays
+  `ready-pending-send` and is retried — it is never marked `notified`
+  without a real send (real send = Phase 5).
+- **Web push:** subscriptions + notification list/read work; there is
+  **no web-push sender yet** (no lead/unanswered push delivery).
+- **Per-client Facebook:** text + quick replies + product carousel.
+  Messenger **ordering and photo search run only on the legacy
+  single-Page env channel**, not per-client Pages yet.
+- **Facebook/WhatsApp gates:** master `chatbot` + channel feature +
+  `chatbot_fb_enabled`/`chatbot_whatsapp_enabled` + `chatbot_show` +
+  monthly cap (cap 0 blocks; blocked events never increment usage).
+- **Preset passwords:** suggestions are crypto-random verbal passwords
+  (e.g. `Elite@Tiger4829!`), different on every Regenerate — never
+  derived from the name/domain/date or the licence key.
+- **Home/marketing claims** live in the frontend repo; anything there
+  promising Messenger/WhatsApp ordering, gift, photo search or SDK
+  behaviour must be proven live or labelled future (frontend Phase 0).
+- **Ports are final: frontend 3400 / backend 5400 / database 5401**
+  everywhere (scripts, defaults, `.env.example`, docs).
+
 ---
 
 ## Description
@@ -103,14 +132,17 @@ a domain allowlist and rate limiting.
 - **Shopping in chat** (licence-gated): cart + totals incl. shipping,
   coupons, checkout link; answers from real reviews; paid gift wrap charged
   by the shop server as an order line (never free); returns + size/variant
-  exchange after order verification; stock alerts; value-first optional
+  exchange after order verification; stock-alert subscriptions (in-stock
+  detection; real send not wired yet — stays pending, never false-notified);
+  value-first optional
   lead capture that never blocks chat; exports per client.
 - **Problem → solution matching:** a per-shop product knowledge index
   (enriched documents + embeddings in the chatbot's own PostgreSQL, no
   pgvector needed) matches a customer's story against the whole catalogue;
   price/stock are always re-fetched live before answering.
 - **Facebook channel per client:** OAuth Page connect (manual token =
-  operator-only fallback), Messenger chat/ordering, Page comment auto-reply
+  operator-only fallback), Messenger chat (ordering/photo only on the
+  legacy single-Page env channel — not per-client yet), Page comment auto-reply
   (private reply first, truthful public reply), webhook routed by Page id,
   tokens encrypted at rest, health/activity visibility.
 - **WhatsApp channel per client** (NEW `whatsappChannel` licence key):
@@ -312,7 +344,7 @@ credentials are never shared with AI.
 
 This is the complete process, in order. Two parts: **backend** (this repo,
 `trrabby/chatbotBackend`, port **5400**) and **frontend**
-(`trrabby/chatbotFrontend`, port **3500** — public home, Owner Console
+(`trrabby/chatbotFrontend`, port **3400** — public home, Owner Console
 `/owner`, Client Portal `/portal`). Database is PostgreSQL on port **5401**.
 Project serial 5: backend 5400, database 5401, frontend 3400 — do not change
 these ports.
@@ -512,7 +544,7 @@ Owner Console (or portal) → client → Connector routes:
 ### Step 12 — Client portal (preset password, no email needed)
 
 1. Owner creates the portal user: email **and/or** username + name + a
-   preset default password (a suggestion like `Elite@17Dec26` is offered —
+   preset default password (a crypto-random verbal suggestion like `Elite@Tiger4829!` is offered, different on every Regenerate —
    edit it, then tell the client verbally). No email dependency.
 2. First login (email or username) forces a password change; until changed,
    portal APIs answer `MUST_CHANGE_PASSWORD`.
@@ -805,8 +837,7 @@ website source removes its entries and their chunks. API:
 
 **Portal users without email dependency.** Owner (or portal owner) creates a
 portal user with email and/or username + name + a preset `defaultPassword`
-(editable suggestion, e.g. `Elite@17Dec26` from domain slug + date — never
-derived from the licence key; `GET/POST /api/dev/portal-password-suggestion`,
+(editable crypto-random verbal suggestion, e.g. `Elite@Tiger4829!` — shop word as verbal anchor only, never derived from the date or the licence key; `GET/POST /api/dev/portal-password-suggestion`,
 `GET /api/dev/clients/:id/portal-users/password-suggestion`). The preset is
 scrypt-hashed, `mustChangePassword=true`; login (email or username) returns
 `mustChangePassword`, and every portal API except `GET /me`,
@@ -967,13 +998,17 @@ provisioning/licence/report helpers, with Express + Next examples. See
   service and the redirect URI registered in the Meta app), manual token
   fallback is operator-only. Webhook: `GET|POST /api/channels/facebook/webhook`
   (verify token `FB_WEBHOOK_VERIFY_TOKEN`, HMAC with the app secret, routed
-  by Page id). Gated by `chatbotMessenger` + master `chatbot` + monthly cap.
+  by Page id). Gated by `chatbotMessenger` + master `chatbot` +
+  `chatbot_fb_enabled` + `chatbot_show` + monthly cap (cap 0 blocks,
+  no usage increment).
   Setup detail: `FB-SETUP.md`.
 - **WhatsApp** — per client: phone_number_id + access token saved in the
   portal (encrypted at rest), webhook `GET|POST /api/channels/whatsapp/webhook`
   (verify token `WHATSAPP_VERIFY_TOKEN`, HMAC with `WHATSAPP_APP_SECRET`,
   routed by phone_number_id), template sends + 24-hour window guard. Gated
-  by the NEW **`whatsappChannel`** licence key.
+  by the NEW **`whatsappChannel`** licence key + master `chatbot` +
+  `chatbot_whatsapp_enabled` + `chatbot_show` + monthly cap (cap 0 blocks,
+  no usage increment).
 
 Channel tokens are never stored in plaintext and never returned to a
 browser; without `CHANNEL_ENCRYPTION_KEY`/`SETTINGS_ENCRYPTION_KEY` the
@@ -992,7 +1027,7 @@ gates on). Missing key = feature off; no migration needed for new keys.
 | `chatbotShopping` | BOOLEAN | Add to cart & buy in chat. |
 | `chatbotReturns` | BOOLEAN | Returns & exchanges in chat. |
 | `chatbotGift` | BOOLEAN | Gift orders (wrap is paid, shop-charged). |
-| `chatbotStockAlerts` | BOOLEAN | Back-in-stock alerts. |
+| `chatbotStockAlerts` | BOOLEAN | Back-in-stock alert subscriptions (real send not wired yet — pending, never false-notified). |
 | `chatbotMessenger` | BOOLEAN | Facebook Messenger + Page comments. |
 | `whatsappChannel` | BOOLEAN | **NEW in V6** — WhatsApp channel. |
 | `chatbotMonthlyMessages` | INT | Monthly customer-message cap (null = unlimited). |
@@ -1270,8 +1305,8 @@ failures:
 | `RETURN_CREATE_ENABLED` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `false` | Default false: returns recorded locally for support. True only when the shop endpoint + licence feature are live. |
 | `SHOP_MY_ORDERS_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/orders/my-orders` | Reorder/my-orders lookup fails. |
 | `SHOP_STOREFRONT_URL` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `(blank)` | Product-page links in reorder summaries are missing/relative. |
-| `STOCK_ALERT_NOTIFY_ENABLED` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `false` | Default false: alerts are marked ready, not sent. |
-| `STOCK_ALERT_NOTIFY_CHANNEL` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `log` | log|sms|email notifier channel. |
+| `STOCK_ALERT_NOTIFY_ENABLED` | Optional | Chatbot server .env | Operator | — | Public | `false` | No real sender is wired yet (Phase 5): either way alerts stay `ready-pending-send`, never marked notified. |
+| `STOCK_ALERT_NOTIFY_CHANNEL` | Optional | Chatbot server .env | Operator | — | Public | `log` | Intended channel label (log|sms|email); no provider sends yet. |
 | `SHOP_CART_GET_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/cart` | Cart-in-chat cannot read the cart. |
 | `SHOP_CART_ADD_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/cart/addItems` | Cart-in-chat cannot add items. |
 | `SHOP_REVIEWS_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/reviews/product/{id}` | Review-based answers unavailable (bot says so, never invents). |

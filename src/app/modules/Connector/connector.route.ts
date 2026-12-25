@@ -21,9 +21,11 @@ import { errorBody } from "../../../shared/errors";
 const router = Router();
 const wrap = (fn: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response) => {
   void fn(req, res).catch((e: any) => {
-    const status = e instanceof AppError ? e.statusCode : 500;
-    if (status >= 500 && !(e instanceof AppError)) console.error("[connector] error:", e?.stack || e);
-    const { body } = errorBody(e, status); res.status(status).json(body);
+    // ClassifiedError carries .status (e.g. 409 confirm guards) — honour
+    // it via errorBody instead of flattening everything else to 500.
+    const { status, body } = errorBody(e, e instanceof AppError ? e.statusCode : 500);
+    if (status >= 500) console.error("[connector] error:", e?.stack || e);
+    res.status(status).json(body);
   });
 };
 
@@ -90,7 +92,8 @@ router.post("/routes/preset", wrap(async (req, res) => {
   const auth = await requireChannelAuth(req, res); if (!auth) return;
   const clientKey = boundChannelClientKey(req, res, req.body?.clientKey); if (!clientKey) return;
   const cfg = await applyConnectorPreset(clientKey, String(req.body?.preset || ""), {
-    backendBaseUrl: req.body?.backendBaseUrl, websiteUrl: req.body?.websiteUrl });
+    backendBaseUrl: req.body?.backendBaseUrl, websiteUrl: req.body?.websiteUrl,
+    confirmReplace: req.body?.confirmReplace === true });
   res.json({ success: true, data: { clientKey, configured: true, connectorRoutes: connectorRoutesView(cfg) } });
 }));
 router.post("/routes/test", wrap(async (req, res) => {

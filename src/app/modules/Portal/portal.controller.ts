@@ -77,7 +77,7 @@ export const PortalController = {
     const p = principalOf(req);
     const row: any = await db.clientConfig.findUnique({ where: { clientKey: p.clientKey } }).catch(() => null);
     const domain = String(req.query.domain || (Array.isArray(row?.allowedDomains) ? row.allowedDomains[0] : "") || "");
-    res.json({ success: true, data: { suggestedPassword: suggestPresetPassword({ domain, name: row?.shopName || String(req.query.name || "") }), note: "Suggestion only — edit it before saving; never derived from the licence key." } });
+    res.json({ success: true, data: { suggestedPassword: suggestPresetPassword({ domain, name: row?.shopName || String(req.query.name || "") }), note: "Suggestion only — crypto-random each time (Regenerate changes it); edit it before saving; never derived from the licence key or the date." } });
   }),
   dashboard: wrap(async (req, res) => res.json({ success: true, data: await svc.dashboard(principalOf(req).clientKey) })),
   usage: wrap(async (req, res) => res.json({ success: true, data: await svc.usage(principalOf(req).clientKey) })),
@@ -128,7 +128,7 @@ export const PortalController = {
   }),
   connectorPreset: wrap(async (req, res) => {
     const p = principalOf(req); const b = (req.body || {}) as any;
-    const cfg = await applyConnectorPreset(p.clientKey, String(b.preset || ""), { backendBaseUrl: b.backendBaseUrl, websiteUrl: b.websiteUrl });
+    const cfg = await applyConnectorPreset(p.clientKey, String(b.preset || ""), { backendBaseUrl: b.backendBaseUrl, websiteUrl: b.websiteUrl, confirmReplace: b.confirmReplace === true });
     void audit({ clientKey: p.clientKey, actorType: "portal", actorId: p.userId, action: "connector.routes.preset", metadata: { preset: cfg.preset }, ip: ipOf(req) });
     res.json({ success: true, data: { configured: true, connectorRoutes: connectorRoutesView(cfg) } });
   }),

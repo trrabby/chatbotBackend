@@ -103,7 +103,7 @@ ok(r.s === 200, "owner login"); const T = { authorization: "Bearer " + r.j.data.
 
 /* OU-02 suggestion */
 r = await call("POST", "/api/dev/portal-password-suggestion", { headers: T, body: { domain: "elite.example.com" } });
-ok(/^Elite@\d{2}[A-Z][a-z]{2}\d{2}$/.test(r.j.data.suggestedPassword), "suggestion Elite@17Dec26 style: " + r.j.data.suggestedPassword);
+ok(/^Elite@[A-Z][a-z]+\d{4}[!#$%]$/.test(r.j.data.suggestedPassword), "crypto-random verbal suggestion Elite@Word1234!: " + r.j.data.suggestedPassword);
 
 /* OU-01 wizard preset owner (username, no email) */
 r = await call("POST", "/api/dev/clients", { headers: T, body: {

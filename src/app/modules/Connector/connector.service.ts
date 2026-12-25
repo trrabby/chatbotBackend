@@ -224,10 +224,13 @@ export const ConnectorService = {
     }
     const row: any = await prisma.clientConfig.findUnique({ where: { clientKey } }).catch(() => null);
     if (!row) throw new AppError(404, `Unknown clientKey "${clientKey}". Provision the client first.`);
-    const config = { ...((row.config && typeof row.config === "object" ? row.config : {}) as object), connector: cfg };
-    await prisma.clientConfig.update({ where: { clientKey }, data: { config: config as any } });
     // Keep the canonical route definitions in sync when the payload carries
-    // preset/routes (frontend editor) — memory fetch reads those.
+    // preset/routes (frontend editor) — memory fetch reads those. This runs
+    // FIRST: its Phase 0 guard (409 CONNECTOR_ROUTES_LOAD_FAILED when saved
+    // routes exist but cannot be loaded, unless the payload carries
+    // confirmOverwrite:true after an explicit user confirm) must refuse
+    // before ANY write, so a refused save changes nothing at all.
+    let savedView: any = null;
     if (cfg.preset || cfg.routes) {
       try {
         const { saveConnectorRoutes, connectorRoutesView } = await import("./connector.routes-config");
@@ -236,12 +239,20 @@ export const ConnectorService = {
           websiteUrl: cfg.websiteUrl, routes: cfg.routes || {}, pagePatterns: cfg.pagePatterns,
           fieldMapping: { listPath: cfg.listPath, itemPath: cfg.itemPath, fields: cfg.fieldMap },
           auth: { headerName: cfg.authHeader, envName: cfg.authEnv }, timeoutMs: cfg.timeoutMs,
-        });
-        return { ...cfg, ...(connectorRoutesView(saved) as any), type: cfg.type } as ConnectorConfig;
+        }, { confirmOverwrite: raw?.confirmOverwrite === true });
+        savedView = connectorRoutesView(saved);
       } catch (e: any) {
         if (e?.status && e.status < 500) throw e;
       }
     }
+    // Re-read: saveConnectorRoutes updated config.connectorRoutes; merging
+    // into the stale row would clobber it.
+    const fresh: any = await prisma.clientConfig.findUnique({ where: { clientKey } }).catch(() => null);
+    const base = (fresh?.config && typeof fresh.config === "object" ? fresh.config
+      : row.config && typeof row.config === "object" ? row.config : {}) as object;
+    await prisma.clientConfig.update({ where: { clientKey },
+      data: { config: { ...base, connector: cfg } as any } });
+    if (savedView) return { ...cfg, ...savedView, type: cfg.type } as ConnectorConfig;
     return cfg;
   },
 

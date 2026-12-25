@@ -19,6 +19,8 @@ export const BN_MESSAGES: Record<string, string> = {
   CLIENT_NOT_FOUND: "ক্লায়েন্ট পাওয়া যায়নি।",
   CONNECTOR_ROUTES_INVALID: "কানেক্টর রুটের তথ্য ঠিক নেই — যাচাই করে আবার দিন।",
   CONNECTOR_PRESET_UNKNOWN: "এই প্রিসেটটি জানা নেই।",
+  CONNECTOR_PRESET_CONFIRM_REQUIRED: "এই ক্লায়েন্টের সংরক্ষিত রুট আছে — প্রিসেট বসালে সেগুলো বদলে যাবে। নিশ্চিত করে আবার পাঠান।",
+  CONNECTOR_ROUTES_LOAD_FAILED: "সংরক্ষিত রুট আছে কিন্তু লোড করা যাচ্ছে না — সেভ করলে সেগুলো বদলে যাবে। আবার লোড করুন, অথবা নিশ্চিত করে ওভাররাইট করুন।",
   ROUTE_NOT_DEFINED: "এই রুটটি এখনো সংজ্ঞায়িত করা হয়নি।",
   ROUTE_TEST_FAILED: "রুট টেস্ট ব্যর্থ হয়েছে — ব্যাকএন্ড ঠিকানা ও রুট যাচাই করুন।",
   ROUTE_TEST_TIMEOUT: "রুট টেস্টে সময় শেষ হয়ে গেছে — সার্ভার সাড়া দিচ্ছে না।",
