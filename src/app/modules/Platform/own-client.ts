@@ -263,8 +263,17 @@ A: Contact WebCraft at webcraft.com.bd/contact, or leave your name, phone and em
  *  pricing, chatbot demo (URL), school, apartment, contact (URL) — same bot,
  *  same presets on webcraft.com.bd, www and chatbot.webcraft.com.bd. */
 export const OWN_PRESET_LINES = defaultPresetLines("webcraft");
-/** Previous seeded set: an untouched copy migrates to the Phase 2 set;
+/** Previous seeded sets: an untouched copy migrates to the current set
+ *  (Phase 3 adds the callback lead + {websiteUrl} contact placeholder);
  *  owner-edited presets are never touched. */
+const OWN_PRESET_LINES_PHASE2 = [
+  { id: "products", labelEn: "What products do you offer?", labelBn: "কী কী পণ্য আছে?", queryEn: "What products and services does WebCraft offer?", queryBn: "WebCraft-এর কী কী পণ্য ও সেবা আছে?", icon: "star", action: "send-query", url: null, enabled: true, order: 10 },
+  { id: "pricing", labelEn: "Pricing & packages", labelBn: "মূল্য ও প্যাকেজ", queryEn: "What is the pricing of your packages?", queryBn: "আপনাদের প্যাকেজের মূল্য কত?", icon: "wallet", action: "send-query", url: null, enabled: true, order: 20 },
+  { id: "chatbot-demo", labelEn: "Chatbot demo", labelBn: "চ্যাটবট ডেমো", queryEn: "Chatbot demo", queryBn: "চ্যাটবট ডেমো", icon: "chat", action: "open-link", url: "https://chatbot.webcraft.com.bd", enabled: true, order: 30 },
+  { id: "school", labelEn: "School software", labelBn: "স্কুল সফটওয়্যার", queryEn: "Tell me about the school management software and its pricing", queryBn: "স্কুল ম্যানেজমেন্ট সফটওয়্যার ও এর মূল্য সম্পর্কে বলুন", icon: "book", action: "send-query", url: null, enabled: true, order: 40 },
+  { id: "apartment", labelEn: "Apartment software", labelBn: "অ্যাপার্টমেন্ট সফটওয়্যার", queryEn: "Tell me about Apartment Owner OS and its pricing", queryBn: "Apartment Owner OS ও এর মূল্য সম্পর্কে বলুন", icon: "home", action: "send-query", url: null, enabled: true, order: 50 },
+  { id: "contact", labelEn: "Contact WebCraft", labelBn: "যোগাযোগ করুন", queryEn: "Contact WebCraft", queryBn: "যোগাযোগ করুন", icon: "pin", action: "open-link", url: "https://webcraft.com.bd/contact", enabled: true, order: 60 },
+];
 const OWN_PRESET_LINES_PREVIOUS = [
   { id: "products", labelEn: "What products do you offer?", labelBn: "কী কী পণ্য আছে?", queryEn: "What products and services does WebCraft offer?", queryBn: "WebCraft-এর কী কী পণ্য ও সেবা আছে?", icon: "star", action: "send-query", url: null, enabled: true, order: 10 },
   { id: "elite-pricing", labelEn: "Elite Store pricing", labelBn: "Elite Store-এর মূল্য", queryEn: "What is the Elite Store pricing?", queryBn: "Elite Store-এর মূল্য কত?", icon: "wallet", action: "send-query", url: null, enabled: true, order: 20 },
@@ -363,8 +372,9 @@ export async function ensureOwnClient(opts: { forceKnowledge?: boolean; actor?: 
   const settingsSeeded: string[] = [];
   for (const [key, value] of Object.entries(OWN_SETTINGS_DEFAULTS)) {
     const existing = byKey.get(key);
-    const previousPreset = key === "chatbot_preset_lines"
-      && existing?.value === JSON.stringify(OWN_PRESET_LINES_PREVIOUS);
+    const previousPreset = key === "chatbot_preset_lines" && !!existing
+      && [OWN_PRESET_LINES_PREVIOUS, OWN_PRESET_LINES_PHASE2]
+        .some((prev) => existing.value === JSON.stringify(prev));
     if (existing && existing.value !== OWN_SETTINGS_PREVIOUS_DEFAULTS[key] && !previousPreset) continue;
     await db.chatbotSetting.upsert({
       where: { clientKey_key: { clientKey, key } },

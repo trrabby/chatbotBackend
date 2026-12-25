@@ -12,9 +12,13 @@ import {
 import { SettingsService } from "../Settings/settings.service";
 import {
   PRESET_ACTIONS, PRESET_ICONS, PRESET_LINES_KEY, PRESET_LINES_MAX,
-  defaultPresetLines, normaliseBusinessType, resolvePresetLines,
-  validatePresetLines, type PresetLine,
+  PRESET_URL_PLACEHOLDERS, PRESET_URL_SCHEMES,
+  defaultPresetLines, normaliseBusinessType, presetBusinessTypeCatalog,
+  previewPresetLines, resolvePresetLines,
+  validatePresetLines, type ClientUrlValues, type PresetLine, type PresetPreview,
 } from "./preset-lines";
+import { getClientUrls, validateClientUrls, type ClientUrlsView } from "./client-urls";
+import type { Lang } from "../Language/language";
 
 const db = prisma as any;
 
@@ -32,6 +36,12 @@ export interface PresetLinesView {
   actions: string[];
   editable: boolean;
   lockedReason?: string;
+  /** Phase 3 dashboard metadata: every per-type set, the URL scheme
+   *  allowlist, placeholder tokens and the client's editable URLs. */
+  businessTypes: ReturnType<typeof presetBusinessTypeCatalog>;
+  urlSchemes: readonly string[];
+  urlPlaceholders: typeof PRESET_URL_PLACEHOLDERS;
+  clientUrls: ClientUrlsView | null;
 }
 
 async function clientBusinessType(clientKey: string): Promise<string | null> {
@@ -48,6 +58,7 @@ export async function getPresetLines(clientKey: string, actor: RegistryActor): P
   const r = resolvePresetLines({
     stored: resolved?.presetLines, storedSource: entry?.source, businessType,
   });
+  const clientUrls = await getClientUrls(clientKey).catch(() => null);
   return {
     clientKey, businessType: r.businessType,
     source: entry?.isSet ? (entry.source === "platform" ? "platform" : "client") : "default",
@@ -57,6 +68,10 @@ export async function getPresetLines(clientKey: string, actor: RegistryActor): P
     max: PRESET_LINES_MAX, icons: PRESET_ICONS, actions: PRESET_ACTIONS,
     editable: entry?.editable !== false,
     ...(entry?.lockedReason ? { lockedReason: entry.lockedReason } : {}),
+    businessTypes: presetBusinessTypeCatalog(),
+    urlSchemes: PRESET_URL_SCHEMES,
+    urlPlaceholders: PRESET_URL_PLACEHOLDERS,
+    clientUrls,
   };
 }
 
@@ -117,4 +132,64 @@ export async function reorderPresetLines(clientKey: string, ids: unknown, actor:
 export async function resetPresetLines(clientKey: string, businessType: unknown, actor: RegistryActor) {
   const bt = businessType ? normaliseBusinessType(businessType) : await clientBusinessType(clientKey);
   return savePresetLines(clientKey, defaultPresetLines(bt), actor, "preset-lines.reset");
+}
+
+/* ── Phase 3 preview + tap-test (simulation only, nothing saved) ─────── */
+
+async function previewContext(clientKey: string, input: any): Promise<{
+  lang: Lang; clientUrls: ClientUrlValues; leadCaptureEnabled?: boolean;
+}> {
+  await clientBusinessType(clientKey); // 404 for unknown client
+  const saved = await getClientUrls(clientKey).catch(() => null);
+  // Unsaved dashboard URL edits may ride along so the preview shows the
+  // tap result BEFORE saving; they validate like a save but persist
+  // nothing.
+  const overrides = input?.clientUrls ? validateClientUrls(input.clientUrls) : {};
+  // A website-only unsaved edit previews {siteBaseUrl} chips against
+  // the same new address (and vice versa) — the dashboard box is one.
+  if ("websiteUrl" in overrides && !("siteBaseUrl" in overrides))
+    overrides.siteBaseUrl = overrides.websiteUrl;
+  if ("siteBaseUrl" in overrides && !("websiteUrl" in overrides))
+    overrides.websiteUrl = overrides.siteBaseUrl;
+  const resolved = await SettingsService.getResolved(clientKey).catch(() => null);
+  return {
+    lang: input?.lang === "bn" ? "bn" : "en",
+    clientUrls: { ...(saved?.resolved || {}), ...overrides },
+    leadCaptureEnabled: resolved ? resolved.leadCaptureEnabled !== false : undefined,
+  };
+}
+
+/** Preview a draft set (or the saved/default set when no draft is sent)
+ *  exactly as visitors would tap it. Per-row errors, never throw-first;
+ *  no message sent, no lead created, no URL opened or fetched. */
+export async function previewClientPresetLines(
+  clientKey: string, input: any, actor: RegistryActor,
+): Promise<PresetPreview & { clientKey: string; source: "draft" | "saved" }> {
+  const ctx = await previewContext(clientKey, input || {});
+  const draft = input?.presetLines ?? input?.lines;
+  const lines = draft !== undefined ? draft
+    : (await getPresetLines(clientKey, actor)).presetLines;
+  return { clientKey, source: draft !== undefined ? "draft" : "saved",
+    ...previewPresetLines(lines, ctx) };
+}
+
+/** Tap-test ONE preset: by presetId from the saved/default set, or a
+ *  draft presetLine object. Returns the single simulated tap effect. */
+export async function tapTestClientPresetLine(
+  clientKey: string, input: any, actor: RegistryActor,
+) {
+  const ctx = await previewContext(clientKey, input || {});
+  let draft: unknown = input?.presetLine ?? input?.line;
+  if (draft === undefined) {
+    const presetId = String(input?.presetId || input?.id || "").trim();
+    if (!presetId)
+      throw new ClassifiedError(400, "Send presetId (saved preset) or presetLine (draft object) to tap-test.", "PRESET_LINES_INVALID");
+    const view = await getPresetLines(clientKey, actor);
+    draft = view.presetLines.find((l) => l.id === presetId);
+    if (!draft)
+      throw new ClassifiedError(404, `Preset line "${presetId}" not found for this client.`, "PRESET_LINE_NOT_FOUND");
+  }
+  const preview = previewPresetLines([draft], ctx);
+  return { clientKey, ...preview, line: preview.lines[0] || null,
+    tap: preview.lines[0]?.tap || null };
 }

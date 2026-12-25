@@ -136,6 +136,7 @@ export function presetRoutes(preset: ConnectorPreset): Pick<ConnectorRoutesConfi
 const cleanUrl = (v: unknown, label: string): string => {
   const s = String(v || "").trim().replace(/\/+$/, "");
   if (!s) return "";
+  if (/\s|\\/.test(s)) throw new ClassifiedError(400, `${label} must be a single http(s) URL with no spaces.`, "CONNECTOR_ROUTES_INVALID");
   let u: URL;
   try { u = new URL(s); } catch { throw new ClassifiedError(400, `${label} is not a valid URL: ${s}`, "CONNECTOR_ROUTES_INVALID"); }
   if (!/^https?:$/.test(u.protocol)) throw new ClassifiedError(400, `${label} must start with http:// or https://`, "CONNECTOR_ROUTES_INVALID");

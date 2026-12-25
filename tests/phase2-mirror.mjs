@@ -180,10 +180,11 @@ ok(mirrorRows.mirror_enabled === "true" && mirrorRows.mirror_public_api_base ===
   && mirrorRows.mirror_products_path === "/cms/products/public", "mirror defaults seeded: " + JSON.stringify(mirrorRows));
 const presetRow = stores.chatbotSetting.find((x) => x.clientKey === OWN && x.key === "chatbot_preset_lines");
 const presets = JSON.parse(presetRow.value);
-ok(presets.map((p) => p.id).join(",") === "products,pricing,chatbot-demo,school,apartment,contact",
-  "WebCraft presets seeded: " + presets.map((p) => p.id));
+ok(presets.map((p) => p.id).join(",") === "products,pricing,chatbot-demo,school,apartment,contact,callback",
+  "WebCraft presets seeded (Phase 3 +callback): " + presets.map((p) => p.id));
 ok(presets.find((p) => p.id === "chatbot-demo").action === "open-link"
-  && presets.find((p) => p.id === "contact").url === "https://webcraft.com.bd/contact", "preset URL actions");
+  && presets.find((p) => p.id === "contact").url === "{websiteUrl}/contact"
+  && presets.find((p) => p.id === "callback").action === "lead", "preset URL/lead actions");
 
 /* master fallback before any snapshot: no cards, seed answers */
 r = await chat("What is the chatbot pricing?", "en");
@@ -342,8 +343,8 @@ ok(due.due.includes(OWN) && due.synced.includes(OWN), "poll: due after interval,
 /* presets by business type */
 const PL = await import("../dist/app/modules/Presets/preset-lines.js");
 ok(PL.normaliseBusinessType("webcraft") === "webcraft"
-  && PL.defaultPresetLines("webcraft").length === 6, "webcraft preset type");
-ok(PL.validatePresetLines(PL.defaultPresetLines("webcraft")).length === 6, "webcraft presets valid");
+  && PL.defaultPresetLines("webcraft").length === 7, "webcraft preset type (Phase 3: +callback lead)");
+ok(PL.validatePresetLines(PL.defaultPresetLines("webcraft")).length === 7, "webcraft presets valid");
 
 ok(stores.auditLog.some((a) => a.action === "mirror.sync"), "mirror sync audited");
 

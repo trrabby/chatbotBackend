@@ -6,6 +6,7 @@ import { SettingsService } from "../Settings/settings.service";
 import { LicenseService } from "./license.service";
 import { prisma } from "../../../shared/prisma";
 import { publicPresetLines, resolvePresetLines } from "../Presets/preset-lines";
+import { clientUrlValues } from "../Presets/client-urls";
 // Public config the widget calls before rendering: renders nothing if disabled.
 export const LicenseController = {
   publicConfig: async (req: Request, res: Response) => {
@@ -58,7 +59,10 @@ export const LicenseController = {
       storedSource: resolved?.sources?.chatbot_preset_lines === "db" ? "client" : undefined,
       businessType: clientRow?.businessType || clientRow?.config?.businessType,
     });
-    const presetLines = enabled ? publicPresetLines(presets.presetLines, lang) : [];
+    // Phase 3: {websiteUrl}-style placeholder urls resolve against the
+    // client's editable URLs (unresolved -> site-relative remainder).
+    const urlValues = clientKey ? await clientUrlValues(clientKey, clientRow || undefined) : {};
+    const presetLines = enabled ? publicPresetLines(presets.presetLines, lang, urlValues) : [];
     const presetQuick = presetLines.filter((l) => l.action !== "open-link").map((l) => l.label);
     res.json({ success: true, data: { enabled, licenceState, showWidget: enabled || locked || maintenance, reason: !d.enabled ? d.reason : (pub && !pub.show ? "chatbot_show=false in settings" : undefined),
       show: pub?.show ?? true, title: pub?.title || undefined, greeting: pub?.greeting || undefined,
@@ -73,8 +77,21 @@ export const LicenseController = {
       messengerEnabled: enabled && messenger.enabled,
       menu: menuEnabled ? menuFor(lang) : [],
       presetLines, presetLinesSource: presets.source, businessType: presets.businessType,
+      // Phase 3 integration: the resolved client URLs ride along so the
+      // frontend own-widget / fallback chat resolves {websiteUrl} /
+      // {siteUrl} chips against the CURRENT dashboard values on every
+      // open (presetLines[].url is already resolved server-side too).
+      // Canonical fields + frontend aliases, one shape both sides.
+      clientUrls: {
+        websiteUrl: urlValues.websiteUrl || null,
+        siteBaseUrl: urlValues.siteBaseUrl || null,
+        backendBaseUrl: urlValues.backendBaseUrl || null,
+        publicApiBase: urlValues.publicApiBase || null,
+        siteUrl: urlValues.websiteUrl || urlValues.siteBaseUrl || null,
+        apiBase: urlValues.publicApiBase || null,
+      },
       quickReplies: presetQuick.length ? presetQuick : quickRepliesFor(lang),
-      quickRepliesBn: publicPresetLines(presets.presetLines, "bn").filter((l) => l.action !== "open-link").map((l) => l.label),
-      quickRepliesEn: publicPresetLines(presets.presetLines, "en").filter((l) => l.action !== "open-link").map((l) => l.label) } });
+      quickRepliesBn: publicPresetLines(presets.presetLines, "bn", urlValues).filter((l) => l.action !== "open-link").map((l) => l.label),
+      quickRepliesEn: publicPresetLines(presets.presetLines, "en", urlValues).filter((l) => l.action !== "open-link").map((l) => l.label) } });
   },
 };

@@ -86,7 +86,30 @@ interface MenuItem { id: string; label: string; message: string }
 /** Orbit/preset round: per-client preset line from public-config. */
 interface PresetLine { id: string; label: string; labelEn: string; labelBn: string;
   query: string; queryEn: string; queryBn: string; icon: string;
-  action: "send-query" | "open-link" | "lead"; url: string | null; enabled: boolean; order: number }
+  action: "send-query" | "open-link" | "lead"; url: string | null; enabled: boolean; order: number;
+  urlTemplate?: string | null; urlResolved?: boolean }
+/* Phase 3: open-link tap safety + placeholder resolution. public-config
+   sends presetLines[].url already resolved AND clientUrls + urlTemplate;
+   the widget re-resolves the template against clientUrls so the tap
+   always opens the dashboard's current address, and only
+   https/http/tel/mailto/site-relative may ever open (never
+   javascript:/data:/protocol-relative, even from a stale config). */
+const safePresetUrl = (l: PresetLine, clientUrls: any): string => {
+  const tpl = typeof l.urlTemplate === "string" && l.urlTemplate.startsWith("{") ? l.urlTemplate : "";
+  let url = typeof l.url === "string" ? l.url.trim() : "";
+  if (tpl && clientUrls && typeof clientUrls === "object") {
+    const m = tpl.match(/^\{(websiteUrl|siteUrl|siteBaseUrl|backendBaseUrl|publicApiBase|apiBase)\}(\/[^\s\\]*)?$/);
+    if (m) {
+      const field = m[1] === "siteUrl" ? "websiteUrl" : m[1] === "apiBase" ? "publicApiBase" : m[1];
+      const base = String(clientUrls[field] || clientUrls[m[1]] || "").trim().replace(/\/+$/, "");
+      if (/^https?:\/\/[^\s]+$/i.test(base)) url = `${base}${m[2] || "/"}`;
+    }
+  }
+  if (/^https?:\/\/[^\s]+$/i.test(url) || /^\/(?!\/)[^\s]*$/.test(url)
+    || /^tel:\+?[0-9][0-9-]{5,19}$/i.test(url)
+    || /^mailto:[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(url)) return url;
+  return "";
+};
 const PRESET_ICON_PATHS: Record<string, string> = {
   chat: "M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z",
   box: "M21 8l-9-5-9 5v8l9 5 9-5V8zM3 8l9 5 9-5M12 13v8",
@@ -125,7 +148,7 @@ interface Msg { role: "user" | "assistant"; text: string; products?: ChatProduct
 
 /** Keep equal to CURRENT_WIDGET_VERSION in src/app/modules/Developer/widget.version.ts (a test asserts it). The widget reports
  *  this to the chatbot so the developer console can show which build every shop is really running. */
-export const WIDGET_VERSION = "6.2.0";
+export const WIDGET_VERSION = "6.3.0";
 const API = process.env.NEXT_PUBLIC_CHATBOT_API_URL || "http://localhost:5200/api";
 const CLIENT_KEY = process.env.NEXT_PUBLIC_CHATBOT_KEY || "";
 const ACTIONS_PREVIEW = 3; // actions shown before the "More" button
@@ -308,6 +331,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   const [shoppingEnabled, setShoppingEnabled] = useState(false);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [presetLines, setPresetLines] = useState<PresetLine[]>([]);
+  const [clientUrls, setClientUrls] = useState<any>(null);
   const [unread, setUnread] = useState(0);
   // V4.4: per-reply actions, single-row layout. V5.2: the hamburger "Menu" button
   // and its open/closed state are GONE — the standing menu items and the
@@ -352,6 +376,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       .then((r) => r.json())
       .then((j) => { if (!cancelled) { setEnabled(!!j?.data?.enabled); setLicenceState(j?.data?.licenceState || null); setImageEnabled(!!j?.data?.imageSearchEnabled); setStockAlertsEnabled(!!j?.data?.stockAlertsEnabled); setShoppingEnabled(!!j?.data?.shoppingEnabled); setMenuItems(Array.isArray(j?.data?.menu) ? j.data.menu : []); setQuick(j?.data?.quickReplies || []);
         setPresetLines(Array.isArray(j?.data?.presetLines) ? j.data.presetLines.filter((l: any) => l && l.enabled !== false) : []);
+        setClientUrls(j?.data?.clientUrls || null);
         setServerCfg({ title: j?.data?.title, greeting: j?.data?.greeting, primaryColor: j?.data?.primaryColor, defaultLanguage: j?.data?.defaultLanguage }); } })
       .catch(() => { if (!cancelled) setEnabled(false); }); // fail closed, like the shop's license gates
     return () => { cancelled = true; };
@@ -572,7 +597,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
 
   // Orbit/preset round: tap a preset chip at chat start.
   const tapPreset = (l: PresetLine) => {
-    if (l.action === "open-link" && l.url) { window.open(l.url, "_blank", "noopener,noreferrer"); return; }
+    if (l.action === "open-link") { const u = safePresetUrl(l, clientUrls); if (u) window.open(u, "_blank", "noopener,noreferrer"); return; }
     if (l.action === "lead") { send(l.query || l.label, "lead", l.id); return; }
     send(l.query || l.label, CHIP_ACTION_BY_LABEL[l.query] || CHIP_ACTION_BY_LABEL[l.label], l.id);
   };

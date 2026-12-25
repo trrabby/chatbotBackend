@@ -23,7 +23,10 @@ for (const [bt, first] of [["ecommerce", "products"], ["informative", "services"
   ["apartment", "dues"], ["generic", "help"], ["shop", "products"], ["platform", "services"],
   ["Elite Store", "products"], ["", "help"], [null, "help"], ["unknown-thing", "help"]]) {
   const d = P.defaultPresetLines(bt);
-  ok(d[0].id === first && d.every((l) => l.labelEn && l.labelBn && l.queryEn && l.queryBn && l.enabled && l.url === null),
+  // Phase 3: every set has send-query + open-link (placeholder url) + lead.
+  ok(d[0].id === first && d.every((l) => l.labelEn && l.labelBn && l.queryEn && l.queryBn && l.enabled
+      && (l.action === "open-link" ? !!l.url : l.url === null))
+    && ["send-query", "open-link", "lead"].every((a) => d.some((l) => l.action === a)),
     `defaults ${bt || "(blank)"} -> ${first}`);
   ok(d.every((l, i) => l.order === (i + 1) * 10), `defaults order ${bt}`);
 }
@@ -58,7 +61,7 @@ for (const cls of ["cb-orbit", "cb-orbit-ring", "cb-orbit-disc", "cb-orbit-core"
   ok(widgetJs.includes(cls), "widget build contains " + cls);
 ok(widgetSrc.includes("prefers-reduced-motion") && widgetSrc.includes("env(safe-area-inset-bottom"), "reduced-motion + safe-area in source");
 ok(widgetSrc.includes("#5c092f") && widgetSrc.includes("#dc0050") && widgetSrc.includes("#180b14"), "plum/pink orbit colours");
-ok(fs.readFileSync(new URL("../public/embed/widget.version", import.meta.url), "utf8").trim() === "6.2.0", "widget version file 6.2.0");
+ok(fs.readFileSync(new URL("../public/embed/widget.version", import.meta.url), "utf8").trim() === "6.3.0", "widget version file 6.2.0");
 ok(fs.readFileSync(new URL("../public/home.html", import.meta.url), "utf8").includes("cb-orbit-ring"), "home static orbit preview");
 
 /* ── fake prisma (house pattern) ── */

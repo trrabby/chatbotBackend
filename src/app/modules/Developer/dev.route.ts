@@ -74,6 +74,11 @@ router.patch("/clients/:id/preset-lines", OwnerUpdateController.replacePresetLin
 router.post("/clients/:id/preset-lines", OwnerUpdateController.addPresetLine);
 router.post("/clients/:id/preset-lines/reorder", OwnerUpdateController.reorderPresetLines);
 router.post("/clients/:id/preset-lines/reset", OwnerUpdateController.resetPresetLines);
+router.post("/clients/:id/preset-lines/preview", OwnerUpdateController.previewPresetLines); // Phase 3 simulation
+router.post("/clients/:id/preset-lines/tap-test", OwnerUpdateController.tapTestPresetLine);
+router.get("/clients/:id/client-urls", OwnerUpdateController.getClientUrls); // Phase 3 unified URLs
+router.put("/clients/:id/client-urls", OwnerUpdateController.updateClientUrls);
+router.patch("/clients/:id/client-urls", OwnerUpdateController.updateClientUrls);
 router.patch("/clients/:id/preset-lines/:presetId", OwnerUpdateController.updatePresetLine);
 router.put("/clients/:id/preset-lines/:presetId", OwnerUpdateController.updatePresetLine);
 router.delete("/clients/:id/preset-lines/:presetId", OwnerUpdateController.deletePresetLine);

@@ -176,8 +176,15 @@ export function validateRegistryValues(values: Record<string, unknown>): void {
     else if (def.type === "color") { if (!/^#[0-9a-fA-F]{3,8}$/.test(String(v).trim())) bad("enter a hex colour like #dc0050."); }
     else if (def.type === "select" && def.options?.length) { if (!def.options.some((o) => o.value === String(v))) bad(`choose one of: ${def.options.map((o) => o.label).join(", ")}.`); }
     else if (k === "chatbot_backend_url" || k === "chatbot_ai_base_url" || k === "chatbot_support_messenger_url") {
-      try { const u = new URL(String(v)); if (u.protocol !== "http:" && u.protocol !== "https:") bad("enter an http(s) URL."); }
-      catch (e: any) { if (e instanceof ClassifiedError) throw e; bad("enter a valid http(s) URL."); }
+      // Phase 3 scheme allowlist: http(s) only, no embedded credentials
+      // or spaces. (Private hosts stay allowed here — a local AI base
+      // URL is a legitimate operator choice; server-fetched client URLs
+      // go through the stricter client-urls validation.)
+      if (/\s|\\/.test(String(v))) bad("enter a single http(s) URL with no spaces.");
+      try { const u = new URL(String(v));
+        if (u.protocol !== "http:" && u.protocol !== "https:") bad("enter an http(s) URL — other schemes are not allowed.");
+        if (u.username || u.password) bad("URLs with embedded credentials are not allowed.");
+      } catch (e: any) { if (e instanceof ClassifiedError) throw e; bad("enter a valid http(s) URL."); }
     }
     else if (/gift_wrap_.*_fee$/.test(k)) { const n = Number(String(v).replace(/[^0-9.]/g, "")); if (!Number.isFinite(n) || n < 0) bad("enter a fee amount (number)."); }
     else if (k === "smtp_host") { if (/\s|:\/\//.test(String(v))) bad("host only, no scheme or spaces — e.g. smtp.gmail.com."); }

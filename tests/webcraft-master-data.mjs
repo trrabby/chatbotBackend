@@ -86,10 +86,11 @@ for (const h of ["webcraft.com.bd", "www.webcraft.com.bd", "chatbot.webcraft.com
 for (const h of ["evil.example.com", "webcraft.com.bd.evil.com", "fakewebcraft.com.bd", "shop.example.com"])
   ok(!G.domainAllowed(h, domains), "guard rejects " + h);
 
-/* presets: Phase 2 WebCraft type (products/pricing/demo/school/apartment/contact) */
+/* presets: Phase 3 WebCraft type (Phase 2 six + callback lead) */
 const presets = P.validatePresetLines(M.OWN_PRESET_LINES);
-ok(presets.length === 6 && presets.map((p) => p.id).join(",") === "products,pricing,chatbot-demo,school,apartment,contact"
-  && presets.some((p) => p.action === "open-link"), "own presets valid + URL actions");
+ok(presets.length === 7 && presets.map((p) => p.id).join(",") === "products,pricing,chatbot-demo,school,apartment,contact,callback"
+  && presets.some((p) => p.action === "open-link") && presets.some((p) => p.action === "lead"),
+  "own presets valid + URL/lead actions");
 ok(presets.every((p) => p.labelBn && p.queryBn && p.labelEn && p.queryEn), "presets BN+EN");
 ok(P.normaliseBusinessType("platform") === "informative", "platform -> informative presets family");
 const src = fs.readFileSync(new URL("../src/app/modules/Platform/own-client.ts", import.meta.url), "utf8");

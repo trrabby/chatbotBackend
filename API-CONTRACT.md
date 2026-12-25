@@ -247,7 +247,7 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   or localhost; other origins 403 `DOMAIN_NOT_ALLOWED`.
 
 ## Orbit launcher + preset lines (17 Dec 2026, no licence keys)
-- Widget 6.2.0: mirror cards[] rendering (safe URLs, React text) + orbit launcher (`cb-orbit` plum/pink disc, ring + scatter
+- Widget 6.3.0 (Phase 3: preset tap re-resolves urlTemplate against public-config clientUrls, scheme guard; 6.2.0 mirror cards[] rendering (safe URLs, React text) + orbit launcher (`cb-orbit` plum/pink disc, ring + scatter
   discs, hover/tap scale, typing/unread pulse + badge, safe-area,
   reduced-motion) in `widget/ChatWidget.tsx`, rebuilt `public/embed/widget.js`.
 - Preset line (canonical): `{id,labelEn,labelBn,queryEn,queryBn,icon,
@@ -289,6 +289,71 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   lead sends `query` with chat action `{type:"lead",presetId}` — server
   asks name+phone/email (optional, never blocks) and the existing
   value-first capture saves the lead with source `preset:<id>`.
+
+## Phase 3 — Per-type presets, client URLs, preview/tap-test (26 Dec 2026, no licence keys)
+- Sets: `ecommerce|informative|school|apartment|webcraft|generic`
+  (`webcraft-agency`/`agency` alias → `webcraft`); EVERY set has
+  `send-query` + `open-link` + `lead`. Open-link defaults are per-type
+  placeholders: ecommerce `{websiteUrl}/shop`, informative
+  `{websiteUrl}/services`, school `{websiteUrl}/admission`, apartment
+  `{websiteUrl}/login`, generic `{websiteUrl}/`, webcraft contact
+  `{websiteUrl}/contact` (+ real chatbot-demo URL, + callback lead;
+  untouched Phase 2 own seed migrates). Scheme allowlist for open-link
+  `url`: `https://|http://|tel:+…|mailto:…|/path|{websiteUrl}|{siteBaseUrl}|{backendBaseUrl}|{publicApiBase}` + optional
+  `/path`; credentials/`javascript:`/`data:`/`//host`/unknown
+  placeholders → 400 `PRESET_LINE_URL_INVALID` (BN+EN). Canonical
+  tokens are those four; frontend spellings `{siteUrl}` (=`{websiteUrl}`)
+  and `{apiBase}` (=`{publicApiBase}`) are accepted on input everywhere
+  (save/preview/tap-test/public-config resolution) and canonicalised on
+  save — both sides accept both spellings, one meaning.
+- Preset view gains `businessTypes[{type,label,labelBn,aliases,defaults[]}]`,
+  `urlSchemes:["https","http","tel","mailto"]`,
+  `urlPlaceholders[{token,field,aliases[],label,labelBn,help}]`,
+  `clientUrls`. Public-config preset lines resolve placeholders:
+  `url` = final, `urlTemplate` = canonical template (or null),
+  `urlResolved` bool; unresolved → site-relative remainder.
+  Public-config also carries `clientUrls{websiteUrl,siteBaseUrl,
+  backendBaseUrl,publicApiBase,siteUrl,apiBase}` (resolved values,
+  canonical + frontend aliases) so the frontend own-widget resolves
+  chips against the current dashboard URLs on every open.
+- Client URLs: owner `GET|PUT|PATCH /api/dev/clients/:id/client-urls`,
+  portal `GET|PUT|PATCH /api/portal/client-urls` (staff writes, viewer
+  reads). Body partial `{websiteUrl?,backendBaseUrl?,publicApiBase?,
+  siteBaseUrl?,confirmOverwrite?}` (`null`/`""` clears; unknown field
+  refuses all; aliases `siteUrl` = websiteUrl+siteBaseUrl together,
+  `apiBase`/`mirror_public_api_base` = publicApiBase,
+  `mirror_site_base_url` = siteBaseUrl; alias vs canonical conflict
+  refuses). Dashboard save uses this unified API for the website box
+  (both fields together, never drift) + publicApiBase. Storage unchanged: website/backend =
+  connectorRoutes (routes/preset/auth preserved), publicApi/siteBase =
+  `mirror_public_api_base`/`mirror_site_base_url` rows (same as the
+  mirror registry section). Validation before any write: website/
+  backend http(s), no credentials, no private/local host (dev env
+  escape hatches only); publicApi/siteBase https public only (mirror
+  rule). Errors 400 `CLIENT_URL_INVALID`, 404 `CLIENT_NOT_FOUND`,
+  409 `CONNECTOR_ROUTES_LOAD_FAILED`. View: `{clientKey,websiteUrl,
+  backendBaseUrl,publicApiBase,siteBaseUrl,sources{…:connector|mirror|
+  domain|shop-api|unset},siteUrl,apiBase,fields[{field,label,labelBn,
+  schemes,placeholder,help,storage}],resolved{…,siteUrl,apiBase}}` (`resolved` = placeholder
+  values with domain/site fallbacks; saved values never invented).
+  Audit `client-urls.update` (field names only).
+- Preview: `POST …/preset-lines/preview {presetLines?|lines?,lang?,
+  clientUrls?}` (owner + portal, viewer ok; no draft = saved/default
+  set) → `{clientKey,source:"draft"|"saved",valid,lang,count,
+  enabledCount,lines[{index,id,valid,line,label,query,action,enabled,
+  tap,errors[],warnings[]}],errors[{index,code,message,messageBn}],
+  simulated:true,sideEffects{messageSent:false,leadCreated:false,
+  urlOpened:false,networkChecked:false}}`. Tap: send-query
+  `{type,message,effectEn,effectBn}`; open-link `{type,url,urlTemplate,
+  urlResolved,target:"_blank",…}`; lead `{type,message,
+  chatAction:{type:"lead",presetId},…}`. Warning codes
+  `PRESET_DISABLED|PRESET_URL_PLACEHOLDER_UNRESOLVED|LEAD_CAPTURE_DISABLED`.
+  Unsaved `clientUrls` overrides validate like a save, persist nothing.
+- Tap-test: `POST …/preset-lines/tap-test {presetId}` (saved set) or
+  `{presetLine:{…}}` (draft), same `lang?/clientUrls?` → preview shape
+  for one line + `line` + `tap`. Missing id 404
+  `PRESET_LINE_NOT_FOUND`. Simulation only — nothing sent/created/
+  opened/fetched.
 
 ## Answering process / FAQ / learning / synonyms (17 Dec 2026, no licence keys)
 

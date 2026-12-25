@@ -14,7 +14,15 @@
  *     action: "send-query" | "open-link" | "lead",
  *     url: string | null, enabled, order }
  * - label* = chip text; query* = message sent on tap (defaults to label).
- * - open-link requires url (http(s) or site-relative "/path" only).
+ * - open-link requires url: scheme allowlist https/http/tel/mailto,
+ *   site-relative "/path", or a client-URL placeholder template
+ *   "{websiteUrl}/shop" (also {siteBaseUrl} {backendBaseUrl}
+ *   {publicApiBase}) resolved from the client's editable URLs at
+ *   public-config / preview time (Phase 3). Canonical tokens are the
+ *   four above; the frontend's earlier spellings {siteUrl} (=
+ *   {websiteUrl}) and {apiBase} (= {publicApiBase}) are accepted on
+ *   input everywhere and canonicalised on save, so a preset written
+ *   by either side resolves identically (Phase 3 integration).
  * - lead sends query with structured chat action {type:"lead"}.
  * Defaults are seeded (virtually) by businessType when nothing is saved;
  * an explicitly saved empty list means "no presets" and is respected.
@@ -45,9 +53,40 @@ export interface PresetLine {
   enabled: boolean;
   order: number;
 }
+/** "webcraft" is the canonical key of the plan's "webcraft-agency" set
+ *  (kept for stored businessType/Phase 2 compatibility; the alias is
+ *  accepted everywhere a business type is read). */
 export type PresetBusinessType = "ecommerce" | "informative" | "school" | "apartment" | "webcraft" | "generic";
 export const PRESET_BUSINESS_TYPES: PresetBusinessType[] =
   ["ecommerce", "informative", "school", "apartment", "webcraft", "generic"];
+export const PRESET_BUSINESS_TYPE_ALIASES: Record<string, PresetBusinessType> = {
+  "webcraft-agency": "webcraft", agency: "webcraft", "software-company": "webcraft",
+};
+/** Phase 3 scheme allowlist for open-link preset URLs. */
+export const PRESET_URL_SCHEMES = ["https", "http", "tel", "mailto"] as const;
+/** Client-URL placeholders an open-link url may start with. */
+export const PRESET_URL_PLACEHOLDERS = [
+  { token: "{websiteUrl}", field: "websiteUrl", aliases: ["{siteUrl}"], label: "Website URL", labelBn: "ওয়েবসাইট URL",
+    help: "The client's public website (connector websiteUrl; alias {siteUrl}). Example: {websiteUrl}/shop" },
+  { token: "{siteBaseUrl}", field: "siteBaseUrl", aliases: [] as string[], label: "Site link base URL", labelBn: "সাইট লিংক বেস URL",
+    help: "Mirror site link base (mirror_site_base_url). Example: {siteBaseUrl}/packages" },
+  { token: "{backendBaseUrl}", field: "backendBaseUrl", aliases: [] as string[], label: "Backend base URL", labelBn: "ব্যাকএন্ড বেস URL",
+    help: "The client's backend origin (connector backendBaseUrl). Example: {backendBaseUrl}/login" },
+  { token: "{publicApiBase}", field: "publicApiBase", aliases: ["{apiBase}"], label: "Public API base URL", labelBn: "পাবলিক API বেস URL",
+    help: "Mirror public API base (mirror_public_api_base; alias {apiBase}). Example: {publicApiBase}/docs" },
+] as const;
+export type PresetUrlPlaceholderField = (typeof PRESET_URL_PLACEHOLDERS)[number]["field"];
+/** Every accepted placeholder spelling -> canonical field. {siteUrl}
+ *  and {apiBase} are the frontend editor's original tokens; both sides
+ *  accept both spellings, saves store the canonical token. */
+export const PRESET_URL_PLACEHOLDER_ALIASES: Record<string, PresetUrlPlaceholderField> = {
+  websiteUrl: "websiteUrl", siteUrl: "websiteUrl",
+  siteBaseUrl: "siteBaseUrl", backendBaseUrl: "backendBaseUrl",
+  publicApiBase: "publicApiBase", apiBase: "publicApiBase",
+  publicApiBaseUrl: "publicApiBase",
+};
+export type ClientUrlValues = Partial<Record<PresetUrlPlaceholderField, string | null | undefined>>
+  & { siteUrl?: string | null; apiBase?: string | null };
 
 /** Free-text businessType (wizard) -> preset family. Unknown = generic. */
 export function normaliseBusinessType(raw: unknown): PresetBusinessType {
@@ -64,16 +103,22 @@ export function normaliseBusinessType(raw: unknown): PresetBusinessType {
 
 const line = (
   id: string, labelEn: string, labelBn: string, icon: PresetIcon,
-  action: PresetAction = "send-query", queryEn?: string, queryBn?: string,
-): Omit<PresetLine, "url" | "enabled" | "order"> =>
-  ({ id, labelEn, labelBn, icon, action, queryEn: queryEn || labelEn, queryBn: queryBn || labelBn });
+  action: PresetAction = "send-query", queryEn?: string, queryBn?: string, url?: string,
+): Omit<PresetLine, "enabled" | "order"> =>
+  ({ id, labelEn, labelBn, icon, action, queryEn: queryEn || labelEn, queryBn: queryBn || labelBn, url: url ?? null });
 
-const DEFAULTS: Record<PresetBusinessType, Omit<PresetLine, "url" | "enabled" | "order">[]> = {
+/** Phase 3: EVERY type set carries send-query + open-link + lead. The
+ *  open-link default is a per-type {websiteUrl} placeholder path the
+ *  dashboard edits (or the client URL resolves) — never a guessed
+ *  absolute domain for somebody else's business. */
+const DEFAULTS: Record<PresetBusinessType, Omit<PresetLine, "enabled" | "order">[]> = {
   ecommerce: [
     line("products", "Show me products", "পণ্য দেখান", "box"),
     line("offers", "Today's offers", "আজকের অফার", "tag", "send-query", "What offers are running?", "কোন অফার চলছে?"),
     line("delivery", "Delivery charges", "ডেলিভারি চার্জ", "truck", "send-query", "Delivery charges", "ডেলিভারি চার্জ কত?"),
     line("track-order", "Track my order", "অর্ডার ট্র্যাক করুন", "search"),
+    line("visit-shop", "Visit the shop", "শপ দেখুন", "link", "open-link",
+      "Open the shop website", "শপের ওয়েবসাইট খুলুন", "{websiteUrl}/shop"),
     line("support", "Talk to support", "সাপোর্টে কথা বলুন", "chat"),
     line("callback", "Request a callback", "কলব্যাক চাই", "phone", "lead",
       "Please call me back about an order", "অর্ডার সম্পর্কে আমাকে কল করুন"),
@@ -82,6 +127,8 @@ const DEFAULTS: Record<PresetBusinessType, Omit<PresetLine, "url" | "enabled" | 
     line("services", "What services do you offer?", "কী কী সেবা দেন?", "star"),
     line("pricing", "Pricing", "মূল্য জানতে চাই", "wallet", "send-query", "What is the pricing?", "মূল্য কত?"),
     line("how-it-works", "How does it work?", "কীভাবে কাজ করে?", "help"),
+    line("visit-website", "Visit our website", "ওয়েবসাইট দেখুন", "link", "open-link",
+      "Open our website", "আমাদের ওয়েবসাইট খুলুন", "{websiteUrl}/services"),
     line("contact", "How can I contact you?", "যোগাযোগের উপায়", "pin"),
     line("consultation", "Book a consultation", "পরামর্শের জন্য বুক করুন", "calendar", "lead",
       "I want to book a consultation", "আমি পরামর্শের জন্য বুক করতে চাই"),
@@ -92,6 +139,8 @@ const DEFAULTS: Record<PresetBusinessType, Omit<PresetLine, "url" | "enabled" | 
     line("fees", "Fees", "বেতন ও ফি", "wallet", "send-query", "What are the fees?", "বেতন ও ফি কত?"),
     line("routine", "Class routine", "ক্লাস রুটিন", "clock", "send-query", "What is the class routine?", "ক্লাস রুটিন কী?"),
     line("transport", "Transport", "পরিবহন", "truck", "send-query", "Is transport available?", "পরিবহন সুবিধা আছে কি?"),
+    line("visit-website", "School website", "স্কুলের ওয়েবসাইট", "link", "open-link",
+      "Open the school website", "স্কুলের ওয়েবসাইট খুলুন", "{websiteUrl}/admission"),
     line("office-callback", "Talk to the office", "অফিসে কথা বলুন", "phone", "lead",
       "Please call me back from the school office", "স্কুল অফিস থেকে আমাকে কল করুন"),
   ],
@@ -104,6 +153,8 @@ const DEFAULTS: Record<PresetBusinessType, Omit<PresetLine, "url" | "enabled" | 
       "What is the latest notice?", "সর্বশেষ নোটিশ কী?"),
     line("visitor", "Visitor & gate rules", "অতিথি ও গেটের নিয়ম", "user", "send-query",
       "What are the visitor and gate rules?", "অতিথি ও গেটের নিয়ম কী?"),
+    line("resident-login", "Resident login", "বাসিন্দা লগইন", "link", "open-link",
+      "Open the resident login page", "বাসিন্দা লগইন পেজ খুলুন", "{websiteUrl}/login"),
     line("manager", "Contact the manager", "ম্যানেজারের সাথে যোগাযোগ", "phone", "lead",
       "Please ask the manager to contact me", "ম্যানেজারকে আমার সাথে যোগাযোগ করতে বলুন"),
   ],
@@ -112,17 +163,23 @@ const DEFAULTS: Record<PresetBusinessType, Omit<PresetLine, "url" | "enabled" | 
       "What products and services does WebCraft offer?", "WebCraft-এর কী কী পণ্য ও সেবা আছে?"),
     line("pricing", "Pricing & packages", "মূল্য ও প্যাকেজ", "wallet", "send-query",
       "What is the pricing of your packages?", "আপনাদের প্যাকেজের মূল্য কত?"),
-    line("chatbot-demo", "Chatbot demo", "চ্যাটবট ডেমো", "chat", "open-link"),
+    line("chatbot-demo", "Chatbot demo", "চ্যাটবট ডেমো", "chat", "open-link",
+      "Open the chatbot demo", "চ্যাটবট ডেমো খুলুন", "https://chatbot.webcraft.com.bd"),
     line("school", "School software", "স্কুল সফটওয়্যার", "book", "send-query",
       "Tell me about the school management software and its pricing", "স্কুল ম্যানেজমেন্ট সফটওয়্যার ও এর মূল্য সম্পর্কে বলুন"),
     line("apartment", "Apartment software", "অ্যাপার্টমেন্ট সফটওয়্যার", "home", "send-query",
       "Tell me about Apartment Owner OS and its pricing", "Apartment Owner OS ও এর মূল্য সম্পর্কে বলুন"),
-    line("contact", "Contact WebCraft", "যোগাযোগ করুন", "pin", "open-link"),
+    line("contact", "Contact WebCraft", "যোগাযোগ করুন", "pin", "open-link",
+      "Open the WebCraft contact page", "WebCraft-এর যোগাযোগ পেজ খুলুন", "{websiteUrl}/contact"),
+    line("callback", "Request a callback", "কলব্যাক চাই", "phone", "lead",
+      "Please call me back about WebCraft products", "WebCraft পণ্য সম্পর্কে আমাকে কল করুন"),
   ],
   generic: [
     line("help", "How can you help?", "কীভাবে সাহায্য করতে পারেন?", "help"),
     line("services", "Services & pricing", "সেবা ও মূল্য", "star", "send-query",
       "Tell me about your services and pricing", "আপনাদের সেবা ও মূল্য সম্পর্কে বলুন"),
+    line("visit-website", "Visit our website", "ওয়েবসাইট দেখুন", "link", "open-link",
+      "Open our website", "আমাদের ওয়েবসাইট খুলুন", "{websiteUrl}/"),
     line("contact", "Contact information", "যোগাযোগের তথ্য", "pin", "send-query",
       "How can I contact you?", "যোগাযোগের উপায় কী?"),
     line("callback", "Request a callback", "কলব্যাক চাই", "phone", "lead",
@@ -133,12 +190,24 @@ const DEFAULTS: Record<PresetBusinessType, Omit<PresetLine, "url" | "enabled" | 
 /** Seeded defaults for a business type (fresh copies, order 10/20/…). */
 export function defaultPresetLines(businessType?: unknown): PresetLine[] {
   const type = normaliseBusinessType(businessType);
-  const urls: Record<string, string> = type === "webcraft"
-    ? { "chatbot-demo": "https://chatbot.webcraft.com.bd", contact: "https://webcraft.com.bd/contact" }
-    : {};
-  return DEFAULTS[type].map((d, i) => ({
-    ...d, url: urls[d.id] ?? null, enabled: true, order: (i + 1) * 10,
-  }));
+  return DEFAULTS[type].map((d, i) => ({ ...d, enabled: true, order: (i + 1) * 10 }));
+}
+
+export interface PresetBusinessTypeCatalogEntry {
+  type: PresetBusinessType; label: string; labelBn: string;
+  aliases: string[]; defaults: PresetLine[];
+}
+/** All per-type sets for the dashboard type picker (Phase 3). */
+export function presetBusinessTypeCatalog(): PresetBusinessTypeCatalogEntry[] {
+  const meta: Record<PresetBusinessType, { label: string; labelBn: string; aliases: string[] }> = {
+    ecommerce: { label: "E-commerce / shop", labelBn: "ই-কমার্স / শপ", aliases: ["shop", "store", "retail"] },
+    informative: { label: "Informative / services", labelBn: "তথ্যমূলক / সেবা", aliases: ["platform", "service", "clinic", "restaurant"] },
+    school: { label: "School / education", labelBn: "স্কুল / শিক্ষা", aliases: ["college", "madrasa", "academy"] },
+    apartment: { label: "Apartment / housing", labelBn: "অ্যাপার্টমেন্ট / আবাসন", aliases: ["housing", "residential", "society"] },
+    webcraft: { label: "WebCraft / agency", labelBn: "WebCraft / এজেন্সি", aliases: ["webcraft-agency", "agency", "software-company"] },
+    generic: { label: "Generic", labelBn: "সাধারণ", aliases: [] },
+  };
+  return PRESET_BUSINESS_TYPES.map((type) => ({ type, ...meta[type], defaults: defaultPresetLines(type) }));
 }
 
 const invalid = (message: string, code = "PRESET_LINES_INVALID"): never => {
@@ -156,19 +225,77 @@ function normaliseAction(raw: unknown, at: string): PresetAction {
   return invalid(`${at}: action must be "send-query", "open-link" or "lead" (got "${String(raw)}").`);
 }
 
-/** URL safety: http(s) absolute, or site-relative "/path". Nothing else —
- *  no javascript:/data:/vbscript:, no protocol-relative "//host", no spaces. */
+/** URL safety (Phase 3 scheme allowlist): https/http absolute (no
+ *  embedded credentials), tel:/mailto:, site-relative "/path", or a
+ *  client-URL placeholder template "{websiteUrl}/path". Nothing else —
+ *  no javascript:/data:/vbscript:, no protocol-relative "//host",
+ *  no backslashes, no spaces, no unknown {placeholder}. */
+const PLACEHOLDER_RE = /^\{(websiteUrl|siteUrl|siteBaseUrl|backendBaseUrl|publicApiBase|apiBase|publicApiBaseUrl)\}(\/[^\s\\]*)?$/;
+/** Canonicalise an accepted placeholder spelling ({siteUrl} ->
+ *  {websiteUrl}, {apiBase} -> {publicApiBase}); other urls unchanged. */
+export function canonicalPresetUrl(url: string): string {
+  const m = String(url ?? "").trim().match(PLACEHOLDER_RE);
+  if (!m) return String(url ?? "").trim();
+  return `{${PRESET_URL_PLACEHOLDER_ALIASES[m[1]]}}${m[2] || ""}`;
+}
 export function validatePresetUrl(raw: unknown, at: string): string {
   const url = String(raw ?? "").trim();
-  if (!url) invalid(`${at}: open-link presets need a url.`, "PRESET_LINE_URL_INVALID");
-  if (/\s/.test(url) || url.length > 500)
-    invalid(`${at}: url must be a single address up to 500 characters, with no spaces.`, "PRESET_LINE_URL_INVALID");
+  const bad = (why: string) => invalid(`${at}: ${why}`, "PRESET_LINE_URL_INVALID");
+  if (!url) bad("open-link presets need a url.");
+  if (/\s|\\/.test(url) || url.length > 500)
+    bad("url must be a single address up to 500 characters, with no spaces or backslashes.");
+  if (url.startsWith("{")) {
+    if (PLACEHOLDER_RE.test(url) && !url.includes("..") && !url.includes("//"))
+      return canonicalPresetUrl(url);
+    bad("url placeholder must start with {websiteUrl} (alias {siteUrl}), {siteBaseUrl}, {backendBaseUrl} or {publicApiBase} (alias {apiBase}), optionally followed by a /path.");
+  }
+  if (url.includes("{") || url.includes("}"))
+    bad("url placeholders are only allowed at the start, e.g. {websiteUrl}/shop.");
   if (url.startsWith("/") && !url.startsWith("//")) return url;
+  if (/^tel:/i.test(url)) {
+    if (/^tel:\+?[0-9][0-9-]{5,19}$/i.test(url)) return url;
+    bad("tel: url must look like tel:+8801XXXXXXXXX (digits, optional leading +).");
+  }
+  if (/^mailto:/i.test(url)) {
+    if (/^mailto:[^\s@]+@[^\s@]+\.[^\s@]{2,}(\?subject=[^\s]*)?$/i.test(url)) return url;
+    bad("mailto: url must look like mailto:name@example.com.");
+  }
   try {
     const u = new URL(url);
-    if (u.protocol === "http:" || u.protocol === "https:") return url;
-  } catch { /* fall through */ }
-  return invalid(`${at}: url must start with https://, http:// or / (site-relative). Other schemes are not allowed.`, "PRESET_LINE_URL_INVALID");
+    if (u.protocol === "http:" || u.protocol === "https:") {
+      if (u.username || u.password) bad("url must not contain embedded credentials.");
+      if (!u.hostname) bad("url must contain a host name.");
+      return url;
+    }
+  } catch (e) { if (e instanceof ClassifiedError) throw e; /* fall through */ }
+  return bad("url scheme must be one of https://, http://, tel:, mailto:, a site-relative /path, or a {websiteUrl}-style placeholder. Other schemes are not allowed.");
+}
+
+export interface ResolvedPresetUrl {
+  /** Final url for the tap (placeholder substituted, or the raw url). */
+  url: string | null;
+  /** Original template when the stored url carried a placeholder. */
+  urlTemplate: string | null;
+  placeholder: PresetUrlPlaceholderField | null;
+  /** false = placeholder base is not set yet; url degrades to the
+   *  site-relative remainder so the chip still works on the site. */
+  resolved: boolean;
+}
+/** Substitute a {clientUrl} placeholder from the client's editable
+ *  URLs. Pure — no network. Relative/absolute/tel/mailto pass through. */
+export function resolvePresetUrl(url: string | null | undefined, clientUrls?: ClientUrlValues): ResolvedPresetUrl {
+  const raw = String(url ?? "").trim();
+  if (!raw) return { url: null, urlTemplate: null, placeholder: null, resolved: false };
+  const m = raw.match(PLACEHOLDER_RE);
+  if (!m) return { url: raw, urlTemplate: null, placeholder: null, resolved: true };
+  const field = PRESET_URL_PLACEHOLDER_ALIASES[m[1]];
+  const rest = m[2] || "/";
+  const aliasValue = field === "websiteUrl" ? clientUrls?.siteUrl
+    : field === "publicApiBase" ? clientUrls?.apiBase : undefined;
+  const base = String(clientUrls?.[field] || aliasValue || "").trim().replace(/\/+$/, "");
+  const urlTemplate = canonicalPresetUrl(raw);
+  if (!base) return { url: rest, urlTemplate, placeholder: field, resolved: false };
+  return { url: `${base}${rest}`, urlTemplate, placeholder: field, resolved: true };
 }
 
 /**
@@ -257,12 +384,142 @@ export function resolvePresetLines(opts: {
 
 export interface PublicPresetLine extends PresetLine {
   label: string; query: string;
+  /** Original {placeholder} template when url was substituted/degraded. */
+  urlTemplate?: string | null;
+  urlResolved?: boolean;
 }
-/** Enabled presets for the widget, lang-resolved label/query + both languages. */
-export function publicPresetLines(lines: PresetLine[], lang: Lang): PublicPresetLine[] {
-  return lines.filter((l) => l.enabled).map((l) => ({
-    ...l,
-    label: lang === "bn" ? l.labelBn : l.labelEn,
-    query: lang === "bn" ? l.queryBn : l.queryEn,
-  }));
+/** Enabled presets for the widget, lang-resolved label/query + both
+ *  languages. Placeholder urls resolve against the client's editable
+ *  URLs; unresolved ones degrade to the site-relative remainder. */
+export function publicPresetLines(lines: PresetLine[], lang: Lang, clientUrls?: ClientUrlValues): PublicPresetLine[] {
+  return lines.filter((l) => l.enabled).map((l) => {
+    const r = l.action === "open-link" ? resolvePresetUrl(l.url, clientUrls) : null;
+    return {
+      ...l,
+      ...(r ? { url: r.url, urlTemplate: r.urlTemplate, urlResolved: r.resolved } : {}),
+      label: lang === "bn" ? l.labelBn : l.labelEn,
+      query: lang === "bn" ? l.queryBn : l.queryEn,
+    };
+  });
+}
+
+/* ── Phase 3 preview + tap-test (pure simulation, no side effects) ───── */
+
+export interface PresetTapEffect {
+  type: PresetAction;
+  /** send-query / lead: the exact message the tap sends. */
+  message?: string;
+  /** lead: structured chat action sent with the message. */
+  chatAction?: { type: "lead"; presetId: string };
+  /** open-link: final url the tap opens (placeholder resolved). */
+  url?: string | null;
+  urlTemplate?: string | null;
+  urlResolved?: boolean;
+  target?: "_blank";
+  effectEn: string; effectBn: string;
+}
+export interface PresetPreviewLine {
+  index: number; id: string | null; valid: boolean;
+  line: PresetLine | null;
+  label: string | null; query: string | null;
+  action: PresetAction | null; enabled: boolean;
+  tap: PresetTapEffect | null;
+  errors: { code: string; message: string; messageBn: string }[];
+  warnings: { code: string; message: string; messageBn: string }[];
+}
+export interface PresetPreview {
+  valid: boolean; lang: Lang; count: number; enabledCount: number;
+  lines: PresetPreviewLine[];
+  errors: { index: number; code: string; message: string; messageBn: string }[];
+  /** Honest simulation boundary: preview/tap-test never sends a chat
+   *  message, creates a lead, opens a URL or fetches it (no SSRF). */
+  simulated: true;
+  sideEffects: { messageSent: false; leadCreated: false; urlOpened: false; networkChecked: false };
+}
+
+const tapEffect = (line: PresetLine, lang: Lang, clientUrls?: ClientUrlValues,
+  leadCaptureEnabled?: boolean): { tap: PresetTapEffect; warnings: PresetPreviewLine["warnings"] } => {
+  const warnings: PresetPreviewLine["warnings"] = [];
+  const label = lang === "bn" ? line.labelBn : line.labelEn;
+  const query = lang === "bn" ? line.queryBn : line.queryEn;
+  if (!line.enabled) warnings.push({ code: "PRESET_DISABLED",
+    message: "This preset is disabled — visitors will not see it.",
+    messageBn: "এই প্রিসেট বন্ধ আছে — ভিজিটররা এটি দেখতে পাবেন না।" });
+  if (line.action === "open-link") {
+    const r = resolvePresetUrl(line.url, clientUrls);
+    if (r.placeholder && !r.resolved) warnings.push({ code: "PRESET_URL_PLACEHOLDER_UNRESOLVED",
+      message: `{${r.placeholder}} is not set for this client yet — the tap falls back to the site-relative path ${r.url}. Set the client URL in the dashboard to open the full address.`,
+      messageBn: `এই ক্লায়েন্টের {${r.placeholder}} এখনো সেট করা নেই — ট্যাপে সাইট-আপেক্ষিক পথ ${r.url} খুলবে। পুরো ঠিকানা খুলতে ড্যাশবোর্ডে ক্লায়েন্ট URL সেট করুন।` });
+    return { warnings, tap: { type: "open-link", url: r.url, urlTemplate: r.urlTemplate,
+      urlResolved: r.resolved, target: "_blank",
+      effectEn: `Tap opens ${r.url} in a new tab.`,
+      effectBn: `ট্যাপ করলে নতুন ট্যাবে ${r.url} খুলবে।` } };
+  }
+  if (line.action === "lead") {
+    if (leadCaptureEnabled === false) warnings.push({ code: "LEAD_CAPTURE_DISABLED",
+      message: "Lead capture is OFF for this client — the tap gets an honest reply and no lead is asked for. Turn lead capture on to use this preset.",
+      messageBn: "এই ক্লায়েন্টের লিড সংগ্রহ বন্ধ আছে — ট্যাপে সৎ উত্তর আসবে, লিড চাওয়া হবে না। এই প্রিসেট ব্যবহার করতে লিড সংগ্রহ চালু করুন।" });
+    return { warnings, tap: { type: "lead", message: query,
+      chatAction: { type: "lead", presetId: line.id },
+      effectEn: `Tap sends "${query}" and the bot asks for name + phone/email (optional, never blocks chat; lead source preset:${line.id}).`,
+      effectBn: `ট্যাপ করলে "${query}" পাঠানো হবে এবং বট নাম + ফোন/ইমেইল চাইবে (ঐচ্ছিক, চ্যাট আটকায় না; লিডের উৎস preset:${line.id})।` } };
+  }
+  return { warnings, tap: { type: "send-query", message: query,
+    effectEn: `Tap sends "${query}" as the visitor's message (chip: "${label}").`,
+    effectBn: `ট্যাপ করলে ভিজিটরের বার্তা হিসেবে "${query}" পাঠানো হবে (চিপ: "${label}")।` } };
+};
+
+/**
+ * Preview a DRAFT preset set exactly as visitors would tap it, without
+ * saving anything. Unlike validatePresetLines (throw-first, for saves),
+ * every row is reported: valid rows carry their tap effect, invalid
+ * rows carry classified BN/EN errors naming the row.
+ */
+export function previewPresetLines(input: unknown, opts: {
+  lang?: Lang; clientUrls?: ClientUrlValues; leadCaptureEnabled?: boolean;
+} = {}): PresetPreview {
+  const lang: Lang = opts.lang === "bn" ? "bn" : "en";
+  let raw: unknown = input;
+  if (typeof raw === "string") { try { raw = JSON.parse(raw); } catch { raw = null; } }
+  if (raw && typeof raw === "object" && !Array.isArray(raw) && Array.isArray((raw as any).presetLines))
+    raw = (raw as any).presetLines;
+  const arr: any[] = Array.isArray(raw) ? raw : [];
+  const errors: PresetPreview["errors"] = [];
+  if (!Array.isArray(raw)) errors.push({ index: -1, code: "PRESET_LINES_INVALID",
+    message: "Preset lines must be an array (use [] for no presets).",
+    messageBn: "প্রিসেট লাইন অ্যারে হতে হবে (প্রিসেট না চাইলে [] দিন)।" });
+  if (arr.length > PRESET_LINES_MAX) errors.push({ index: -1, code: "PRESET_LINES_TOO_MANY",
+    message: `At most ${PRESET_LINES_MAX} preset lines per client (got ${arr.length}).`,
+    messageBn: `প্রতি ক্লায়েন্টে সর্বোচ্চ ${PRESET_LINES_MAX}টি প্রিসেট লাইন রাখা যাবে।` });
+  const seen = new Map<string, number>();
+  const lines: PresetPreviewLine[] = arr.map((item, index) => {
+    const rowErrors: PresetPreviewLine["errors"] = [];
+    let line: PresetLine | null = null;
+    try { [line] = validatePresetLines([item]); }
+    catch (e: any) {
+      rowErrors.push({ code: e?.code || "PRESET_LINES_INVALID",
+        message: String(e?.message || e).replace(/^Preset line 1/, `Preset line ${index + 1}`),
+        messageBn: e?.messageBn || "প্রিসেট লাইনটি ঠিক নেই।" });
+    }
+    if (line) {
+      const first = seen.get(line.id);
+      if (first !== undefined) rowErrors.push({ code: "PRESET_LINE_DUPLICATE_ID",
+        message: `Preset line ${index + 1}: duplicate preset id "${line.id}" (already used by line ${first + 1}).`,
+        messageBn: `দুটি প্রিসেট লাইনের আইডি একই ("${line.id}") — প্রতিটির আইডি আলাদা হতে হবে।` });
+      else seen.set(line.id, index);
+    }
+    for (const e of rowErrors) errors.push({ index, ...e });
+    if (!line || rowErrors.length) return { index, id: line?.id ?? (typeof item?.id === "string" ? item.id : null),
+      valid: false, line, label: null, query: null, action: line?.action ?? null,
+      enabled: line?.enabled ?? item?.enabled !== false, tap: null, errors: rowErrors, warnings: [] };
+    const { tap, warnings } = tapEffect(line, lang, opts.clientUrls, opts.leadCaptureEnabled);
+    return { index, id: line.id, valid: true, line,
+      label: lang === "bn" ? line.labelBn : line.labelEn,
+      query: lang === "bn" ? line.queryBn : line.queryEn,
+      action: line.action, enabled: line.enabled, tap, errors: [], warnings };
+  });
+  return { valid: errors.length === 0, lang, count: lines.length,
+    enabledCount: lines.filter((l) => l.valid && l.enabled).length,
+    lines, errors, simulated: true,
+    sideEffects: { messageSent: false, leadCreated: false, urlOpened: false, networkChecked: false } };
 }

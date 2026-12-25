@@ -1080,7 +1080,7 @@ The widget launcher is a classy **orbit disc** (plum `#180b14`/`#5c092f` +
 pink `#dc0050`, orbit ring with scatter discs, hover/tap scale, typing and
 unread pulse with badge, mobile safe-area insets, `prefers-reduced-motion`
 respected) — source in `widget/ChatWidget.tsx`, served build
-`public/embed/widget.js` (widget 6.2.0, `npm run build:widget`).
+`public/embed/widget.js` (widget 6.3.0, `npm run build:widget`).
 
 **Preset lines** are per-client quick-query chips at chat start. Each line:
 BN/EN label + query, icon, action (`send-query` sends the query, `open-link`
@@ -1089,7 +1089,8 @@ capture), enabled flag and order — max 12. They live in the
 `chatbot_preset_lines` setting (Appearance section of the settings registry,
 structured list, never raw JSON in the UI; settings-master rules apply).
 When nothing is saved, defaults are seeded by the client's `businessType`
-(ecommerce / informative / school / apartment / webcraft / generic); saving an empty
+(ecommerce / informative / school / apartment / webcraft-agency / generic —
+Phase 3 below); saving an empty
 list turns presets off. Edit via Owner Console
 `/api/dev/clients/:id/preset-lines…` or Client Portal
 `/api/portal/preset-lines…` (get/replace/add/edit/delete/reorder/reset);
@@ -1129,6 +1130,59 @@ Chat replies for mirror topics add `cards[]` + internal `mirror` meta —
 card contract in API-CONTRACT.md. WebCraft business-type presets:
 products, pricing, chatbot demo (URL), school, apartment, contact (URL).
 Licence keys added: **none**.
+
+## Phase 3 — Per-type presets, client URLs, preview/tap-test (26 Dec 2026, backend, no licence keys)
+
+Every business-type preset set now carries all three actions
+(`send-query`, `open-link`, `lead`): ecommerce, informative, school,
+apartment, **webcraft-agency** (canonical stored key `webcraft`, alias
+accepted everywhere) and generic. The open-link default is a per-type
+URL **placeholder** the dashboard edits or the client URL resolves —
+ecommerce `{websiteUrl}/shop`, informative `{websiteUrl}/services`,
+school `{websiteUrl}/admission`, apartment `{websiteUrl}/login`,
+generic `{websiteUrl}/`, webcraft contact `{websiteUrl}/contact`
+(chatbot demo stays the real demo URL; a callback `lead` preset joins
+the WebCraft set, and an untouched Phase 2 own-client seed migrates to
+it). Open-link URL **scheme allowlist**: `https://`, `http://`, `tel:`,
+`mailto:`, site-relative `/path`, or a placeholder template
+`{websiteUrl}|{siteBaseUrl}|{backendBaseUrl}|{publicApiBase}` + `/path`
+— no `javascript:`/`data:`/`//host`, no embedded credentials. The
+frontend spellings `{siteUrl}`/`{apiBase}` are accepted aliases and
+canonicalise on save. Public config resolves placeholders against the
+client's URLs and carries `clientUrls{websiteUrl,siteBaseUrl,
+backendBaseUrl,publicApiBase,siteUrl,apiBase}`; an unresolved
+placeholder degrades to the site-relative remainder so the chip still
+works on the site. Widget 6.3.0 re-resolves the template against
+`clientUrls` at tap time behind a scheme guard.
+
+**Client URLs, one dashboard surface** (owner
+`GET|PUT|PATCH /api/dev/clients/:id/client-urls`, portal
+`GET|PUT|PATCH /api/portal/client-urls`, staff writes): `websiteUrl` +
+`backendBaseUrl` (connector storage, routes/preset/auth preserved on a
+partial save) and `publicApiBase` + `siteBaseUrl` (mirror settings
+rows — the same storage the Public data mirror section edits, both
+ways; dashboard website box writes websiteUrl+siteBaseUrl together
+through this unified API, aliases `siteUrl`/`apiBase`/mirror keys
+accepted). Validation before any write (a refused save changes nothing):
+website/backend http(s) only, no credentials, no private/local hosts
+(dev escape hatches `CONNECTOR_ALLOW_PRIVATE` /
+`MIRROR_ALLOW_PRIVATE_URLS` only); public API / site base keep the
+mirror rule, https public only. Clearing a field is explicit
+(`null`/`""`) and never resurrects a default. The preset-lines view
+also returns `businessTypes[]` (all sets + defaults), `urlSchemes`,
+`urlPlaceholders` and `clientUrls` for the editor.
+
+**Preview + tap-test** (owner `POST …/preset-lines/preview|tap-test`,
+portal same, viewer allowed): preview a draft set (or the saved set)
+exactly as visitors tap it — per-row classified BN/EN errors (never
+throw-first), lang-resolved label/query, and the tap effect per line
+(send-query message, open-link final URL + `_blank`, lead message +
+`{type:"lead",presetId}`), with warnings for disabled lines,
+unresolved placeholders and lead-capture-off. Unsaved `clientUrls`
+overrides may ride along to preview before saving. It is a simulation
+only: no chat message is sent, no lead is created, no URL is opened or
+fetched (`sideEffects` all false in the response). Licence keys
+added: **none**.
 
 ## Answering process — how the bot answers (owner-locked, 17 Dec 2026)
 

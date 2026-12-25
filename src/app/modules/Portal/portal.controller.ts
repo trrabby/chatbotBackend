@@ -25,9 +25,11 @@ import { testAiSettings, testChannelSettings, testEmailSettings, testWebhookSett
 import { memoryStorage } from "../KnowledgeBase/memory.service";
 import { getMirrorStatus, syncMirror } from "../Mirror/mirror.service";
 import {
-  addPresetLine, deletePresetLine, getPresetLines, reorderPresetLines,
-  replacePresetLines, resetPresetLines, updatePresetLine,
+  addPresetLine, deletePresetLine, getPresetLines, previewClientPresetLines,
+  reorderPresetLines, replacePresetLines, resetPresetLines,
+  tapTestClientPresetLine, updatePresetLine,
 } from "../Presets/preset-lines.service";
+import { getClientUrls, updateClientUrls } from "../Presets/client-urls";
 
 const db = prisma as any;
 const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response) => {
@@ -247,6 +249,26 @@ export const PortalController = {
     const p = principalOf(req); const b = (req.body || {}) as any;
     res.json({ success: true, data: await resetPresetLines(p.clientKey, b.businessType,
       { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || b.shopJwt || "") || undefined, ip: ipOf(req) }) });
+  }),
+  /* Phase 3 preview + tap-test: read-only simulation, viewer allowed */
+  previewPresetLines: wrap(async (req, res) => {
+    const p = principalOf(req);
+    res.json({ success: true, data: await previewClientPresetLines(p.clientKey, req.body || {},
+      { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || "") || undefined, ip: ipOf(req) }) });
+  }),
+  tapTestPresetLine: wrap(async (req, res) => {
+    const p = principalOf(req);
+    res.json({ success: true, data: await tapTestClientPresetLine(p.clientKey, req.body || {},
+      { actorType: "portal", actorId: p.userId, shopJwt: String(req.header("x-shop-jwt") || "") || undefined, ip: ipOf(req) }) });
+  }),
+  /* Phase 3 client URLs: own client; staff writes (route guard) */
+  clientUrls: wrap(async (req, res) => {
+    res.json({ success: true, data: await getClientUrls(principalOf(req).clientKey) });
+  }),
+  updateClientUrls: wrap(async (req, res) => {
+    const p = principalOf(req);
+    res.json({ success: true, data: await updateClientUrls(p.clientKey, req.body || {},
+      { actorType: "portal", actorId: p.userId, ip: ipOf(req) }) });
   }),
   installSnippet: wrap(async (req, res) => res.json({ success: true, data: svc.installSnippet(principalOf(req).clientKey, baseUrlOf(req)) })),
 

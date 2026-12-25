@@ -62,6 +62,11 @@ router.patch("/preset-lines", requirePortalRole("staff"), PortalController.repla
 router.post("/preset-lines", requirePortalRole("staff"), PortalController.addPresetLine);
 router.post("/preset-lines/reorder", requirePortalRole("staff"), PortalController.reorderPresetLines);
 router.post("/preset-lines/reset", requirePortalRole("staff"), PortalController.resetPresetLines);
+router.post("/preset-lines/preview", PortalController.previewPresetLines); // Phase 3 simulation, viewer ok
+router.post("/preset-lines/tap-test", PortalController.tapTestPresetLine);
+router.get("/client-urls", PortalController.clientUrls); // Phase 3 unified URLs
+router.put("/client-urls", requirePortalRole("staff"), PortalController.updateClientUrls);
+router.patch("/client-urls", requirePortalRole("staff"), PortalController.updateClientUrls);
 router.patch("/preset-lines/:presetId", requirePortalRole("staff"), PortalController.updatePresetLine);
 router.put("/preset-lines/:presetId", requirePortalRole("staff"), PortalController.updatePresetLine);
 router.delete("/preset-lines/:presetId", requirePortalRole("staff"), PortalController.deletePresetLine);

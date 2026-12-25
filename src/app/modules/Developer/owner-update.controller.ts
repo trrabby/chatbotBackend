@@ -25,9 +25,11 @@ import { ensureOwnClient, ownClientStatus } from "../Platform/own-client";
 import { memoryStorage } from "../KnowledgeBase/memory.service";
 import { getMirrorStatus, syncMirror } from "../Mirror/mirror.service";
 import {
-  addPresetLine, deletePresetLine, getPresetLines, reorderPresetLines,
-  replacePresetLines, resetPresetLines, updatePresetLine,
+  addPresetLine, deletePresetLine, getPresetLines, previewClientPresetLines,
+  reorderPresetLines, replacePresetLines, resetPresetLines,
+  tapTestClientPresetLine, updatePresetLine,
 } from "../Presets/preset-lines.service";
+import { getClientUrls, updateClientUrls } from "../Presets/client-urls";
 
 const db = prisma as any;
 const wrap = (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
@@ -278,6 +280,25 @@ export const OwnerUpdateController = {
   resetPresetLines: wrap(async (req, res) => {
     const row = await clientRow(String(req.params.id)); const b = (req.body || {}) as any;
     res.json({ success: true, data: await resetPresetLines(String(row.clientKey), b.businessType, actorOf(req)) });
+  }),
+  /* Phase 3: preview + tap-test simulation (nothing saved/sent) */
+  previewPresetLines: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id));
+    res.json({ success: true, data: await previewClientPresetLines(String(row.clientKey), req.body || {}, actorOf(req)) });
+  }),
+  tapTestPresetLine: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id));
+    res.json({ success: true, data: await tapTestClientPresetLine(String(row.clientKey), req.body || {}, actorOf(req)) });
+  }),
+  /* Phase 3: unified dashboard-editable client URLs */
+  getClientUrls: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id));
+    res.json({ success: true, data: await getClientUrls(String(row.clientKey)) });
+  }),
+  updateClientUrls: wrap(async (req, res) => {
+    const row = await clientRow(String(req.params.id));
+    res.json({ success: true, data: await updateClientUrls(String(row.clientKey), req.body || {},
+      { actorType: "owner", actorId: "owner", ip: ipOf(req) }) });
   }),
 
   /* platform's own chatbot client (admin-only, no licence key) */

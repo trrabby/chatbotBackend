@@ -311,3 +311,50 @@ real 500, portal status/registry/sync 200, presets products/pricing/chatbot-demo
 school/apartment/contact, widget 6.2.0 cards[] (rebuild byte-identical).
 48/48 live assertions; all backend test:* suites pass (phase2-mirror 62);
 frontend test:api + typecheck + lint (0 errors) + prod build pass.
+
+## Phase 3 — Per-type presets + client URLs + preview/tap-test, BACKEND only (26 Dec 2026, no licence keys)
+Plan: per-type preset sets ecommerce/informative/school/apartment/
+webcraft-agency/generic with send-query/open-link/lead actions and
+per-type URL placeholders; client URLs/public API base editable in the
+dashboard with scheme-allowlist validation; preview tap-test.
+Audit first: preset sets/actions/CRUD, mirror URL validation and
+connector website/backend URLs already existed — gaps were open-link
+missing from 5 of 6 sets (lead missing from webcraft), no URL
+placeholders/resolution, URLs scattered over 3 editors (partial
+connector save wiped routes), no preview/tap-test, credentials allowed
+in preset/registry URLs.
+| # | Feature | Test | Status |
+|---|---|---|---|
+|P3-01|Per-type sets ecommerce/informative/school/apartment/webcraft-agency (canonical webcraft, alias accepted)/generic, EVERY set send-query+open-link+lead, BN+EN; catalog with labels/aliases/defaults in preset view for the type picker|phase3-presets-urls|Done|
+|P3-02|Per-type URL placeholders: ecommerce {websiteUrl}/shop, informative /services, school /admission, apartment /login, generic /, webcraft contact {websiteUrl}/contact (+real demo URL, +callback lead; untouched Phase 2 own seed migrates, owner edits kept)|phase3+phase2+master-data|Done|
+|P3-03|Scheme allowlist open-link: https/http/tel/mailto/site-relative/{websiteUrl\|siteBaseUrl\|backendBaseUrl\|publicApiBase} template; javascript/data/ftp///host/credentials/unknown placeholder refused classified BN/EN; registry backend/AI/messenger URLs same credential/scheme rule|phase3|Done|
+|P3-04|Placeholder resolution in public-config (url final + urlTemplate + urlResolved; unresolved degrades site-relative) against editable client URLs with domain/site fallbacks|phase3|Done|
+|P3-05|Unified client-urls API owner+portal (staff writes, viewer reads): websiteUrl/backendBaseUrl/publicApiBase/siteBaseUrl partial edit, storage unchanged (connector + mirror rows, both-ways with mirror section), routes/preset/auth preserved, validate-before-write, explicit clear never resurrects defaults, audit|phase3|Done|
+|P3-06|Client URL validation: website/backend http(s) no credentials no private/local (dev escape hatches only); public API/site base https public only (mirror rule); unknown field/empty refused CLIENT_URL_INVALID BN/EN|phase3|Done|
+|P3-07|Preview endpoint owner+portal (viewer ok): draft or saved set, per-row errors never throw-first, lang-resolved tap effect per action, warnings disabled/unresolved-placeholder/lead-capture-off, unsaved clientUrls overrides, simulation boundary sideEffects all false|phase3|Done|
+|P3-08|Tap-test endpoint owner+portal: saved presetId or draft presetLine, single simulated tap, 404 classified; no message/lead/URL-open/fetch|phase3|Done|
+Licence keys added in Phase 3: none.
+Phase 3 counts: 8 rows — 8 Done, 0 Partial, 0 Pending. Tests:
+phase3-presets-urls 100 (pure sets/allowlist/resolution/preview +
+owner/portal API client-urls/preview/tap-test/public-config/audit) +
+preset-lines-orbit 92 + phase2-mirror 62 + webcraft-master-data 150 +
+owner-update 62 + v6-settings-connection 26 + phase0 50 + smoke + cors
+36; tsc clean; no migration. Frontend editor/preview UI is the
+frontend phase (backend contract in API-CONTRACT Phase 3). Not pushed.
+
+## Phase 3 integration — backend ↔ frontend reconciliation (26 Dec 2026, no licence keys)
+Gaps found + fixed: frontend saved {siteUrl} presets the backend
+rejected; public-config carried no clientUrls for the own-widget;
+dashboard URL save wrote only mirror keys (connector websiteUrl could
+stay stale); embed widget opened preset url unchecked.
+| # | Feature | Test | Status |
+|---|---|---|---|
+|P3-I01|Canonical tokens {websiteUrl}/{siteBaseUrl}/{backendBaseUrl}/{publicApiBase}; aliases {siteUrl}/{apiBase} accepted on save/preview/tap-test/resolution, canonicalised on save (urlTemplate canonical); urlPlaceholders carry aliases[]|phase3 108|Done|
+|P3-I02|public-config clientUrls{websiteUrl,siteBaseUrl,backendBaseUrl,publicApiBase,siteUrl,apiBase} resolved values; preset url final + urlTemplate + urlResolved|phase3 + live|Done|
+|P3-I03|client-urls aliases: siteUrl writes websiteUrl+siteBaseUrl together, apiBase/mirror keys map to fields, alias-vs-canonical conflict refused; view/resolved carry siteUrl/apiBase|phase3|Done|
+|P3-I04|Widget 6.3.0: tap re-resolves urlTemplate against public-config clientUrls, scheme guard https/http/tel/mailto/relative only (javascript/data/// never opens)|build:widget + live bundle check|Done|
+|P3-L01|FULL LIVE fresh PostgreSQL 16 :5401, 14 migrations, backend prod :5400, frontend prod :3400 (API URL baked): each business type (ecommerce/informative/school/apartment/webcraft/generic) applied via frontend dashboard save plan (unified client-urls + registry presets), reload canonical, public-config chips resolved + clientUrls shape, own-widget logic resolved, tap-test every chip, preview alias+unsaved override; dashboard URL change -> widget immediate, connector routes/backendBaseUrl + other mirror row preserved; javascript preset/client-url/preview rejected, saved set unchanged; embed widget.js 6.3.0. 104/104 live assertions|live E2E script|Done (local)|
+Licence keys added in Phase 3 integration: none. All backend test:*
+suites + smoke pass (phase3 108, preset-lines 92, phase2 62,
+master-data 150, answering 90, offline 93, phase0 50, cors 36, …);
+tsc clean; no migration.
