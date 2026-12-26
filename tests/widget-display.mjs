@@ -1,0 +1,101 @@
+// Embed widget (/embed/widget.js source) display guards — mirrors the
+// frontend chat-display guards (26 Dec correction round): deduped
+// sources capped at 4 with single-source hide, duplicate card
+// title/subtitle dropped, compact many-cards layout, replyScript
+// chrome, lead action prompt, WhatsApp voice bar, footer language
+// switch, quick-row prev/next on large devices. Pure helpers are
+// bundled from widget/ChatWidget.tsx with esbuild and exercised.
+import assert from "node:assert";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { build } from "esbuild";
+
+let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "widget-display-"));
+const outfile = path.join(dir, "widget.mjs");
+await build({
+  entryPoints: ["widget/ChatWidget.tsx"], bundle: true, format: "esm",
+  platform: "node", jsx: "automatic", outfile, logLevel: "silent",
+  define: { "process.env.NODE_ENV": '"production"',
+    "process.env.NEXT_PUBLIC_CHATBOT_API_URL": "undefined",
+    "process.env.NEXT_PUBLIC_CHATBOT_KEY": "undefined" },
+});
+const w = await import(outfile);
+
+// duplicate title/subtitle + duplicate cards/features (via dedupe + sameDisplayText)
+ok(w.sameDisplayText("Chatbot Starter", "chatbot starter package"), "subtitle = title + generic word");
+ok(!w.sameDisplayText("Elite Store", "Elite Store for fashion shops"), "genuine tagline kept");
+const cards = w.dedupeMirrorCards([
+  { name: "Chatbot Starter", nameBn: "চ্যাটবট স্টার্টার", price: 500, planType: "subscription", slug: "s" },
+  { name: "Chatbot Starter", nameBn: "চ্যাটবট স্টার্টার", price: 500, planType: "subscription", slug: "s" },
+  { name: "Chatbot", price: 999, planType: "subscription", slug: "" },
+  { name: "Chatbot", price: 500, planType: "subscription", slug: "" },
+]);
+ok(cards.length === 3, "duplicate cards collapse, tiers survive");
+
+// compact many cards
+ok(w.cardLayout(2).compact === false && w.cardLayout(8).compact === true
+  && w.cardLayout(8).initialVisible === 4 && w.cardLayout(8).featureCap === 3
+  && w.cardLayout(2).featureCap === 6, "compact layout >2 cards, first 4, fewer bullets");
+
+// sources dedupe / cap 4 / hide single / card repeats / unsafe stripped
+const sources = w.dedupeSources([
+  { title: "Chatbot packages", url: "https://webcraft.com.bd/packages/chatbot?utm_source=fb" },
+  { title: "Chatbot packages", url: "https://webcraft.com.bd/packages/chatbot/" },
+  { title: "School pricing", url: "https://webcraft.com.bd/packages/school" },
+  { title: "School pricing", url: "" },
+  { title: "Apartment OS", url: "https://webcraft.com.bd/packages/apartment" },
+  { title: "Elite Store", url: "https://webcraft.com.bd/packages/elite" },
+  { title: "Portfolio", url: "https://webcraft.com.bd/portfolio" },
+  { title: "Evil", url: "javascript:alert(1)" },
+]);
+ok(sources.length === 6 && sources.every((s) => !s.url.startsWith("javascript:")),
+  "sources deduped, unsafe URL stripped");
+const shown = w.displaySources(sources, []);
+ok(shown.shown.length === 4 && shown.extra === 2 && !shown.hidden, "sources cap 4 + remainder");
+ok(w.displaySources([{ title: "Only", url: "https://x.example/a" }]).hidden, "single source hides");
+ok(w.displaySources(sources.slice(0, 2),
+  [{ name: "Chatbot packages", ctaUrl: "https://webcraft.com.bd/packages/chatbot" }]).hidden,
+  "card-repeating sources hide");
+ok(w.displaySources([]).hidden, "no sources hides");
+
+// replyScript / language chrome
+ok(w.replyScriptOf({ replyScript: "banglish" }) === "banglish", "replyScript banglish");
+ok(w.replyScriptOf({ replyScript: "bn", language: "en" }) === "bn", "replyScript wins");
+ok(w.replyScriptOf({ language: "en" }) === "en"
+  && w.replyScriptOf({ answering: { lang: "Bangla" } }) === "bn"
+  && w.replyScriptOf({ reply: "hi" }) === null, "language spellings / absent null");
+
+// lead action prompt (+ link/message, menu items untouched, unsafe dropped)
+const acts = w.replyActionsOf({ actions: [
+  { type: "lead_capture", label: "Contact me", prompt: "Leave your phone.", interest: "Chatbot" },
+  { type: "lead_capture", label: "Contact me", prompt: "Leave your phone." },
+  { type: "open_url", label: "See demo", url: "https://chatbot.webcraft.com.bd" },
+  { type: "open_url", label: "Evil", url: "javascript:alert(1)" },
+  { type: "quick_reply", label: "School pricing?", message: "School package price?" },
+  { id: "offers", label: "Today's offers", message: "What offers are running?" },
+  { type: "delete_everything", label: "Nope" },
+] });
+ok(acts.length === 3 && acts[0].kind === "lead" && acts[0].interest === "Chatbot"
+  && acts[1].kind === "link" && acts[2].kind === "message",
+  "lead deduped, safe link/message kept, menu/unsafe/unknown dropped");
+ok(w.replyActionsOf({ intent: "lead_capture" })[0]?.kind === "lead", "lead_capture intent prompt");
+ok(w.replyActionsOf({ leadCapture: true })[0]?.kind === "lead"
+  && w.replyActionsOf({ reply: "x" }).length === 0, "lead flag / none");
+
+// source wiring: guards used on every reply path + UI corrections
+const src = fs.readFileSync("widget/ChatWidget.tsx", "utf8");
+for (const t of ["displaySources(msg.sources", "cardLayout(msg.cards.length",
+  "cb-leadprompt", "noteReplyScript(data)", "noteReplyScript(j?.data)",
+  "safeSources(data.sources)", "safeSources(j?.data?.sources)",
+  "cb-recbar", "cb-recdot", "cb-recwave", "cancelVoice", "finishVoice",
+  "cb-langswitch", "cb-scrollnav", "@media (min-width: 768px)",
+  "presetLines.map", "ScrollRow"])
+  ok(src.includes(t), `widget wiring: ${t}`);
+ok(!src.includes("langBadge"), "language switch not on voice button");
+const bundle = fs.readFileSync("public/embed/widget.js", "utf8");
+ok(bundle.includes("cb-recbar") && bundle.includes("cb-langswitch")
+  && bundle.includes("cb-leadprompt"), "built /embed/widget.js carries the guards + UI");
+
+console.log(`widget-display: ${n} pass, 0 fail`);

@@ -618,6 +618,18 @@ Writes staff+ (viewer read-only). Errors `{success:false, code, message, message
 - `POST /api/portal/unanswered/:id/faq {answer?}` → 201/200
   `{faq, candidate, created, needsAnswer, unanswered, note}`; candidate FAQ
   (approval flow), idempotent per question, unanswered marked handled.
+- `POST /api/portal/unanswered/:id/answer {answer}` (staff+) and owner
+  `GET /api/dev/clients/:id/unanswered?status=open` +
+  `POST /api/dev/clients/:id/unanswered/:uid/answer {answer}` —
+  answer-and-learn: the typed answer IS the approval → APPROVED FAQ +
+  PUBLISHED memory entry with indexed chunks + queue row resolved + audit,
+  in one step (no second approval). → `{learned, faq, memory{chunkCount,
+  indexed}, index{chunks}, created, unanswered{resolved:true}, note}`;
+  next same/similar question uses the stored answer (`answering.kind="faq"`,
+  saved-FAQ badge). Empty answer → 400 `UNANSWERED_ANSWER_REQUIRED`;
+  foreign id → 404 `UNANSWERED_NOT_FOUND`; re-answering updates in place.
+  Unknown questions with no matched data join the queue (deduped per
+  question, `occurrenceCount`/`lastSeenAt` bumped).
 
 ### Channels
 - `GET /api/portal/channels` → `{facebook, whatsapp, channels[], licensed:{facebook,whatsapp}, cap:{monthlyMessageCap,messagesThisMonth,capReached}, note}`.

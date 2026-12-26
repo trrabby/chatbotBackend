@@ -15,13 +15,20 @@
  *     flipping the whole chat.
  */
 export type Lang = "bn" | "en";
+/** Reply SCRIPT: Banglish (romanised Bangla) is bn content in Latin script.
+ *  `language` on the wire stays bn/en; the script rides separately so a
+ *  Banglish customer is answered in Roman Bangla, not Bengali script. */
+export type ReplyScript = "en" | "bn" | "banglish";
 const BENGALI = /[\u0980-\u09FF]/;
 /** Romanised Bangla words that are NOT English words — one is enough. */
-const BANGLISH_STRONG = new Set(["koto", "kinbo", "kinte", "kinchi", "kivabe", "kibhabe", "kothay", "kothai", "lagbe", "korbo", "korte", "pabo", "paben", "dibo", "dite", "kemon", "ekhane", "amar", "apnar", "apni", "tumi", "achhe", "dekhan", "dekhao", "jante", "janaben"]);
+const BANGLISH_STRONG = new Set(["koto", "kinbo", "kinte", "kinchi", "kivabe", "kibhabe", "kothay", "kothai", "lagbe", "korbo", "korte", "pabo", "paben", "dibo", "dite", "kemon", "ekhane", "amar", "apnar", "apni", "tumi", "achhe", "dekhan", "dekhao", "jante", "janaben", "ponno", "ponner", "seba", "sebha", "kichu", "kisu", "bolen", "bolun", "janate", "dekhte", "nibo", "nite", "chaiye", "lagbey", "hobey", "korben", "kore", "diben", "paowa", "pawa", "jabe", "jabey", "thakbe", "ekta", "akta", "gulo", "gula", "tar", "seta", "konta", "kon", "kobe", "keno", "karon", "tahole", "ar", "aro", "beshi", "kom", "bhalo", "valo", "thik", "bujhte", "parbo", "parben", "shuru", "ses", "shesh", "prothom", "dwitiyo"]);
 /** Romanised Bangla words that are ALSO English words/names — need two markers in total. */
-const BANGLISH_WEAK = new Set(["ache", "chai", "dam", "ki", "jonno", "hobe", "hoy", "nai", "bhai", "apu", "ase", "ami", "den", "na"]);
+const BANGLISH_WEAK = new Set(["ache", "chai", "dam", "ki", "jonno", "hobe", "hoy", "nai", "bhai", "apu", "ase", "ami", "den", "na", "er", "te", "ke", "o", "je", "to", "ta", "ti", "ek", "dui", "tin", "char", "pach"]);
 /** Common English function words — a message containing one is English, whatever the previous language was. */
-const ENGLISH_FUNCTION = /\b(the|an?|is|are|was|do|does|did|you|i|me|my|we|can|could|will|would|want|need|show|how|what|where|when|why|which|have|has|please|hello|hi|hey|thanks?|thank|price|cost|order|track|buy|get|give|tell|about|for|with|to|of|in|on|it|this|that|these|those|any|some|much|many)\b/i;
+const ENGLISH_FUNCTION = /\b(the|an?|is|are|was|were|do|does|did|you|your|yours|i|me|my|mine|we|our|can|could|will|would|shall|should|want|need|show|how|what|where|when|why|which|who|whom|have|has|had|please|hello|hi|hey|thanks?|thank|price|pricing|cost|order|track|buy|get|give|tell|about|for|with|to|of|in|on|at|by|from|it|its|this|that|these|those|any|some|much|many|only|more|all|running|current|currently|available|offer|offers|discount|waiver|larger|bigger|off|one|time|monthly|domain|hosting|pays|pay|paid|correct|number|name|take|package|packages|product|products|service|services|details|detail|information|features|feature|website|software|school|apartment|chatbot|store|shop|commerce|business|company|agency|support|contact|phone|email|start|started|begin|demo|example|running|waiver)\b/i;
+/** Latin-script entity/product words that are an English message on their
+ *  own ("e-commerce", "chatbot", "elite store") even with no function word. */
+const ENGLISH_ENTITY = /^(e-?commerce|chatbot|cahtbot|elite( store| sotre)?|webcraft|school( software| management)?|apartment( owner os)?|software|website|domain|hosting|pricing|packages?|offers?|discount|waiver|waver)$/i;
 const words = (text: string): string[] => text.toLowerCase().match(/[a-z]+/g) || [];
 
 export function detectLanguage(text: string): Lang {
@@ -46,6 +53,44 @@ export function resolveLanguage(text: string, previous?: Lang): Lang {
 }
 export const isBangla = (text: string) => detectLanguage(text) === "bn";
 
+/**
+ * Per-message reply script (correction round): a CLEAR signal in THIS
+ * message wins over the widget-supplied language, the sticky language and
+ * everything else — the live bug was the widget sending language:"bn"
+ * (site default) and English questions being answered in Bangla.
+ *   Bengali script -> bn; Banglish markers -> banglish (Roman Bangla);
+ *   English words/entity -> en; ambiguous (a name, "yes", a number) ->
+ *   previous script, then the supplied language, then en.
+ */
+export function detectReplyScript(text: string): ReplyScript | null {
+  const t = String(text || "").trim();
+  if (!t) return null;
+  if (BENGALI.test(t)) return "bn";
+  const w = words(t);
+  const strong = w.filter(x => BANGLISH_STRONG.has(x)).length;
+  const weak = w.filter(x => BANGLISH_WEAK.has(x)).length;
+  if (strong >= 1 || weak >= 2) return "banglish";
+  if (ENGLISH_FUNCTION.test(t) || ENGLISH_ENTITY.test(t.replace(/[?!.।]+$/g, "").trim())) return "en";
+  // A longer Latin sentence with no Banglish marker is English, not sticky.
+  if (w.length >= 4 && weak === 0) return "en";
+  return null;
+}
+export function resolveReplyScript(
+  text: string,
+  opts: { previous?: ReplyScript | Lang; supplied?: Lang; pref?: Lang } = {},
+): ReplyScript {
+  if (opts.pref) return opts.pref === "bn" && detectReplyScript(text) === "banglish" ? "banglish" : opts.pref;
+  const clear = detectReplyScript(text);
+  if (clear) return clear;
+  if (opts.previous) return opts.previous;
+  if (opts.supplied) return opts.supplied;
+  return "en";
+}
+export const scriptToLang = (script: ReplyScript): Lang => (script === "en" ? "en" : "bn");
+/** Pick by script: txt3(script, english, banglaScript, romanBangla). */
+export const txt3 = (script: ReplyScript, en: string, bn: string, banglish: string): string =>
+  script === "en" ? en : script === "banglish" ? banglish : bn;
+
 /** Pick the string for the language: txt(lang, english, bangla). */
 export const txt = (lang: Lang, en: string, bn: string) => (lang === "bn" ? bn : en);
 
@@ -63,8 +108,10 @@ export function quickRepliesFor(lang: Lang): string[] {
     : ["Show me products", "Track my order", "Delivery charges"];
 }
 /** System-prompt hint passed to the AI client so AI replies match the user. */
-export const aiLanguageHint = (lang: Lang) =>
-  lang === "bn" ? "Reply in Bangla (Bengali), using simple everyday language." : "Reply in English.";
+export const aiLanguageHint = (lang: Lang, script?: ReplyScript) =>
+  script === "banglish"
+    ? "Reply in Banglish — Bangla written in English (Latin) letters, matching the customer's style (e.g. \"Apnar jonno ei package ta bhalo hobe\"). Do NOT use Bengali script. Product names and prices stay exact."
+    : lang === "bn" ? "Reply in Bangla (Bengali script), using simple everyday language." : "Reply in English. Do NOT reply in Bangla.";
 
 /**
  * V5.3 — LANGUAGE DIRECTIVES. "Write me in Bengali", "do you write in Bengali?", "reply in English", "বাংলায় বলুন",

@@ -2,6 +2,8 @@ import { Router } from "express";
 import { DevController, requireDeveloper } from "./dev.controller";
 import { OwnerUpdateController } from "./owner-update.controller";
 import { registerOwnerAnsweringRoutes } from "../Answering/answering.controller";
+import { inbox as inboxFor, unansweredToFaq, getLead, patchLead, conversationThread } from "../Portal/portal-phase4";
+import { answerUnansweredQuestion, listUnansweredQueue } from "../Answering/unanswered-learn";
 import { ownerOfflineSync } from "../OfflineSync/offline-sync.controller";
 import {
   baseUrlOf, channelsStatus, dashboardAudit, dashboardModeration, dashboardQueue,
@@ -117,6 +119,26 @@ router.post("/clients/:id/facebook/comment-moderation/audit/:itemId/restore", ph
     String(req.params.itemId), { actorType: "owner", actorId: "owner" })));
 router.get("/clients/:id/stock-alerts/status", phase5Wrap(async (req) =>
   stockAlertsStatus(await resolveClientKey(String(req.params.id)))));
+// Learning inbox (owner per-client mirror of portal): leads /
+// conversations / unanswered queue; answering an unanswered question
+// with approve:true saves an APPROVED FAQ the bot uses next time.
+router.get("/clients/:id/inbox", phase5Wrap(async (req) =>
+  inboxFor(await resolveClientKey(String(req.params.id)), req.query)));
+router.get("/clients/:id/leads/:leadId", phase5Wrap(async (req) =>
+  getLead(await resolveClientKey(String(req.params.id)), String(req.params.leadId))));
+router.patch("/clients/:id/leads/:leadId", phase5Wrap(async (req) =>
+  patchLead(await resolveClientKey(String(req.params.id)), String(req.params.leadId),
+    req.body || {}, { userId: "owner", ip: req.ip })));
+router.get("/clients/:id/conversations/:sessionId", phase5Wrap(async (req) =>
+  conversationThread(await resolveClientKey(String(req.params.id)), String(req.params.sessionId))));
+router.get("/clients/:id/unanswered", phase5Wrap(async (req) =>
+  listUnansweredQueue(await resolveClientKey(String(req.params.id)), req.query)));
+router.post("/clients/:id/unanswered/:uid/answer", phase5Wrap(async (req) =>
+  answerUnansweredQuestion(await resolveClientKey(String(req.params.id)), String(req.params.uid),
+    req.body || {}, { actorId: "owner", actorType: "owner", label: "owner", ip: req.ip })));
+router.post("/clients/:id/unanswered/:uid/faq", phase5Wrap(async (req) =>
+  unansweredToFaq(await resolveClientKey(String(req.params.id)), String(req.params.uid),
+    req.body || {}, { userId: "owner", email: "owner", ip: req.ip })));
 router.get("/clients/:id/mirror/status", OwnerUpdateController.mirrorStatus); // Phase 2 mirror
 router.post("/clients/:id/mirror/sync", OwnerUpdateController.mirrorSync);
 router.get("/own-client", OwnerUpdateController.ownClient);

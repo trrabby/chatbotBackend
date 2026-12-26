@@ -61,7 +61,7 @@ const widgetSrc = read("widget/ChatWidget.tsx");
 ok(widgetSrc.includes("normaliseWidgetLanguage"), "widget language normaliser");
 ok(widgetSrc.includes("/chat/history?sessionId="), "widget history restore fetch");
 ok(widgetSrc.includes("interactedRef"), "history never overwrites a sent message");
-for (const [f, min] of [["cards: safeCards(j?.data?.cards)", 3], ["sources: j?.data?.sources", 3], ["checkoutUrl: j?.data?.cart?.checkoutUrl", 2]]) {
+for (const [f, min] of [["cards: safeCards(j?.data?.cards)", 3], ["sources: safeSources(j?.data?.sources)", 3], ["checkoutUrl: j?.data?.cart?.checkoutUrl", 2]]) {
   ok(widgetSrc.split(f).length - 1 >= min, `photo/text/action parity field kept: ${f}`);
 }
 ok(read("src/app/modules/ImageSearch/imagesearch.controller.ts").includes("language:"), "image-search accepts language");

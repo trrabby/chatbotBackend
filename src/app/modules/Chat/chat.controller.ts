@@ -50,7 +50,7 @@ export const ChatController = {
     if (!capped) noteMessageUsed((req as any).clientKey || "");
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     const send = (event: string, payload: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
-    send("meta", { sessionId: data.sessionId, intent: data.intent, language: data.language, products: data.products, recommendations: data.recommendations, sources: data.sources, quickReplies: data.quickReplies, actions: data.actions, cart: data.cart, cards: data.cards || [], mirror: data.mirror, hasMore: data.hasMore, answerLogId: data.answerLogId, feedbackId: data.feedbackId, faqEntryId: data.faqEntryId, answering: data.answering });
+    send("meta", { sessionId: data.sessionId, intent: data.intent, language: data.language, replyScript: data.replyScript, products: data.products, recommendations: data.recommendations, sources: data.sources, quickReplies: data.quickReplies, actions: data.actions, cart: data.cart, cards: data.cards || [], mirror: data.mirror, hasMore: data.hasMore, answerLogId: data.answerLogId, feedbackId: data.feedbackId, faqEntryId: data.faqEntryId, answering: data.answering });
     // V4.8: LOSSLESS chunking. V4.7's /.{1,24}(\s|$)/g silently dropped newlines and any word longer than 24
     // characters (every URL), so the widget rebuilt a corrupted reply (166 chars became 126, a product link cut
     // mid-way). Now: split on word boundaries but keep EVERY character, and a short delay only.

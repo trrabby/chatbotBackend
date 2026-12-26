@@ -15,12 +15,37 @@ export interface SuggestInput {
   /** product cards attached to this reply */ productCount: number; firstProductOutOfStock?: boolean;
   /** something is waiting for the customer's answer */ pending?: "buy" | "tracking" | "order_tracking" | "lead" | "gift" | "return";
   shoppingEnabled?: boolean; leadAsked?: boolean; hadNoResults?: boolean; shopUnavailable?: boolean; loggedIn?: boolean;
+  /** Correction round: agency/informative/mirror (non-shop) clients get
+   *  project quick messages, never the generic e-commerce list. */
+  nonShop?: boolean; script?: "en" | "bn" | "banglish";
 }
 const L = (lang: Lang, en: string, bn: string) => txt(lang, en, bn);
 export function suggestionsFor(c: SuggestInput): string[] {
   const { lang } = c; const out: string[] = [];
   const push = (en: string, bn: string) => { const v = L(lang, en, bn); if (!out.includes(v)) out.push(v); };
   // Waiting for an answer → offer the answers themselves (each is consumed by the pending step).
+  if (c.nonShop) {
+    if (c.pending) return out;
+    const t3 = (en: string, bn: string, roman: string) =>
+      c.script === "banglish" ? roman : L(lang, en, bn);
+    const push3 = (en: string, bn: string, roman: string) => {
+      const v = t3(en, bn, roman); if (!out.includes(v)) out.push(v);
+    };
+    switch (c.intent) {
+      case "greeting": case "menu": case "about": case "smalltalk": case "human":
+        return out; // preset lines (settings, project-wise) are the start list
+      case "product_details": case "browse": case "product_search": case "recommend":
+        push3("Package pricing", "প্যাকেজের দাম", "Package er dam");
+        push3("Show all products", "সব প্রোডাক্ট দেখুন", "Sob product dekhun");
+        push3("Talk to support", "সাপোর্টে কথা বলুন", "Support e kotha bolun");
+        return out.slice(0, 3);
+      default:
+        push3("Show all products", "সব প্রোডাক্ট দেখুন", "Sob product dekhun");
+        push3("Package pricing", "প্যাকেজের দাম", "Package er dam");
+        push3("Talk to support", "সাপোর্টে কথা বলুন", "Support e kotha bolun");
+        return out.slice(0, 3);
+    }
+  }
   if (c.pending === "buy") { push("Inside the city", "শহরের ভিতরে"); push("Outside the city", "শহরের বাইরে"); return out; }
   if (c.pending === "tracking" || c.pending === "order_tracking" || c.pending === "gift" || c.pending === "return" || c.pending === "lead") return out; // free-text answer expected — no chips
   if (c.shopUnavailable) { push("Talk to support", "সাপোর্টে কথা বলুন"); push("Show me products", "পণ্য দেখান"); return out; }

@@ -1,4 +1,4 @@
-import { aiLanguageHint, Lang } from "../Language/language";
+import { aiLanguageHint, Lang, ReplyScript } from "../Language/language";
 
 /**
  * V4.7 — THE SOP, as code. docs/AI-SOP.md is the human-readable document;
@@ -36,7 +36,7 @@ export const SOP_HEADERS = {
 } as const;
 
 const SOP_LANGUAGE = `${SOP_HEADERS.language}
-Reply in the customer's language: English message → English reply; Bangla script → Bangla; romanised Bangla → the same style or simple English. If the customer switches language, switch with them and keep it. Product names, prices, order/tracking numbers and dates are quoted exactly as the shop's data gives them, whatever the reply language.`;
+Reply in the customer's language: English message → English reply; Bangla script → Bangla; romanised Bangla (Banglish) → reply in the same Roman Bangla style, never Bengali script. If the customer switches language, switch with them and keep it. Product names, prices, order/tracking numbers and dates are quoted exactly as the shop's data gives them, whatever the reply language.`;
 
 const SOP_GROUNDING = `${SOP_HEADERS.grounding}
 1. Prices, stock, discounts, fees, ETAs, sale dates, order/shipment statuses and policy terms come ONLY from the FACTS block and the conversation memory below. If a figure is not there, do not state it.
@@ -110,6 +110,10 @@ export const SOP_CORE = [
 
 export interface SopPromptOptions {
   lang: Lang;
+  replyScript?: ReplyScript;
+  /** Agency/informative/mirror client: not a shop — no catalogue/cart/
+   *  flash/coupon/stock/delivery language, ever. */
+  nonShop?: boolean;
   /** Per-request facts (the ONLY source for figures in this answer).
    *  Omitted for conversational replies, where the facts travel as a
    *  user-role context block instead (data, not instructions). */
@@ -131,6 +135,7 @@ export interface SopPromptOptions {
  */
 export function buildSopSystemPrompt(opts: SopPromptOptions): string {
   const parts: string[] = [SOP_CORE];
+  if (opts.nonShop) parts.push(`## THIS CLIENT IS NOT A SHOP\nThis is a software/agency/informative business. Its "products" are software/services and its prices are package prices. NEVER mention a shop catalogue, flash sale, coupon code, cart, checkout, stock, delivery charge or order tracking for this client. Offers means current package offers/prices. Buying means starting a package/project — offer name/phone/email for the team (optional), never a cart.`);
   const owner = (opts.ownerInstructions || "").trim();
   if (owner) {
     parts.push(`${SOP_HEADERS.owner}
@@ -142,6 +147,6 @@ ${owner.slice(0, 4000)}`);
   }
   if (opts.facts) parts.push(`${SOP_HEADERS.facts} (use ONLY these for prices, dates, times, stock and statuses — reproduce figures, dates and reference numbers exactly as written; do not add any figure that is not here):\n${opts.facts}`);
   else if (opts.conversational) parts.push(`Shop context arrives with the customer's message as data. Talk about the shop warmly and briefly; product details ride on the cards shown with your reply — do NOT read the context out as a price/stock list.`);
-  parts.push(aiLanguageHint(opts.lang));
+  parts.push(aiLanguageHint(opts.lang, opts.replyScript));
   return parts.join("\n\n");
 }

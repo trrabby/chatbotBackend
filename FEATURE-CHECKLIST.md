@@ -368,6 +368,7 @@ Additive migration `20261226000000_phase4_lead_note` (`leads.note`).
 |P4-02|Lead detail + PATCH status (validated)/assignedTo/note (CONTACTED stamps lastContactedAt, viewer 403, foreign 404) + tenant-scoped CSV export (formula-guarded)|phase4-portal|Done|
 |P4-03|Conversation thread by sessionId chronological + messageCount/truncated, foreign 404|phase4-portal|Done|
 |P4-04|Unanswered→FAQ candidate approval flow (answer optional/needsAnswer, idempotent per question, handled + count drops, audit)|phase4-portal|Done|
+|LEARN-01|Learning loop: unknown question queues (deduped, occurrenceCount); owner+portal answer-and-learn POST .../unanswered/:id/answer {answer} → APPROVED FAQ + published indexed memory + resolved + audit in one step (typed answer = approval, no second approval); re-answer updates in place; tenant isolation/viewer/empty-answer refusals; next same/similar question uses stored answer answering.kind=faq (saved-FAQ badge)|unanswered-learn 25/25 + phase4/answering/phase6|Done|
 |P4-05|Portal channels status FB+WA: connected, masked page/number, webhook url+status, lastTest/lastEvent, licensed+gate+cap, NO secrets in any response|phase4-portal|Done|
 |P4-06|FB/WA connect (staff, feature-gated chatbotMessenger/whatsappChannel, AES-GCM token at rest, FB webhook subscribe best-effort reported) / disconnect (token cleared) / test = real Graph identity call, classified token/unreachable/graph errors persisted, no fake success|phase4-portal (mock Graph)|Done (mock-proven; real Page/number = Phase 5)|
 |P4-07|Memory document upload multipart txt/md/csv/json/pdf/docx ≤5MB classified type/size/no-text, entry+chunks indexed published-searchable by default, list paginated+counts, delete, reindex, foreign 404|phase4-portal|Done|
@@ -494,3 +495,35 @@ logout->401, XFF-spoof lockout 429; after RESTART revoked token 401,
 lockout 429, rate bucket 429, webhook replay still 1 row. Canonical
 frontend params page/pageSize/q/status/mode + audit
 action/actorType/clientKey with total+counts verified. Not pushed.
+
+## Correction round — live WebCraft mirror failures, BACKEND (26 Dec 2026, no licence keys, NOT pushed)
+| # | Feature | Test | Status |
+|---|---|---|---|
+|C-01|Business-type routing guard: webcraft/agency/informative/school/apartment/mirror clients never route to shop catalogue/flash/coupon/cart/stock/delivery; mirror-first list/offers/pricing/entity, knowledge pipeline (nonShop: no live shop search/product index/flash routes) or honest lead offer|correction-mirror|Done|
+|C-02|List prompts (BN products+services, Show me products, ki ki ponno ache, পণ্য দেখান, show me all products) return mirror product/service cards; What offers are running = current package offers/prices, discounted first|correction-mirror|Done|
+|C-03|Per-message language/script: clear English/Bengali/Banglish signal beats widget-supplied language + sticky; Banglish replies in Roman Bangla (replyScript en/bn/banglish, language stays bn/en); ambiguous yes/name keeps previous script|correction-mirror|Done|
+|C-04|Fuzzy core-word expansion + Banglish synonyms (cahtbot/sotre/waver/packege, ponno/seba/dam/kinte) in keyword extraction, mirror topics and intent routing|correction-mirror|Done|
+|C-05|Session context: lastEntity/lastTopic/pendingLeadOffer — elite store only narrows, tell me more about this uses last entity, yes. after offer continues lead capture, take-it/kinte-chai captures name (incl. "my name it Towfiq"), phone optional, lead created/updated on contact|correction-mirror|Done|
+|C-06|Contact verification: is-this-number-correct checked against mirrored site-settings contact (phone/email, +880 normalised), yes/no with published source; domain payer answered only from mirrored data, else honest unknown + lead offer, no cards|correction-mirror|Done|
+|C-07|Sources deduped/capped (<=4, only used/relevant), cards deduped by id, tagline==name cleared (no duplicate title/subtitle), entity/one-time card filtering, discount/waiver polite current-offer + custom-quote lead, no unauthorized discount|correction-mirror|Done|
+Licence keys added in correction round: **none**.
+Tests: correction-mirror 93 (exact prompts, mock mirror, no AI, widget language bn forced) + phase2-mirror 62 + answering 90 + phase3 108 + preset-lines 92 + master-data 150 + phase4 76 + phase6 91 + smoke + phase5 86 + phase7 80 + phase8 101 + owner-model 51 + elite-catalog 89 + cors 36 + v48 + v53 + v47 + v49 + v6-memory; tsc clean. Not pushed (coordinator pushes once).
+
+Final combined live test (26 Dec 2026, correction round): embed widget
+rebuilt 6.4.0 (display guards/sources/cards dedupe, WhatsApp voice bar,
+footer language switch, quick-row prev/next verified in bundle +
+test:widget-display 34). FULL LIVE fresh PG 5401 (18 migrations),
+backend prod 5400, frontend prod 3400 (API baked): exact owner prompt
+sequence BN/EN/Banglish products, offers, e-commerce, one-time packege,
+elite sotre only, domain payer, number correct, webcraft, school er
+jonno, cahtbot, kinte chai, large waver, yes, Towfiq+phone — no
+catalogue/shop/flash/coupon language, language/script match, cards +
+sources deduped/capped, lead persisted; learning loop unknown ->
+unanswered queue -> Save & learn (approved FAQ) -> re-ask exact taught
+answer (fix: "available"-only taught answers reuse, no Saved-FAQ label
+in no-AI fallback); home/owner/portal 200, served /embed/widget.js
+guards present — 113/113 live assertions. Backend ALL test:* pass
+(correction 100, unanswered-learn 25, widget-display 34, phase2 62,
+answering 90, phase6 91, phase8 101, master-data 150, preset-lines 102,
+rest as listed) + smoke, tsc clean. Stray .js none, secrets scan clean.
+Licence keys: none.

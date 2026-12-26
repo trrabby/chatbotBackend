@@ -44,6 +44,15 @@ export interface SessionMemory {
   pendingFlow?: PendingFlowMemory;
   customer?: { name?: string; phone?: string; email?: string };
   language?: string;
+  /** Correction round: reply script of the last turn (en/bn/banglish). */
+  replyScript?: "en" | "bn" | "banglish";
+  /** Correction round: entity in focus for mirror/agency clients
+   *  ("elite store only", "tell me more about this"). */
+  lastEntity?: { slug?: string; name: string; topic?: string };
+  lastTopic?: string;
+  /** Correction round: the bot offered a lead/custom-quote/contact
+   *  follow-up and is waiting — a bare "yes." continues it. */
+  pendingLeadOffer?: { interest?: string; source: string; prompt?: string };
   /** V5.3: the customer ASKED for this language ("write me in Bengali") — it overrides per-message detection until they change it. */
   languagePref?: "bn" | "en";
   cartSummary?: string;
@@ -75,6 +84,10 @@ export const sanitiseMemory = (raw: unknown): SessionMemory => {
   if (r.pendingFlow && typeof r.pendingFlow.kind === "string") mem.pendingFlow = { kind: r.pendingFlow.kind, summary: String(r.pendingFlow.summary || ""), prompt: r.pendingFlow.prompt ? String(r.pendingFlow.prompt) : undefined };
   if (r.customer && typeof r.customer === "object") mem.customer = { name: r.customer.name, phone: r.customer.phone, email: r.customer.email };
   if (typeof r.language === "string") mem.language = r.language;
+  if (r.replyScript === "en" || r.replyScript === "bn" || r.replyScript === "banglish") mem.replyScript = r.replyScript;
+  if (r.lastEntity && typeof r.lastEntity.name === "string") mem.lastEntity = { slug: r.lastEntity.slug, name: r.lastEntity.name, topic: r.lastEntity.topic };
+  if (typeof r.lastTopic === "string") mem.lastTopic = r.lastTopic;
+  if (r.pendingLeadOffer && typeof r.pendingLeadOffer.source === "string") mem.pendingLeadOffer = { interest: r.pendingLeadOffer.interest, source: r.pendingLeadOffer.source, prompt: r.pendingLeadOffer.prompt };
   if (r.languagePref === "bn" || r.languagePref === "en") mem.languagePref = r.languagePref;
   if (typeof r.cartSummary === "string") mem.cartSummary = r.cartSummary;
   if (Array.isArray(r.topics)) mem.topics = r.topics.filter((t: any) => typeof t === "string").slice(-TOPICS_CAP);
@@ -93,6 +106,8 @@ export function renderMemory(mem: SessionMemory): string {
   if (mem.languagePref) lines.push(`The customer explicitly asked for replies in ${mem.languagePref === "bn" ? "Bangla" : "English"} — keep using it until they say otherwise`);
   else if (mem.language) lines.push(`Customer's language so far: ${mem.language === "bn" ? "Bangla" : "English"}`);
   if (mem.cartSummary) lines.push(`Cart: ${mem.cartSummary}`);
+  if (mem.lastEntity) lines.push(`Topic/entity in focus ("this" / "it" / "only that"): ${mem.lastEntity.name}${mem.lastTopic ? ` (last topic: ${mem.lastTopic})` : ""}`);
+  if (mem.pendingLeadOffer) lines.push(`You offered a follow-up (${mem.pendingLeadOffer.source}${mem.pendingLeadOffer.interest ? ` about ${mem.pendingLeadOffer.interest}` : ""}) and are waiting for yes/no or contact details.`);
   if (mem.topics.length) lines.push(`Topics so far: ${mem.topics.join(", ")}`);
   return lines.join("\n");
 }

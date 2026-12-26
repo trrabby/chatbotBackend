@@ -77,11 +77,191 @@ const safeCardUrl = (v: unknown): string => {
   if (/^\/(?!\/)[^\s]*$/.test(t)) return t;
   return "";
 };
-const safeCards = (v: unknown): MirrorCard[] => (Array.isArray(v) ? v : [])
-  .filter((c: any) => c && typeof c === "object" && (c.name || c.nameBn || c.ctaUrl))
-  .slice(0, 12)
-  .map((c: any) => ({ ...c, image: safeCardUrl(c.image) || null,
-    ctaUrl: safeCardUrl(c.ctaUrl), demoUrl: safeCardUrl(c.demoUrl) || null }));
+/* Correction round — display guards mirrored from the frontend chat
+   (lib/mirror-logic.ts + lib/own-widget-logic.ts) so the embed widget
+   never shows what the own-site chat already hides: a subtitle/tagline
+   repeating the card title, duplicate cards/feature bullets, noisy
+   duplicate Sources, or a single obvious source. */
+const BN_DIGIT_CHARS = "০১২৩৪৫৬৭৮৯";
+export const normalizeDisplayText = (v: unknown): string => String(v ?? "")
+  .normalize("NFKC").toLowerCase()
+  .replace(/[০-৯]/g, (d) => String(BN_DIGIT_CHARS.indexOf(d)))
+  .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim().replace(/\s+/g, " ");
+const GENERIC_CARD_WORDS = new Set(["package", "product", "plan", "service",
+  "প্যাকেজ", "প্রোডাক্ট", "প্ল্যান", "সার্ভিস"]);
+export const sameDisplayText = (a: unknown, b: unknown): boolean => {
+  const x = normalizeDisplayText(a), y = normalizeDisplayText(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  const strip = (t: string) => t.split(" ").filter((w) => !GENERIC_CARD_WORDS.has(w)).join(" ");
+  const sx = strip(x), sy = strip(y);
+  return !!sx && sx === sy;
+};
+const cleanCard = (c: any): MirrorCard => {
+  const name = String(c.name || c.title || ""), nameBn = String(c.nameBn || c.titleBn || "");
+  const rawTag = String(c.tagline || c.subtitle || c.description || "");
+  const rawTagBn = String(c.taglineBn || c.subtitleBn || c.descriptionBn || "");
+  const tagline = sameDisplayText(rawTag, name) || sameDisplayText(rawTag, nameBn) ? "" : rawTag;
+  const taglineBn = sameDisplayText(rawTagBn, nameBn) || sameDisplayText(rawTagBn, name) ? "" : rawTagBn;
+  const dedupeFeats = (feats: unknown, against: string): string[] => {
+    const seen = new Set<string>(); const out: string[] = [];
+    for (const f of Array.isArray(feats) ? feats : []) {
+      const t = String(f ?? "").trim(); if (!t) continue;
+      if (sameDisplayText(t, against) || sameDisplayText(t, name) || sameDisplayText(t, nameBn)) continue;
+      const k = normalizeDisplayText(t); if (seen.has(k)) continue;
+      seen.add(k); out.push(t);
+    }
+    return out;
+  };
+  return { ...c, name: name || nameBn, nameBn: nameBn || name, tagline, taglineBn,
+    features: dedupeFeats(c.features, name), featuresBn: dedupeFeats(c.featuresBn, nameBn),
+    image: safeCardUrl(c.image) || null,
+    ctaUrl: safeCardUrl(c.ctaUrl), demoUrl: safeCardUrl(c.demoUrl) || null };
+};
+export const dedupeMirrorCards = (cards: MirrorCard[]): MirrorCard[] => {
+  const seen = new Set<string>(); const out: MirrorCard[] = [];
+  for (const c of cards || []) {
+    const key = [normalizeDisplayText(c.name), normalizeDisplayText(c.nameBn),
+      c.price ?? "", String(c.planType || "").toLowerCase(),
+      normalizeDisplayText(c.slug)].join("|");
+    if (seen.has(key)) continue;
+    seen.add(key); out.push(c);
+  }
+  return out;
+};
+const safeCards = (v: unknown): MirrorCard[] => dedupeMirrorCards(
+  (Array.isArray(v) ? v : [])
+    .filter((c: any) => c && typeof c === "object" && (c.name || c.nameBn || c.title || c.ctaUrl))
+    .map(cleanCard)).slice(0, 12);
+/** Many cards go compact: smaller thumb/type, fewer bullets, first
+ *  four until expanded (same layout rule as the frontend chat). */
+export const cardLayout = (count: number) => {
+  const compact = count > 2;
+  return { compact, initialVisible: compact ? 4 : count, featureCap: compact ? 3 : 6 };
+};
+const sourceUrlKey = (url: string): string => {
+  if (!url) return "";
+  try {
+    const u = new URL(url, "https://placeholder.invalid");
+    for (const k of [...u.searchParams.keys()])
+      if (/^utm_|^fbclid$|^gclid$/i.test(k)) u.searchParams.delete(k);
+    const host = u.hostname === "placeholder.invalid" ? "" : u.hostname.toLowerCase();
+    return `${host}${u.pathname.replace(/\/+$/, "") || "/"}${u.search}`.toLowerCase();
+  } catch { return url.trim().toLowerCase().replace(/\/+$/, ""); }
+};
+export const dedupeSources = (sources: ChatSource[]): ChatSource[] => {
+  const seenUrls = new Set<string>(); const seenTitles = new Set<string>();
+  const out: ChatSource[] = [];
+  for (const src of sources || []) {
+    if (!src || (!src.title && !src.url)) continue;
+    const url = safeCardUrl(src.url);
+    const title = String(src.title || "").trim();
+    if (!title && !url) continue;
+    const urlKey = sourceUrlKey(url), titleKey = normalizeDisplayText(title);
+    if ((urlKey && seenUrls.has(urlKey)) || (titleKey && seenTitles.has(titleKey))) continue;
+    if (urlKey) seenUrls.add(urlKey);
+    if (titleKey) seenTitles.add(titleKey);
+    out.push({ title, url });
+  }
+  return out;
+};
+export const SOURCES_SHOWN_MAX = 4;
+/** Sources repeating a shown card drop out; one remaining source is
+ *  obvious and hides; the rest cap at four with a +N remainder. */
+export const displaySources = (sources: ChatSource[], cards: MirrorCard[] = []):
+  { shown: ChatSource[]; extra: number; hidden: boolean } => {
+  const cardUrls = new Set<string>(); const cardNames = new Set<string>();
+  for (const c of cards || []) {
+    for (const u of [c.ctaUrl, c.demoUrl]) if (u) cardUrls.add(sourceUrlKey(u));
+    for (const n of [c.name, c.nameBn]) if (n) cardNames.add(normalizeDisplayText(n));
+  }
+  const kept = dedupeSources(sources).filter((src) =>
+    !(src.url && cardUrls.has(sourceUrlKey(src.url)))
+    && !cardNames.has(normalizeDisplayText(src.title)));
+  if (kept.length <= 1) return { shown: [], extra: 0, hidden: true };
+  return { shown: kept.slice(0, SOURCES_SHOWN_MAX),
+    extra: Math.max(0, kept.length - SOURCES_SHOWN_MAX), hidden: false };
+};
+const safeSources = (v: unknown): ChatSource[] => dedupeSources(
+  (Array.isArray(v) ? v : []).map((raw: any) => typeof raw === "string"
+    ? { title: safeCardUrl(raw) ? "" : raw.trim(), url: safeCardUrl(raw) }
+    : { title: String(raw?.title || raw?.name || raw?.label || "").trim(),
+        url: safeCardUrl(raw?.url || raw?.href || raw?.link) }));
+/** Reply script/language from a chat payload (backend replyScript:
+ *  en | bn | banglish; language spellings tolerated). Null = keep the
+ *  current chrome language instead of guessing. */
+export type ReplyScript = "en" | "bn" | "banglish";
+export const replyScriptOf = (data: any): ReplyScript | null => {
+  const d = data?.data ?? data ?? {};
+  const raw = String(d.replyScript ?? d.reply_script ?? d.script ?? "")
+    .trim().toLowerCase();
+  if (raw === "banglish" || raw === "roman" || raw === "bangla-roman") return "banglish";
+  if (raw === "bn" || raw.startsWith("bn-") || raw.includes("bangla")) return "bn";
+  if (raw === "en" || raw.startsWith("en-") || raw.includes("english")) return "en";
+  const lang = String(d.language ?? d.replyLanguage ?? d.lang ?? d.locale
+    ?? d.answering?.language ?? d.answering?.lang ?? "").trim().toLowerCase();
+  if (lang === "bn" || lang.startsWith("bn-") || lang.includes("bangla")) return "bn";
+  if (lang === "en" || lang.startsWith("en-") || lang.includes("english")) return "en";
+  return null;
+};
+/** Backend reply actions (lead/link/message) — menu items (id/label/
+ *  message, no type) are NOT parsed here; they keep their own row.
+ *  A lead_capture intent synthesises the same optional prompt. */
+export interface ReplyAction { kind: "lead" | "link" | "message"; label: string;
+  labelBn: string; prompt: string; promptBn: string; url: string;
+  message: string; interest: string }
+const LEAD_ACTION_WORDS = new Set(["lead", "lead-capture", "leadcapture",
+  "collect-lead", "request-contact", "contact", "lead-form", "capture-lead",
+  "ask-contact", "contact-form"]);
+export const replyActionsOf = (data: any): ReplyAction[] => {
+  const d = data?.data ?? data ?? {};
+  const str = (...vals: unknown[]) => {
+    for (const v of vals) if (typeof v === "string" && v.trim()) return v.trim();
+    return "";
+  };
+  const out: ReplyAction[] = [];
+  const push = (a: ReplyAction) => {
+    const key = [a.kind, normalizeDisplayText(a.label || a.labelBn), a.url,
+      normalizeDisplayText(a.message)].join("|");
+    if (!out.some((x) => [x.kind, normalizeDisplayText(x.label || x.labelBn),
+      x.url, normalizeDisplayText(x.message)].join("|") === key)) out.push(a);
+  };
+  for (const raw of Array.isArray(d.actions) ? d.actions : []) {
+    if (!raw || typeof raw !== "object") continue;
+    const word = str(raw.type, raw.kind, raw.action, raw.intent)
+      .toLowerCase().replace(/[\s_]+/g, "-");
+    if (!word) continue; // tap-to-shop menu item — separate row
+    const label = str(raw.label, raw.labelEn, raw.title, raw.buttonLabel);
+    const labelBn = str(raw.labelBn, raw.label_bn, raw.titleBn);
+    const prompt = str(raw.prompt, raw.promptEn, raw.description);
+    const promptBn = str(raw.promptBn, raw.prompt_bn, raw.descriptionBn);
+    const interest = str(raw.interest, raw.topic, raw.subject);
+    if (LEAD_ACTION_WORDS.has(word))
+      push({ kind: "lead", label, labelBn, prompt: prompt || str(raw.message),
+        promptBn, url: "", message: "", interest });
+    else if (["open-url", "link", "url", "open-link"].includes(word)) {
+      const url = safeCardUrl(raw.url ?? raw.href ?? raw.link);
+      if (url && (label || labelBn))
+        push({ kind: "link", label, labelBn, prompt, promptBn, url, message: "", interest });
+    } else if (["quick-reply", "message", "query", "send-message", "send-query"].includes(word)) {
+      const message = str(raw.message, raw.query, raw.text, raw.value);
+      if (message) push({ kind: "message", label: label || message, labelBn,
+        prompt, promptBn, url: "", message, interest });
+    }
+  }
+  const flag = d.leadCapture ?? d.lead_capture ?? d.showLeadForm;
+  if (flag === true || (flag && typeof flag === "object")) {
+    const o = flag && typeof flag === "object" ? flag : {};
+    push({ kind: "lead", label: str(o.label, o.title), labelBn: str(o.labelBn, o.titleBn),
+      prompt: str(o.prompt, o.message, o.description),
+      promptBn: str(o.promptBn, o.messageBn), url: "", message: "",
+      interest: str(o.interest, o.topic) });
+  }
+  if (d.intent === "lead_capture")
+    push({ kind: "lead", label: "", labelBn: "", prompt: "", promptBn: "",
+      url: "", message: "", interest: "" });
+  return out.slice(0, 4);
+};
 interface MenuItem { id: string; label: string; message: string }
 /** Orbit/preset round: per-client preset line from public-config. */
 interface PresetLine { id: string; label: string; labelEn: string; labelBn: string;
@@ -141,6 +321,9 @@ const IconChat = () => (<svg width="26" height="26" viewBox="0 0 24 24" fill="no
 /** V5.2: a quoted earlier message (WhatsApp-style reply-to). */
 interface Quote { role: "user" | "assistant"; content: string }
 interface Msg { role: "user" | "assistant"; text: string; products?: ChatProduct[]; recommendations?: ChatProduct[]; sources?: ChatSource[]; checkoutUrl?: string; actions?: MenuItem[]; cards?: MirrorCard[];
+  /** Correction round: lead/link/message actions + reply script for
+   *  per-message chrome (sources/lead labels follow the reply). */
+  replyActions?: ReplyAction[]; script?: ReplyScript;
   /** V5.2: the listing behind this message has another page ("See more"). */
   hasMore?: boolean;
   /** V5.2: the quote this user message was sent as a reply to. */
@@ -236,7 +419,7 @@ const WIDGET_CSS = `
 .cb-orbit--unread .cb-orbit-ring { animation: cbOrbitSpin 3.5s linear infinite; border-color: rgba(220,0,80,.85); border-top-color: rgba(220,0,80,.15); }
 @keyframes cbOrbitSpin { from { transform: rotate(-18deg) scaleY(.92); } to { transform: rotate(342deg) scaleY(.92); } }
 @keyframes cbOrbitPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
-.cb-preset-row { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 10px; background: #fff; }
+.cb-preset-row { padding: 8px 12px 10px; background: #fff; } .cb-preset { flex: none; }
 .cb-preset { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #f3c2d4;
   background: linear-gradient(180deg,#fff,#fdf2f7); color: #5c092f; border-radius: 999px;
   padding: 6px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
@@ -244,7 +427,47 @@ const WIDGET_CSS = `
 .cb-preset:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(220,0,80,.18); }
 .cb-preset:active { transform: scale(.96); }
 .cb-preset:focus-visible { outline: 2px solid #dc0050; outline-offset: 2px; }
+/* Quick-message / preset / action rows: one scrollable line; on large
+   devices overflow gets prev/next buttons (small devices swipe). */
+.cb-scrollwrap { display: flex; align-items: center; gap: 4px; }
+.cb-scrollwrap > .cb-scrollrow { flex: 1; min-width: 0; }
+.cb-scrollnav { display: none; }
+@media (min-width: 768px) {
+  .cb-scrollnav { display: flex; flex: none; width: 28px; height: 28px; border-radius: 50%;
+    border: 1px solid #d8dee7; background: #fff; color: #374151; cursor: pointer;
+    align-items: center; justify-content: center; font-size: 15px; line-height: 1; padding: 0;
+    box-shadow: 0 2px 6px rgba(0,0,0,.08); }
+  .cb-scrollnav:hover:not(:disabled) { border-color: #dc0050; color: #dc0050; }
+  .cb-scrollnav:disabled { opacity: .35; cursor: default; box-shadow: none; }
+}
+/* WhatsApp-style voice recording bar: pulsing red dot, timer,
+   animated waveform, cancel / stop-and-send. */
+.cb-recbar { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0;
+  background: #fff1f2; border: 1px solid #fecdd3; border-radius: 999px; padding: 7px 12px; }
+.cb-recdot { flex: none; width: 11px; height: 11px; border-radius: 50%; background: #e11d48;
+  animation: cbRecPulse 1.1s ease-in-out infinite; }
+@keyframes cbRecPulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
+.cb-rectime { flex: none; font-size: 13px; font-weight: 700; color: #9f1239; font-variant-numeric: tabular-nums; }
+.cb-recwave { display: flex; align-items: center; gap: 2.5px; flex: 1; min-width: 0; overflow: hidden; height: 22px; }
+.cb-recwave i { flex: none; width: 3px; border-radius: 99px; background: #f43f5e; display: block;
+  animation: cbRecWave .9s ease-in-out infinite; }
+@keyframes cbRecWave { 0%,100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
+.cb-recbtn { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 1px solid #d8dee7;
+  background: #fff; color: #374151; cursor: pointer; display: flex; align-items: center;
+  justify-content: center; font-size: 15px; padding: 0; }
+.cb-recbtn.send { border: none; color: #fff; box-shadow: 0 4px 12px rgba(0,0,0,.2); }
+/* Very small language switch in the chat footer (not on the voice
+   button): one tiny pill showing the language it switches TO. */
+.cb-langswitch { flex: none; border: 1px solid #e5e7eb; background: #fff; color: #6b7280;
+  border-radius: 999px; padding: 1px 8px; font-size: 10px; font-weight: 700; line-height: 1.7;
+  cursor: pointer; }
+.cb-langswitch:hover { border-color: #dc0050; color: #dc0050; }
+.cb-sources { font-size: 11px; color: #9ca3af; margin-top: 5px; line-height: 1.5; }
+.cb-sources a { color: #6b7280; text-decoration: underline; text-underline-offset: 2px; }
+.cb-leadprompt { margin-top: 8px; border: 1px solid #f3c2d4; background: #fdf2f7;
+  border-radius: 14px; padding: 10px 12px; max-width: 92%; }
 @media (prefers-reduced-motion: reduce) {
+  .cb-recdot, .cb-recwave i { animation: none !important; }
   .cb-orbit, .cb-orbit-ring, .cb-orbit-core, .cb-preset { animation: none !important; transition: none !important; }
   .cb-orbit:hover, .cb-orbit:active, .cb-preset:hover, .cb-preset:active { transform: none; }
 }
@@ -300,9 +523,48 @@ const s: Record<string, React.CSSProperties> = {
   inputRow: { display: "flex", gap: 6, padding: "8px 10px 10px", borderTop: "1px solid #edf0f4", background: "#fff", alignItems: "center", flexShrink: 0 },
   input: { flex: "1 1 90px", border: "1px solid #d8dee7", borderRadius: 999, padding: "10px 14px", fontSize: 16, outline: "none", minWidth: 0, background: "#f8fafc" },   // 16px: iOS Safari zooms the page on focus below that
   iconBtn: { background: "#eef2f7", border: "1px solid #cfd6df", color: "#1f2937", width: 38, height: 38, borderRadius: "50%", cursor: "pointer", fontSize: 16, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: 0 },
-  langBadge: { position: "absolute", right: -3, bottom: -3, minWidth: 18, height: 16, borderRadius: 8, border: "1px solid #cfd6df", background: "#fff", color: "#374151", fontSize: 9, fontWeight: 700, lineHeight: "14px", padding: "0 3px", cursor: "pointer" },
   send: { color: "#fff", border: "none", borderRadius: "50%", width: 40, height: 40, cursor: "pointer", fontSize: 16, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 4px 12px rgba(0,0,0,.20)" },
 };
+
+/** One-line scrollable row (quick messages / presets / actions) with
+ *  prev/next overflow buttons on large devices; swipe on small. */
+function ScrollRow({ children, style, label }: {
+  children: React.ReactNode; style?: React.CSSProperties; label?: string;
+}) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [canPrev, setCanPrev] = useState(false);
+  const [canNext, setCanNext] = useState(false);
+  const sync = () => {
+    const el = rowRef.current; if (!el) return;
+    setCanPrev(el.scrollLeft > 4);
+    setCanNext(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  };
+  useEffect(() => {
+    sync();
+    const el = rowRef.current; if (!el) return;
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", sync);
+    return () => { ro?.disconnect(); window.removeEventListener("resize", sync); };
+  }, [children]);
+  const page = (dir: -1 | 1) => {
+    const el = rowRef.current; if (!el) return;
+    el.scrollBy({ left: dir * Math.max(140, el.clientWidth * 0.7), behavior: "smooth" });
+  };
+  const overflow = canPrev || canNext;
+  return (
+    <div className="cb-scrollwrap" style={style}>
+      {overflow ? <button type="button" className="cb-scrollnav" disabled={!canPrev}
+        aria-label={label ? `Previous ${label}` : "Previous"} onClick={() => page(-1)}>‹</button> : null}
+      <div ref={rowRef} className="cb-scrollrow" onScroll={sync}
+        style={{ display: "flex", flexWrap: "nowrap", overflowX: "auto", gap: 6, alignItems: "center" }}>
+        {children}
+      </div>
+      {overflow ? <button type="button" className="cb-scrollnav" disabled={!canNext}
+        aria-label={label ? `Next ${label}` : "Next"} onClick={() => page(1)}>›</button> : null}
+    </div>
+  );
+}
 
 export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJwt: shopJwtProp, show, title, greeting, primaryColor, defaultLanguage }: {
   clientKey?: string; apiUrl?: string;
@@ -321,8 +583,16 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   const effTitle = title || serverCfg.title || "Chat with us";
   const effColor = primaryColor || serverCfg.primaryColor || "#111827";
   const propLang = normaliseWidgetLanguage(defaultLanguage);
-  const effLang = propLang || normaliseWidgetLanguage(serverCfg.defaultLanguage);
-  const effGreeting = greeting || serverCfg.greeting || (effLang === "bn" ? "হ্যালো! পণ্য, শিপিং, ট্র্যাকিং বা কোনো পণ্য কী কাজে লাগে — আমাকে জিজ্ঞেস করুন।" : "Hi! Ask me about products, shipping, tracking, or what a product is good for.");
+  /* Footer language switch (visitor's own choice) wins for sending;
+     reply script drives the chrome labels per answer. */
+  const [manualLang, setManualLang] = useState<"" | "en" | "bn">("");
+  const effLang = manualLang || propLang || normaliseWidgetLanguage(serverCfg.defaultLanguage);
+  const [chatScript, setChatScript] = useState<ReplyScript | null>(null);
+  const chromeScript: ReplyScript = chatScript || (effLang === "bn" ? "bn" : "en");
+  const bnChrome = chromeScript === "bn";
+  const t3 = (en: string, bn: string, roman: string) =>
+    chromeScript === "bn" ? bn : chromeScript === "banglish" ? roman : en;
+  const effGreeting = greeting || serverCfg.greeting || (effLang === "bn" ? "হ্যালো! আমাদের পণ্য, সেবা, প্যাকেজ বা মূল্য সম্পর্কে জিজ্ঞেস করুন।" : "Hi! Ask me about our products, services, packages or pricing.");
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [quick, setQuick] = useState<string[]>([]);
   const [text, setText] = useState("");
@@ -349,6 +619,9 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   const [lastActions, setLastActions] = useState<MenuItem[]>([]);
   // V5.2: WhatsApp-style reply-to — the message the NEXT send quotes.
   const [replyTo, setReplyTo] = useState<Quote | null>(null);
+  const [expandedCards, setExpandedCards] = useState<Record<number, boolean>>({});
+  const [dismissedLead, setDismissedLead] = useState<Record<number, boolean>>({});
+  const inputRef = useRef<HTMLInputElement>(null);
   // V5.3: the VISUAL viewport (shrinks when the on-screen keyboard opens). On phones the panel fills it, so the input
   // row — and the attach button in it — is always pinned above the keyboard instead of being squeezed out.
   const [vp, setVp] = useState({ w: 1024, h: 800, top: 0 });
@@ -369,6 +642,18 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   // for voice input until the visitor toggles the badge themselves.
   useEffect(() => { if (!voiceLangTouched.current && effLang) setVoiceLang(effLang === "bn" ? "bn-BD" : "en-US"); }, [effLang]);
   const [listening, setListening] = useState(false);
+  const [recSeconds, setRecSeconds] = useState(0);
+  const [interim, setInterim] = useState("");
+  const [voiceNote, setVoiceNote] = useState("");
+  const recRef = useRef<any>(null);
+  const recCancelled = useRef(false);
+  const recTranscript = useRef("");
+  useEffect(() => {
+    if (!listening) return;
+    setRecSeconds(0);
+    const t = setInterval(() => setRecSeconds((v) => v + 1), 1000);
+    return () => clearInterval(t);
+  }, [listening]);
   const voiceSupported = typeof window !== "undefined" && !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
   const fileRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -419,6 +704,9 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
           role: m.role === "user" ? "user" : "assistant",
           text: String(m.content || m.text || ""),
           cards: safeCards(m.cards),
+          sources: safeSources(m.sources),
+          replyActions: replyActionsOf(m),
+          script: replyScriptOf(m) || undefined,
           quote: m.quote && typeof m.quote.content === "string" ? m.quote : undefined,
         }))));
       })
@@ -455,6 +743,15 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     }
   };
 
+  /* Correction round: every reply path (stream meta/done, fallback,
+     shopping action, photo, history) runs the same display guards and
+     chrome-language update — no path renders raw sources/cards. */
+  const noteReplyScript = (data: any) => {
+    const script = replyScriptOf(data);
+    if (script) setChatScript(script);
+    return script || undefined;
+  };
+
   async function send(message: string, chipAction?: ChipAction, presetId?: string) {
     const m = message.trim(); if (!m || busy) return;
     interactedRef.current = true;
@@ -487,15 +784,18 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
           if (event === "meta") { gotMeta = true; setSessionId(data.sessionId); if (data.quickReplies) setQuick(data.quickReplies);
             // V4.4: keep the reply's tap-to-shop actions (dropped before V4.4).
             if (Array.isArray(data.actions)) setLastActions(data.actions);
-            patchLast((msg) => ({ ...msg, products: data.products, recommendations: data.recommendations, sources: data.sources, cards: safeCards(data.cards), hasMore: !!data.hasMore, actions: Array.isArray(data.actions) ? data.actions : msg.actions })); }
+            const script = noteReplyScript(data);
+            patchLast((msg) => ({ ...msg, products: data.products, recommendations: data.recommendations, sources: safeSources(data.sources), cards: safeCards(data.cards), hasMore: !!data.hasMore, replyActions: replyActionsOf(data), script: script || msg.script, actions: Array.isArray(data.actions) ? data.actions.filter((a: any) => a && !a.type && !a.kind) : msg.actions })); }
           if (event === "token") patchLast((msg) => ({ ...msg, text: msg.text + data.text }));
           // V4.8: the final event carries the COMPLETE reply — reconcile so a streamed text can never end up truncated or garbled.
-          if (event === "done" && typeof data.reply === "string") patchLast((msg) => ({ ...msg, text: data.reply,
+          if (event === "done" && typeof data.reply === "string") { noteReplyScript(data); patchLast((msg) => ({ ...msg, text: data.reply,
             cards: Array.isArray(data.cards) && data.cards.length ? safeCards(data.cards) : msg.cards,
             products: Array.isArray(data.products) && data.products.length ? data.products : msg.products,
             recommendations: Array.isArray(data.recommendations) && data.recommendations.length ? data.recommendations : msg.recommendations,
-            sources: Array.isArray(data.sources) && data.sources.length ? data.sources : msg.sources,
-            hasMore: typeof data.hasMore === "boolean" ? data.hasMore : msg.hasMore }));
+            sources: Array.isArray(data.sources) && data.sources.length ? safeSources(data.sources) : msg.sources,
+            replyActions: replyActionsOf(data).length ? replyActionsOf(data) : msg.replyActions,
+            script: replyScriptOf(data) || msg.script,
+            hasMore: typeof data.hasMore === "boolean" ? data.hasMore : msg.hasMore })); }
         }
       }
     } catch {
@@ -512,7 +812,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
         // V4.2: on an error body (e.g. licence 403) show the server's own
         // message + fix instruction in the chat, not a generic failure.
         const errText = !r.ok && j?.message ? (j.fix ? `${j.message} ${j.fix}` : j.message) : null;
-        patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: j?.data?.sources, cards: safeCards(j?.data?.cards), hasMore: !!j?.data?.hasMore, actions: Array.isArray(j?.data?.actions) ? j.data.actions : undefined }));
+        patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: safeSources(j?.data?.sources), cards: safeCards(j?.data?.cards), hasMore: !!j?.data?.hasMore, replyActions: replyActionsOf(j?.data), script: noteReplyScript(j?.data), actions: Array.isArray(j?.data?.actions) ? j.data.actions.filter((a: any) => a && !a.type && !a.kind) : undefined }));
       } catch { patchLast(() => ({ role: "assistant", text: "Sorry, I could not reach the chat service. Please try again." })); }
     } finally { setBusy(false); }
   }
@@ -542,7 +842,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       if (Array.isArray(j?.data?.actions)) setLastActions(j.data.actions);
       // V4.2: surface server error message + fix (e.g. licence 403) in chat.
       const errText = !r.ok && j?.message ? (j.fix ? `${j.message} ${j.fix}` : j.message) : null;
-      patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: j?.data?.sources, cards: safeCards(j?.data?.cards), hasMore: !!j?.data?.hasMore, checkoutUrl: j?.data?.cart?.checkoutUrl, actions: Array.isArray(j?.data?.actions) ? j.data.actions : undefined }));
+      patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: safeSources(j?.data?.sources), cards: safeCards(j?.data?.cards), hasMore: !!j?.data?.hasMore, replyActions: replyActionsOf(j?.data), script: noteReplyScript(j?.data), checkoutUrl: j?.data?.cart?.checkoutUrl, actions: Array.isArray(j?.data?.actions) ? j.data.actions.filter((a: any) => a && !a.type && !a.kind) : undefined }));
     } catch { patchLast(() => ({ role: "assistant", text: "Sorry, I could not reach the chat service. Please try again." })); }
     finally { setBusy(false); }
   }
@@ -560,18 +860,64 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     } catch { setMsgs((prev) => [...prev, { role: "assistant", text: "Sorry, I could not save that stock alert." }]); }
   }
 
-  // V3 voice input: mic fills and sends the message via SpeechRecognition.
+  // Voice input (WhatsApp-style recording bar): tap mic -> recording
+  // bar with pulsing dot, timer and waveform; ✕ cancels and discards,
+  // ✓ stops and sends. Interim words show live in the bar. Browser
+  // Web Speech API only — audio is never uploaded or stored.
   function startVoice() {
     const Ctor = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!Ctor || listening) return;
+    if (listening) return;
+    if (!Ctor) {
+      setVoiceNote(t3("Voice input is not supported in this browser — please type your message.",
+        "এই ব্রাউজারে ভয়েস ইনপুট চলবে না — অনুগ্রহ করে লিখে পাঠান।",
+        "Ei browser e voice input cholbe na — likhe pathan."));
+      return;
+    }
+    setVoiceNote("");
     const rec = new Ctor();
-    rec.lang = voiceLang; rec.interimResults = false; rec.maxAlternatives = 1;
-    rec.onresult = (e: any) => { const transcript = e?.results?.[0]?.[0]?.transcript || ""; setListening(false); if (transcript) send(transcript); };
-    rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
+    recRef.current = rec;
+    recCancelled.current = false;
+    recTranscript.current = "";
+    setInterim("");
+    rec.lang = voiceLang; rec.interimResults = true; rec.continuous = true;
+    rec.onresult = (e: any) => {
+      let finalText = ""; let interimText = "";
+      for (let i = 0; i < e.results.length; i++) {
+        const t = e.results[i][0]?.transcript || "";
+        if (e.results[i].isFinal) finalText += t; else interimText += t;
+      }
+      recTranscript.current = finalText.trim();
+      setInterim((finalText + interimText).trim());
+    };
+    rec.onerror = (e: any) => { setListening(false); setInterim("");
+      if (e?.error === "not-allowed" || e?.error === "service-not-allowed")
+        setVoiceNote(t3("Microphone permission was denied — allow it in the browser, or type instead.",
+          "মাইক্রোফোনের অনুমতি পাওয়া যায়নি — ব্রাউজারে অনুমতি দিন, অথবা লিখে পাঠান।",
+          "Microphone er onumoti paowa jayni — browser e onumoti din, othoba likhe pathan."));
+      else if (e?.error !== "aborted" && !recCancelled.current)
+        setVoiceNote(t3("Voice could not be heard — try again, or type instead.",
+          "ভয়েস শোনা যায়নি — আবার চেষ্টা করুন, অথবা লিখে পাঠান।",
+          "Voice shona jayni — abar chesta korun, othoba likhe pathan.")); };
+    rec.onend = () => {
+      setListening(false); setInterim("");
+      const t = recTranscript.current.trim();
+      recTranscript.current = "";
+      if (!recCancelled.current && t) send(t);
+    };
     setListening(true);
     try { rec.start(); } catch { setListening(false); }
   }
+  const cancelVoice = () => {
+    recCancelled.current = true;
+    recTranscript.current = "";
+    try { recRef.current?.abort?.() ?? recRef.current?.stop?.(); } catch { /* already stopped */ }
+    setListening(false); setInterim("");
+  };
+  const finishVoice = () => {
+    recCancelled.current = false;
+    if (!recTranscript.current && interim.trim()) recTranscript.current = interim.trim();
+    try { recRef.current?.stop?.(); } catch { setListening(false); }
+  };
 
   // V2 picture search: posts the file to /chat/image-search. The file is kept
   // only temporarily by the service (auto-delete, metadata-only in the DB).
@@ -594,10 +940,11 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       if (Array.isArray(j?.data?.actions)) setLastActions(j.data.actions);
       const errText = !r.ok && j?.message ? (j.fix ? `${j.message} ${j.fix}` : j.message) : null;
       patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || j?.message || "Sorry, I could not read that picture.",
-        products: j?.data?.products, recommendations: j?.data?.recommendations, sources: j?.data?.sources,
+        products: j?.data?.products, recommendations: j?.data?.recommendations, sources: safeSources(j?.data?.sources),
         cards: safeCards(j?.data?.cards), hasMore: !!j?.data?.hasMore,
+        replyActions: replyActionsOf(j?.data), script: noteReplyScript(j?.data),
         checkoutUrl: j?.data?.cart?.checkoutUrl,
-        actions: Array.isArray(j?.data?.actions) ? j.data.actions : undefined }));
+        actions: Array.isArray(j?.data?.actions) ? j.data.actions.filter((a: any) => a && !a.type && !a.kind) : undefined }));
     } catch { patchLast(() => ({ role: "assistant", text: "Sorry, the picture upload failed. Please try again." })); }
     finally { setBusy(false); }
   }
@@ -663,9 +1010,9 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
 
   const renderCard = (p: ChatProduct, imgSize: number) => (
     <div key={p.id || p.name} style={s.card}>
-      {p.image ? <img src={p.image} alt={p.name} width={imgSize} height={imgSize} style={{ borderRadius: 10, objectFit: "cover", cursor: "pointer" }} title={effLang === "bn" ? "বিবরণ দেখুন" : "See details"} onClick={() => sendAction({ type: "product_details", productId: p.id }, effLang === "bn" ? `${p.name} সম্পর্কে বলুন` : `Tell me about ${p.name}`)} /> : null}
+      {p.image ? <img src={p.image} alt={p.name} width={imgSize} height={imgSize} style={{ borderRadius: 10, objectFit: "cover", cursor: "pointer" }} title={bnChrome ? "বিবরণ দেখুন" : "See details"} onClick={() => sendAction({ type: "product_details", productId: p.id }, bnChrome ? `${p.name} সম্পর্কে বলুন` : `Tell me about ${p.name}`)} /> : null}
       <div style={{ fontSize: 13, minWidth: 0 }}>
-        <div style={{ fontWeight: 600, color: "#111827", cursor: "pointer" }} title={effLang === "bn" ? "বিবরণ দেখুন" : "See details"} onClick={() => sendAction({ type: "product_details", productId: p.id }, effLang === "bn" ? `${p.name} সম্পর্কে বলুন` : `Tell me about ${p.name}`)}>{p.name}</div>
+        <div style={{ fontWeight: 600, color: "#111827", cursor: "pointer" }} title={bnChrome ? "বিবরণ দেখুন" : "See details"} onClick={() => sendAction({ type: "product_details", productId: p.id }, bnChrome ? `${p.name} সম্পর্কে বলুন` : `Tell me about ${p.name}`)}>{p.name}</div>
         {p.variants?.[0]?.label ? <div style={{ color: "#6b7280", fontSize: 12 }}>{p.variants[0].label}</div> : null}
         <div>
           {p.price !== undefined ? <span style={s.price}>{p.price}</span> : null}
@@ -682,24 +1029,28 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     </div>
   );
 
-  const bn = effLang === "bn";
+  const bn = bnChrome;
   const taka = (n: number) => `৳${Math.round(n).toLocaleString("en-IN")}`
     .replace(/[0-9]/g, (d) => (bn ? "০১২৩৪৫৬৭৮৯"[Number(d)] : d));
-  const renderMirrorCard = (c: MirrorCard, i: number) => {
+  const renderMirrorCard = (c: MirrorCard, i: number, compact = false, featureCap = 6) => {
     const name = (bn ? c.nameBn || c.name : c.name || c.nameBn) || "";
-    const tag = bn ? c.taglineBn || c.tagline : c.tagline || c.taglineBn;
-    const feats = (bn && c.featuresBn?.length ? c.featuresBn : c.features || []).slice(0, 6);
+    const rawTag = bn ? c.taglineBn || c.tagline : c.tagline || c.taglineBn;
+    const tag = rawTag && !sameDisplayText(rawTag, name)
+      && !sameDisplayText(rawTag, c.name) && !sameDisplayText(rawTag, c.nameBn) ? rawTag : "";
+    const feats = (bn && c.featuresBn?.length ? c.featuresBn : c.features || []).slice(0, featureCap);
     const plan = /SUBSCRIPTION|MONTHLY/i.test(String(c.planType || ""))
       ? (bn ? "/মাস" : "/month")
       : /ONE.?TIME/i.test(String(c.planType || "")) ? (bn ? " এককালীন" : " one-time") : "";
     const priceText = c.price !== null && c.price !== undefined && Number.isFinite(Number(c.price))
       ? `${taka(Number(c.price))}${plan}` : (bn ? c.priceLabelBn : c.priceLabel) || "";
     return (
-      <article key={c.id || `${name}-${i}`} style={s.mirrorCard} aria-label={name}>
-        {c.image ? <img src={c.image} alt={name} loading="lazy" style={s.mirrorImg}
+      <article key={c.id || `${name}-${i}`} style={compact
+          ? { ...s.mirrorCard, display: "flex", alignItems: "stretch" } : s.mirrorCard} aria-label={name}>
+        {c.image ? <img src={c.image} alt={name} loading="lazy" style={compact
+            ? { ...s.mirrorImg, width: 64, height: "auto", minHeight: 64, flexShrink: 0 } : s.mirrorImg}
           onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} /> : null}
-        <div style={s.mirrorBody}>
-          <div style={s.mirrorName}>{name}
+        <div style={compact ? { ...s.mirrorBody, padding: "8px 10px", minWidth: 0 } : s.mirrorBody}>
+          <div style={compact ? { ...s.mirrorName, fontSize: 12.5 } : s.mirrorName}>{name}
             {c.highlighted ? <span style={s.badgeIn}>{bn ? "জনপ্রিয়" : "Popular"}</span> : null}</div>
           {tag ? <div style={s.mirrorTag}>{tag}</div> : null}
           {priceText ? <div style={{ marginTop: 4 }}><span style={s.price}>{priceText}</span>
@@ -747,7 +1098,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
             <div style={s.avatar}>💬</div>
             <div style={{ minWidth: 0 }}>
               <div style={s.headerTitle}>{effTitle}</div>
-              <div style={s.headerSub}><span style={s.dot} />{effLang === "bn" ? "অনলাইন · সাধারণত সঙ্গে সঙ্গে উত্তর দেয়" : "Online · typically replies instantly"}</div>
+              <div style={s.headerSub}><span style={s.dot} />{bnChrome ? "অনলাইন · সাধারণত সঙ্গে সঙ্গে উত্তর দেয়" : "Online · typically replies instantly"}</div>
             </div>
             <button type="button" aria-label="Close chat" style={s.closeBtn} onClick={togglePanel}>×</button>
           </div>
@@ -759,7 +1110,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                   onTouchStart={onMsgTouchStart(msg)} onTouchMove={onMsgTouchMove} onTouchEnd={onMsgTouchEnd(msg)}>
                   <div style={{ ...(msg.role === "user" ? { ...s.user, background: effColor } : s.bot), alignSelf: "auto", maxWidth: "100%" }}>
                     {msg.quote ? (
-                      <div style={msg.role === "user" ? s.quoteInBubble : s.quoteInBubbleBot} title={msg.quote.content}>↪ {msg.quote.role === "assistant" ? effTitle : (effLang === "bn" ? "আপনি" : "You")}: {msg.quote.content}</div>
+                      <div style={msg.role === "user" ? s.quoteInBubble : s.quoteInBubbleBot} title={msg.quote.content}>↪ {msg.quote.role === "assistant" ? effTitle : (bnChrome ? "আপনি" : "You")}: {msg.quote.content}</div>
                     ) : null}
                     {msg.text ? msg.text : (busy && i === msgs.length - 1 ? (
                       <span aria-label="Typing" style={{ display: "inline-flex", gap: 4, padding: "2px 0" }}>
@@ -769,73 +1120,163 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                   </div>
                   {msg.text ? (
                     <button type="button" className="cb-replybtn" style={{ ...s.replyBtn, ...(msg.role === "user" ? { left: -10 } : { right: -10 }) }}
-                      aria-label={effLang === "bn" ? "এই মেসেজের উত্তরে লিখুন" : "Reply to this message"} title={effLang === "bn" ? "উত্তর দিন" : "Reply"}
+                      aria-label={bnChrome ? "এই মেসেজের উত্তরে লিখুন" : "Reply to this message"} title={bnChrome ? "উত্তর দিন" : "Reply"}
                       onClick={() => startReply(msg)}>↩</button>
                   ) : null}
                 </div>
-                {msg.cards?.map((c, j) => renderMirrorCard(c, j))}
+                {msg.cards?.length ? (() => {
+                  const layout = cardLayout(msg.cards.length);
+                  const shown = expandedCards[i] ? msg.cards : msg.cards.slice(0, layout.initialVisible);
+                  const hiddenCount = msg.cards.length - shown.length;
+                  return (<>
+                    {shown.map((c, j) => renderMirrorCard(c, j, layout.compact, layout.featureCap))}
+                    {(hiddenCount > 0 || expandedCards[i]) && msg.cards.length > layout.initialVisible ? (
+                      <button type="button" style={s.seeMore} aria-expanded={!!expandedCards[i]}
+                        onClick={() => setExpandedCards((x) => ({ ...x, [i]: !x[i] }))}>
+                        {expandedCards[i]
+                          ? t3("Show fewer", "কম দেখুন", "Kom dekhun")
+                          : t3(`Show ${hiddenCount} more`, `আরও ${hiddenCount}টি দেখুন`, `Aro ${hiddenCount}ti dekhun`)}
+                      </button>) : null}
+                  </>);
+                })() : null}
                 {msg.products?.map((p) => renderCard(p, 56))}
                 {msg.recommendations?.length ? (
                   <div style={{ fontSize: 12.5, marginTop: 8, fontWeight: 600, color: "#374151" }}>You may also like:
                     {msg.recommendations.map((p) => renderCard(p, 48))}
                   </div>
                 ) : null}
-                {msg.sources?.length ? (
-                  <div style={{ fontSize: 12, marginTop: 4 }}>Sources: {msg.sources.map((src, j) => (
-                    <span key={j}> {safeCardUrl(src.url) ? <a href={safeCardUrl(src.url)} target="_blank" rel="noopener noreferrer">{src.title || src.url}</a> : (src.title || "")}</span>))}</div>
-                ) : null}
+                {msg.sources?.length ? (() => {
+                  const disp = displaySources(msg.sources, msg.cards || []);
+                  if (disp.hidden) return null;
+                  return (
+                    <div className="cb-sources">{t3("Sources:", "সূত্র:", "Sutra:")} {disp.shown.map((src, j) => (
+                      <span key={j}> {src.url ? <a href={src.url} target="_blank" rel="noopener noreferrer">{src.title || src.url}</a> : src.title}{j < disp.shown.length - 1 ? " ·" : ""}</span>))}
+                      {disp.extra > 0 ? <span> {t3(`+${disp.extra} more`, `আরও ${disp.extra}টি`, `aro ${disp.extra}ti`)}</span> : null}
+                    </div>);
+                })() : null}
+                {msg.replyActions?.filter((a) => a.kind !== "lead").length ? (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                    {msg.replyActions.filter((a) => a.kind !== "lead").map((a, j) => a.kind === "link"
+                      ? <a key={j} href={a.url} target="_blank" rel="noopener noreferrer" style={{ ...s.action, textDecoration: "none" }}>{bn ? a.labelBn || a.label : a.label || a.labelBn}</a>
+                      : <button key={j} type="button" style={s.action} disabled={busy} onClick={() => send(a.message)}>{bn ? a.labelBn || a.label : a.label || a.labelBn}</button>)}
+                  </div>) : null}
+                {(() => {
+                  const leadAct = msg.replyActions?.find((a) => a.kind === "lead");
+                  if (!leadAct || dismissedLead[i] || i !== msgs.length - 1) return null;
+                  const prompt = (bn ? leadAct.promptBn || leadAct.prompt : leadAct.prompt || leadAct.promptBn)
+                    || t3("Leave your name and phone number and we will contact you. Fully optional.",
+                          "নাম ও ফোন নম্বর রেখে যান — আমরা যোগাযোগ করব। সম্পূর্ণ ঐচ্ছিক।",
+                          "Naam o phone number rekhe jan — amra jogajog korbo. Sampurno oicchik.");
+                  return (
+                    <div className="cb-leadprompt">
+                      <div style={{ fontSize: 12.5, color: "#374151", lineHeight: 1.5 }}>{prompt}</div>
+                      <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+                        <button type="button" style={{ ...s.addCart, background: effColor, marginTop: 0 }}
+                          onClick={() => { inputRef.current?.focus(); }}>
+                          {(bn ? leadAct.labelBn || leadAct.label : leadAct.label || leadAct.labelBn)
+                            || t3("Leave name & phone", "নাম ও ফোন দিন", "Naam o phone din")}</button>
+                        <button type="button" style={{ ...s.notify, marginTop: 0, marginLeft: 0 }}
+                          onClick={() => setDismissedLead((x) => ({ ...x, [i]: true }))}>
+                          {t3("Not now", "এখন নয়", "Ekhon noy")}</button>
+                      </div>
+                    </div>);
+                })()}
                 {msg.checkoutUrl ? (
                   <a href={msg.checkoutUrl} style={{ ...s.checkout, background: effColor }}>Go to checkout →</a>
                 ) : null}
                 {msg.hasMore && i === msgs.length - 1 ? (
-                  <button type="button" style={s.seeMore} disabled={busy} onClick={() => sendAction({ type: "see_more" }, effLang === "bn" ? "আরো দেখুন" : "See more")}>{effLang === "bn" ? "আরো দেখুন ↓" : "See more ↓"}</button>
+                  <button type="button" style={s.seeMore} disabled={busy} onClick={() => sendAction({ type: "see_more" }, bnChrome ? "আরো দেখুন" : "See more")}>{bnChrome ? "আরো দেখুন ↓" : "See more ↓"}</button>
                 ) : null}
               </div>
             ))}
           </div>
           {!(atChatStart && presetLines.length > 0) && rowActions.length > 0 ? (
-            <div style={s.actionRow} className="cb-scrollrow">
-              {visibleActions.map((item) => <button key={item.id || item.label} style={s.action} onClick={() => send(item.message || item.label, MENU_ACTION_BY_ID[item.id] || CHIP_ACTION_BY_LABEL[item.message || item.label])}>{item.label}</button>)}
-              {hasMoreActions ? (
-                <button type="button" style={s.moreBtn} onClick={() => setActionsExpanded((v) => !v)}>{actionsExpanded ? (effLang === "bn" ? "কম দেখুন" : "Less") : `⋯ ${effLang === "bn" ? "আরও" : "More"}`}</button>
-              ) : null}
+            <div style={{ ...s.actionRow, overflowX: "visible" }}>
+              <ScrollRow label={t3("actions", "অ্যাকশন", "actions")} style={{ flex: 1, minWidth: 0 }}>
+                {visibleActions.map((item) => <button key={item.id || item.label} style={s.action} onClick={() => send(item.message || item.label, MENU_ACTION_BY_ID[item.id] || CHIP_ACTION_BY_LABEL[item.message || item.label])}>{item.label}</button>)}
+                {hasMoreActions ? (
+                  <button type="button" style={s.moreBtn} onClick={() => setActionsExpanded((v) => !v)}>{actionsExpanded ? (bnChrome ? "কম দেখুন" : "Less") : `⋯ ${bnChrome ? "আরও" : "More"}`}</button>
+                ) : null}
+              </ScrollRow>
             </div>
           ) : null}
           {atChatStart && presetLines.length > 0 ? (
-            <div className="cb-preset-row" aria-label={effLang === "bn" ? "দ্রুত প্রশ্ন" : "Quick questions"}>
-              {presetLines.map((l) => (
-                <button key={l.id} type="button" className="cb-preset" disabled={busy} onClick={() => tapPreset(l)}>
-                  <PresetIcon name={l.icon} />{effLang === "bn" ? (l.labelBn || l.label) : (l.labelEn || l.label)}
-                </button>
-              ))}
+            <div className="cb-preset-row" aria-label={bnChrome ? "দ্রুত প্রশ্ন" : "Quick questions"}>
+              <ScrollRow label={t3("quick messages", "দ্রুত প্রশ্ন", "quick messages")}>
+                {presetLines.map((l) => (
+                  <button key={l.id} type="button" className="cb-preset" disabled={busy} onClick={() => tapPreset(l)}>
+                    <PresetIcon name={l.icon} />{bnChrome ? (l.labelBn || l.label) : (l.labelEn || l.label)}
+                  </button>
+                ))}
+              </ScrollRow>
             </div>
           ) : quick.length > 0 ? (
-            <div style={s.quickRow} className="cb-scrollrow">{quick.map((q) => <button key={q} style={s.quick} onClick={() => send(q, CHIP_ACTION_BY_LABEL[q])}>{q}</button>)}</div>
+            <div style={{ ...s.quickRow, overflowX: "visible" }}>
+              <ScrollRow label={t3("quick messages", "দ্রুত প্রশ্ন", "quick messages")} style={{ flex: 1, minWidth: 0 }}>
+                {quick.map((q) => <button key={q} style={s.quick} onClick={() => send(q, CHIP_ACTION_BY_LABEL[q])}>{q}</button>)}
+              </ScrollRow>
+            </div>
           ) : null}
           {replyTo ? (
             <div style={s.quoteBar}>
               <span aria-hidden="true">↪</span>
-              <span style={s.quoteBarText} title={replyTo.content}>{effLang === "bn" ? "উত্তরে" : "Replying to"} {replyTo.role === "assistant" ? effTitle : (effLang === "bn" ? "আপনি" : "You")}: {replyTo.content}</span>
-              <button type="button" style={s.quoteCancel} aria-label={effLang === "bn" ? "উত্তর বাতিল করুন" : "Cancel reply"} onClick={() => setReplyTo(null)}>✕</button>
+              <span style={s.quoteBarText} title={replyTo.content}>{bnChrome ? "উত্তরে" : "Replying to"} {replyTo.role === "assistant" ? effTitle : (bnChrome ? "আপনি" : "You")}: {replyTo.content}</span>
+              <button type="button" style={s.quoteCancel} aria-label={bnChrome ? "উত্তর বাতিল করুন" : "Cancel reply"} onClick={() => setReplyTo(null)}>✕</button>
             </div>
+          ) : null}
+          {voiceNote && !listening ? (
+            <div role="status" style={{ padding: "8px 14px 0", fontSize: 12, fontWeight: 600, color: "#5c092f", background: "#fff" }}>{voiceNote}</div>
           ) : null}
           <form style={s.inputRow} onSubmit={(e) => { e.preventDefault(); send(text); }}>
             {imageEnabled ? (<>
               <input ref={fileRef} type="file" accept="image/*" style={{ display: "none" }}
                 onChange={(e) => { const f = e.target.files?.[0]; if (f) sendImage(f); e.target.value = ""; }} />
-              <button style={s.iconBtn} type="button" aria-label="Search by picture" title={effLang === "bn" ? "ছবি দিয়ে খুঁজুন" : "Search by picture"} onClick={() => fileRef.current?.click()} disabled={busy}><IconClip /></button>
+              <button style={s.iconBtn} type="button" aria-label="Search by picture" title={bnChrome ? "ছবি দিয়ে খুঁজুন" : "Search by picture"} onClick={() => fileRef.current?.click()} disabled={busy}><IconClip /></button>
             </>) : null}
-            <input style={s.input} disabled={readOnly} value={text} onChange={(e) => setText(e.target.value)} placeholder={readOnly ? (effLang === "bn" ? "শুধু দেখা যাবে" : "Read only") : (effLang === "bn" ? "আপনার মেসেজ লিখুন…" : "Type your message…")} />
-            {voiceSupported ? (
-              <span style={{ position: "relative", display: "inline-flex", flexShrink: 0 }}>
-                <button style={{ ...s.iconBtn, ...(listening ? { background: effColor, color: "#fff", borderColor: effColor } : {}) }} type="button" aria-label="Voice input" onClick={startVoice} disabled={busy}><IconMic /></button>
-                <button style={s.langBadge} type="button" aria-label="Voice language" title="Voice language: bn-BD / en"
-                  onClick={() => { voiceLangTouched.current = true; setVoiceLang((l) => (l === "bn-BD" ? "en-US" : "bn-BD")); }}>{voiceLang === "bn-BD" ? "বাং" : "EN"}</button>
-              </span>
-            ) : null}
-            <button style={{ ...s.send, background: effColor }} type="submit" disabled={busy || readOnly} aria-label="Send"><IconSend /></button>
+            {listening ? (<>
+              <button type="button" className="cb-recbtn" aria-label={t3("Cancel recording", "রেকর্ডিং বাতিল করুন", "Recording batil korun")}
+                title={t3("Cancel", "বাতিল", "Batil")} onClick={cancelVoice}>✕</button>
+              <div className="cb-recbar" role="status" aria-live="polite"
+                aria-label={t3("Recording voice message", "ভয়েস মেসেজ রেকর্ড হচ্ছে", "Voice message record hochhe")}>
+                <span className="cb-recdot" aria-hidden="true" />
+                <span className="cb-rectime">{Math.floor(recSeconds / 60)}:{String(recSeconds % 60).padStart(2, "0")}</span>
+                {interim
+                  ? <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: "#374151", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{interim}</span>
+                  : <span className="cb-recwave" aria-hidden="true">
+                      {[14, 20, 10, 18, 22, 12, 16, 20, 9, 15, 21, 11, 17, 13, 19, 10].map((h, j) =>
+                        <i key={j} style={{ height: h, animationDelay: `${j * 0.07}s` }} />)}
+                    </span>}
+              </div>
+              <button type="button" className="cb-recbtn send" style={{ background: effColor }}
+                aria-label={t3("Stop and send voice message", "থামিয়ে ভয়েস মেসেজ পাঠান", "Thamiye voice message pathan")}
+                title={t3("Send", "পাঠান", "Pathan")} onClick={finishVoice}><IconSend /></button>
+            </>) : (<>
+              <input ref={inputRef} style={s.input} disabled={readOnly} value={text} onChange={(e) => setText(e.target.value)} placeholder={readOnly ? (bnChrome ? "শুধু দেখা যাবে" : "Read only") : t3("Type your message…", "আপনার মেসেজ লিখুন…", "Apnar message likhun…")} />
+              <button style={s.iconBtn} type="button"
+                aria-label={t3("Voice input", "ভয়েস ইনপুট", "Voice input")}
+                title={voiceSupported ? t3("Voice message", "ভয়েস মেসেজ", "Voice message")
+                  : t3("Voice not supported in this browser", "এই ব্রাউজারে ভয়েস চলবে না", "Ei browser e voice cholbe na")}
+                onClick={startVoice} disabled={busy || readOnly}><IconMic /></button>
+              <button style={{ ...s.send, background: effColor }} type="submit" disabled={busy || readOnly} aria-label="Send"><IconSend /></button>
+            </>)}
           </form>
-          {licenceState?.showPoweredByBranding !== false ? <div style={{ textAlign: "center", fontSize: 11, color: "#9ca3af", padding: "4px 0 8px" }}>Developed by: <a href="https://webcraft.com.bd" target="_blank" rel="noreferrer" style={{ color: "#9ca3af" }}>webcraft.com.bd</a></div> : null}
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 12px 8px" }}>
+            <span style={{ flex: 1, textAlign: "center", fontSize: 11, color: "#9ca3af" }}>
+              {licenceState?.showPoweredByBranding !== false
+                ? <>Developed by: <a href="https://webcraft.com.bd" target="_blank" rel="noreferrer" style={{ color: "#9ca3af" }}>webcraft.com.bd</a></>
+                : null}
+            </span>
+            <button type="button" className="cb-langswitch"
+              aria-label={bnChrome ? "Switch language to English" : "ভাষা বাংলায় বদলান"}
+              title={bnChrome ? "English" : "বাংলা"}
+              onClick={() => {
+                const next = bnChrome ? "en" : "bn";
+                setManualLang(next);
+                setChatScript(next);
+                voiceLangTouched.current = true;
+                setVoiceLang(next === "bn" ? "bn-BD" : "en-US");
+              }}>{bnChrome ? "EN" : "বাং"}</button>
+          </div>
         </div>
       )}
     </>

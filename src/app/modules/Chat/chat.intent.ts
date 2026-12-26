@@ -118,7 +118,7 @@ export function detectIntent(raw: string): IntentResult {
   if (/recommend|suggest|similar|related|like this|আরো|অনুরূপ|সাজেস্ট/.test(low)) return { intent: "recommend", query: msg };
   if (/flash sale|flashsale|ফ্ল্যাশ/.test(low)) return { intent: "flash_sale", query: msg };
   if (/coupon|promo code|voucher|কুপন/.test(low)) return { intent: "coupons", query: msg };
-  if (/offer|discount|অফার|ছাড়/.test(low)) return { intent: "offers", query: msg };
+  if (/offer|discount|waiver|waver|ছাড়|অফার|কম দাম|দাম কম/.test(low)) return { intent: "offers", query: msg };
   // V4.6: product INFO requests (usefulness / details) run BEFORE the
   // shipping rule. Two live bugs forced this: (1) "tell me usefullness of
   // this product" / "tell me about this product" were searched as literal
@@ -209,6 +209,7 @@ const DETAILS_NOUN = /\b(details?|info|information|description|about)\b/i;
 const DETAILS_FRAME = /\b(tell|show|give|describe|explain|need|want|know)\b|\bof\b|\babout\b|product|item|this|that|জানতে|বিস্তারিত|সম্পর্কে/i;
 export function isDetailsRequest(msg: string): boolean {
   const low = msg.toLowerCase();
+  if (/\b(tell|say|give) (me )?more\b|\bmore about (this|it|that)\b|আরো (বলুন|জানতে)|বিস্তারিত বলুন/.test(low)) return true;
   if (/জানতে চাই|সম্পর্কে বলুন|বিস্তারিত/.test(low)) return true;
   if (/what is this( product)?\b|what'?s this\b/.test(low)) return true;
   if (!DETAILS_NOUN.test(low)) return false;
@@ -257,7 +258,7 @@ export function parseProductInfo(msg: string): ProductInfoTarget | null {
  * names nothing yet). "buy it again" is NOT buy — it is reorder, and is
  * excluded here.
  */
-const BUY_FILLER = /^(i|want|wanna|would|like|'d|to|buy|order|purchase|get|this|that|it|one|the|a|an|please|me|for|কিনতে|কিনবো?|অর্ডার|করতে|চাই|নিতে)$/i;
+const BUY_FILLER = /^(i|want|wanna|would|like|'d|to|buy|order|purchase|get|take|this|that|it|one|the|a|an|please|me|for|kinte|nite|kinbo|nibo|chai|chay|my|name|is|কিনতে|কিনবো?|অর্ডার|করতে|চাই|নিতে)$/i;
 export function parseBuyTarget(msg: string): { name: string | null; contextRef: boolean } | null {
   const low = msg.toLowerCase().trim().replace(/[?!.।]+$/g, "");
   if (/\bagain\b/.test(low)) return null; // "buy it again" → reorder
@@ -266,6 +267,8 @@ export function parseBuyTarget(msg: string): { name: string | null; contextRef: 
     /\b(want|wanna|would like|'d like|like|need|going) to (buy|order|get|purchase)\b/.test(low) ||
     /^(please\s+)?(buy|order|purchase|get)\s+/.test(low) ||
     /\bbuy (this|it|that|one)\b/.test(low) ||
+    /\b(want|wanna|would like|'d like|like|need) to take (it|this|that|one)\b/.test(low) ||
+    /\b(kinte|nite|kinbo|nibo) (chai|chay|chaiye)\b/.test(low) ||
     /কিনতে চাই|কিনবো|কিনব|অর্ডার করতে চাই|নিতে চাই/.test(low);
   if (!hasCue) return null;
   const contextRef = CONTEXT_REF.test(msg);
@@ -308,7 +311,11 @@ export function isBrowseMessage(low: string): boolean {
   if (/^what do you sell\b/.test(t)) return true;
   if (/^(products?|items?|catalogue|catalog|shop by categor)/.test(t) && t.length < 40) return true;
   if (/^(categor(y|ies)|shop by categor(y|ies))\b/.test(t) && t.length < 40) return true;
-  if (/পণ্য দেখা|পণ্যের তালিকা|কি কি পণ্য|কী কী পণ্য|সব পণ্য|পণ্য দেখতে চাই/.test(t)) return true;
+  if (/পণ্য দেখা|পণ্যের তালিকা|কি কি পণ্য|কী কী পণ্য|সব পণ্য|পণ্য দেখতে চাই|কী কী (পণ্য|সেবা)|কি কি (পণ্য|সেবা)/.test(t)) return true;
+  // Banglish browse: "ki ki ponno ache", "ponno dekhan", "sob ponno dekhan"
+  if (/\b(ki ki|kiki) (ponno|seba|sebha|product|service)/.test(t)) return true;
+  if (/\b(ponno|seba|sebha) (dekhan|dekhao|ache|ase)\b/.test(t)) return true;
+  if (/^(ponno|seba|products?|services?)$/.test(t)) return true;
   if (/^পণ্য$/.test(t)) return true;
   return false;
 }

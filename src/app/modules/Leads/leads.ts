@@ -27,8 +27,17 @@ export function parseLeadDetails(text: string): LeadDetails {
   if (email) { out.email = email[0].toLowerCase(); rest = rest.replace(email[0], " "); }
   const phone = rest.match(PHONE_RE);
   if (phone) { out.phone = phone[0].replace(/[^\d+]/g, ""); rest = rest.replace(phone[0], " "); }
+  // "my name it Towfiq" (typo for "is") and "i want to take it. my name is X"
+  // must yield just the name — never the whole sentence as a "name".
+  const named = rest.match(/\bmy name (?:is|it|iz)\s+([A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*(?:\s+[A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*){0,3})/i)
+    || rest.match(/\b(?:i am|i'm|this is|call me)\s+([A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*(?:\s+[A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*){0,3})/i);
+  if (named) {
+    const cand = named[1].replace(/\b(and|phone|number|email|please)\b.*$/i, "").trim();
+    if (cand && !/^(interested|looking|here|from|the|a)$/i.test(cand)) out.name = cand;
+    return out;
+  }
   const name = rest
-    .replace(/\b(my name is|i am|i'm|this is|name|phone|number|email|mail|call me)\b/gi, " ")
+    .replace(/\b(i want to (take|buy|get|order) (it|this|that)|want to (take|buy) it|kinte chai|nite chai|my name is|my name it|i am|i'm|this is|name|phone|number|email|mail|call me)\b/gi, " ")
     .replace(/[,:;]/g, " ")
     .replace(/\s+/g, " ")
     .trim();

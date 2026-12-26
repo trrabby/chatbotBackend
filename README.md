@@ -1188,6 +1188,21 @@ card contract in API-CONTRACT.md. WebCraft business-type presets:
 products, pricing, chatbot demo (URL), school, apartment, contact (URL).
 Licence keys added: **none**.
 
+**Correction round (26 Dec 2026):** agency/informative/mirror clients are
+guarded as non-shops — list/offers/pricing/entity questions answer from the
+mirror (products+services cards, current package offers, one-time/monthly
+filtering, elite-only narrowing), never shop catalogue/flash/coupon/cart/
+stock language. Language is per-message (English/Bengali script/Banglish;
+Banglish replies in Roman Bangla, `replyScript` on the chat reply), typo/
+Banglish core words expand before searching (cahtbot/sotre/waver/packege,
+ponno/seba/dam/kinte), follow-ups use session entity/topic, "yes." after an
+offer and take-it/kinte-chai continue optional lead capture, contact-number
+questions verify against mirrored site-settings, domain-cost questions
+answer only from mirrored data (else honest unknown + lead offer), and
+sources/cards are deduped/capped with no duplicate card title/subtitle.
+`npm run test:correction` covers the exact live prompts (mock mirror, no AI).
+
+
 ## Phase 3 — Per-type presets, client URLs, preview/tap-test (26 Dec 2026, backend, no licence keys)
 
 Every business-type preset set now carries all three actions

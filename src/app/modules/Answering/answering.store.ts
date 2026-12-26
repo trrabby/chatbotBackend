@@ -285,7 +285,12 @@ export const FaqStore = {
     if (data.answer !== undefined && data.liveFacts === undefined)
       data.liveFacts = detectLiveFacts(`${data.question || row.question} ${data.answer}`,
         ((row.liveFacts as LiveFacts | null)?.productRefs) || []);
-    if (data.status === "approved" && row.status !== "approved") {
+    // Approving, or re-teaching an approved row with a new answer (the
+    // unanswered answer-and-learn path), refreshes the approval/freshness
+    // stamps so the new text is immediately reusable, never stale.
+    const reteach = data.status === "approved" && row.status === "approved"
+      && data.answer !== undefined && data.answer !== row.answer;
+    if ((data.status === "approved" && row.status !== "approved") || reteach) {
       data.approvedBy = actor; data.approvedAt = new Date(); data.lastValidatedAt = new Date();
       if (data.expiresAt === undefined && (!row.expiresAt || +new Date(row.expiresAt) <= Date.now()))
         data.expiresAt = ttlExpiry(settings);

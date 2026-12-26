@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { detectLanguage, Lang, quickRepliesFor } from "../Language/language";
+import { detectLanguage, Lang } from "../Language/language";
 import { menuFor } from "../Menu/menu";
 import { noteWidgetVersion } from "../Developer/dev.service";
 import { SettingsService } from "../Settings/settings.service";
@@ -75,7 +75,7 @@ export const LicenseController = {
       shoppingEnabled: enabled && shopping.enabled,
       giftEnabled: enabled && gift.enabled,
       messengerEnabled: enabled && messenger.enabled,
-      menu: menuEnabled ? menuFor(lang) : [],
+      menu: menuEnabled && (presets.businessType === "ecommerce" || !clientRow?.businessType) ? menuFor(lang) : [],
       presetLines, presetLinesSource: presets.source, businessType: presets.businessType,
       // Phase 3 integration: the resolved client URLs ride along so the
       // frontend own-widget / fallback chat resolves {websiteUrl} /
@@ -90,7 +90,11 @@ export const LicenseController = {
         siteUrl: urlValues.websiteUrl || urlValues.siteBaseUrl || null,
         apiBase: urlValues.publicApiBase || null,
       },
-      quickReplies: presetQuick.length ? presetQuick : quickRepliesFor(lang),
+      /* Project-wise only: quick messages derive from this client's
+         preset lines (settings / business-type set). No generic
+         e-commerce fallback — an explicitly cleared preset list, or
+         open-link-only presets, means no quick replies. */
+      quickReplies: presetQuick,
       quickRepliesBn: publicPresetLines(presets.presetLines, "bn", urlValues).filter((l) => l.action !== "open-link").map((l) => l.label),
       quickRepliesEn: publicPresetLines(presets.presetLines, "en", urlValues).filter((l) => l.action !== "open-link").map((l) => l.label) } });
   },

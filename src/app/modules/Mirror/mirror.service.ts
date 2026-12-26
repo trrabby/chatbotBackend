@@ -23,6 +23,9 @@ import {
   getMirrorSettings, mirrorAllowPrivate, mirrorPathError, mirrorUrlError,
   type MirrorSettings,
 } from "./mirror.settings";
+import { normaliseFuzzyMessage } from "../Chat/fuzzy";
+import { txt3, type ReplyScript } from "../Language/language";
+import { normaliseBusinessType, type PresetBusinessType } from "../Presets/preset-lines";
 
 const db = prisma as any;
 export const MIRROR_STATUS_KEY = "__mirror_status";
@@ -165,8 +168,10 @@ function productItems(s: MirrorSettings, products: any[]): MirrorItem[] {
     const slug = slugify(p.slug || p.name) || `product-${p.id ?? out.length}`;
     const name = stripHtml(p.name || slug);
     const nameBn = bnName(p.nameBn, name);
-    const tagline = stripHtml(p.tagline);
-    const taglineBn = stripHtml(p.taglineBn) || tagline;
+    const taglineRaw = stripHtml(p.tagline);
+    const tagline = taglineRaw === name || taglineRaw === nameBn ? "" : taglineRaw;
+    const taglineBnRaw = stripHtml(p.taglineBn) || tagline;
+    const taglineBn = taglineBnRaw === nameBn || taglineBnRaw === name ? "" : taglineBnRaw;
     const image = safeImage(p.imageUrl) || safeImage(Array.isArray(p.imageUrls) ? p.imageUrls[0] : null);
     const demoUrl = extractDemoUrl(p.tagline, p.taglineBn, p.description);
     const packages = (Array.isArray(p.packages) ? p.packages : [])
@@ -620,7 +625,17 @@ export function startMirrorScheduler(): void {
   setTimeout(tick, 15_000).unref?.();
 }
 
-/* ── answering: topic detection + card selection + facts/fallback ──────── */
+/* ── answering: topic detection + card selection + facts/fallback ────────
+ * Correction round (live WebCraft mirror failures): a mirror/agency/
+ * informative client NEVER routes to shop catalogue/flash/coupon/cart/
+ * stock language. Topics now cover list (products+services), current
+ * package offers, discount/waiver negotiation, domain-cost questions,
+ * contact-number verification and about — with entity narrowing
+ * ("elite store only"), one-time/monthly filtering, typo/Banglish
+ * normalisation, deduped cards/sources and Banglish fallbacks.
+ * Info answers still run the locked pipeline (chat.service) with these
+ * facts; deterministic wording is used only for money/contact/lead steps
+ * (discount, offers list, number verification, honest domain unknown). */
 export interface MirrorAnswer {
   topic: string;
   cards: MirrorCard[];
@@ -628,12 +643,51 @@ export interface MirrorAnswer {
   fallback: string;
   snapshotServed: boolean;
   lastSuccessAt: string | null;
+  /** Entity the answer is about (session context for follow-ups). */
+  entity?: { slug?: string; name: string };
+  /** Deduped, capped sources actually used by this answer. */
+  sources: { title: string; url: string; snippet?: string }[];
+  /** Money/contact/lead step: chat uses fallback verbatim, no AI rewrite. */
+  deterministic?: boolean;
+  /** Offer a lead/custom-quote follow-up after this answer ("yes." continues). */
+  leadOffer?: { interest?: string; source: string };
 }
+export interface MirrorContext {
+  script?: ReplyScript;
+  contextEntity?: { slug?: string; name: string };
+  lastTopic?: string;
+  /** Recent message texts (for "is this number correct?" verification). */
+  historyTexts?: string[];
+}
+export interface ClientRouting {
+  businessType: PresetBusinessType;
+  mirrorEnabled: boolean;
+  /** Agency/informative/school/apartment/mirror clients are NOT shops. */
+  nonShop: boolean;
+}
+export async function getClientRouting(clientKey: string): Promise<ClientRouting> {
+  const [row, settings] = await Promise.all([
+    db.clientConfig.findUnique({ where: { clientKey } }).catch(() => null),
+    getMirrorSettings(clientKey).catch(() => null),
+  ]);
+  const businessType = normaliseBusinessType(row?.businessType || row?.config?.businessType);
+  const mirrorEnabled = settings?.enabled === true;
+  const nonShop = mirrorEnabled
+    || ["webcraft", "informative", "school", "apartment"].includes(businessType);
+  return { businessType, mirrorEnabled, nonShop };
+}
+
 const TOPIC_RE: [string, RegExp][] = [
-  ["contact", /\b(contact|phone|email|whatsapp|address|office|call you|reach you)\b|যোগাযোগ|ফোন|ইমেইল|ঠিকানা|কল কর/i],
+  ["contact_verify", /\b(is|was) (this|that|the) (number|phone|email|address) (correct|right|valid|yours)\b|\b(correct|right) number\b|\b(is|was)\b[^.?!]{0,40}\b(correct|right|valid)\b|\+\d[\d\s-]{8,}\d[^.?!]{0,20}\b(correct|right)\b|নম্বরটি (কি )?(ঠিক|সঠিক)|নাম্বার.*ঠিক/i],
+  ["domain", /\b(domain|hosting)\b[^.?!]{0,60}\b(pay|pays|paid|cost|charge|included|include|free|who|whose|price|fee)\b|\bwho pays\b[^.?!]{0,40}\b(domain|hosting)\b|ডোমেইন[^।?!]{0,40}(খরচ|টাকা|দেবে|দিবে|কার)|হোস্টিং[^।?!]{0,40}(খরচ|টাকা|দেবে)/i],
+  ["discount", /\b(waiver|waver|discount|less price|price less|reduce|reduction|negotiate|bargain|cheaper|kom dam|dam kom)\b|ছাড় (দিন|দেবেন|পাব)|দাম কম|কম দামে/i],
+  ["offers", /\b(what|which|any|current|running|today'?s|special) offers?\b|\boffers? (are )?(running|available|going on)\b|\b(promotion|promotions|deals?)\b|অফার (চলছে|আছে|কী|কি)|কোন অফার/i],
+  ["list", /\b(show|see|list|give|find|browse|view|display)\b[^.?!]{0,40}\b(all )?(products?|services?|items?|packages?)\b|\bwhat (products?|services?|software|solutions?)( and (products?|services?))? do you (have|offer|sell|provide)\b|\b(products?|services?) (list|ache|available)\b|\bki ki (product|service)\b|কী কী (পণ্য|সেবা|প্রোডাক্ট|সার্ভিস)|কি কি (পণ্য|সেবা)|সব (পণ্য|সেবা)|পণ্য দেখান|সেবা দেখান/i],
+  ["about", /\b(tell|say|talk) (me |us )?about (webcraft|your (company|business|agency|team)|you|yourselves)\b|\babout webcraft\b|\bwho (is|are) webcraft\b|\bwhat is webcraft\b|webcraft (সম্পর্কে|কী|কি)|ওয়েবক্রাফট সম্পর্কে/i],
+  ["contact", /\b(contact|phone|email|whatsapp|address|office|call you|reach you|support number)\b|যোগাযোগ|ফোন|ইমেইল|ঠিকানা|কল কর/i],
   ["process", /\b(process|how (do|does) (you|it) work|implementation|how to start|get started|steps)\b|প্রক্রিয়া|কীভাবে কাজ|কিভাবে কাজ|শুরু কর/i],
   ["faq", /\b(faq|frequently asked|common questions)\b|সাধারণ প্রশ্ন/i],
-  ["pricing", /\b(price|pricing|cost|package|packages|plan|plans|subscription|monthly|one[- ]time|charge|fee)\b|দাম|মূল্য|প্যাকেজ|খরচ|সাবস্ক্রিপশন|মাসিক|এককালীন/i],
+  ["pricing", /\b(price|pricing|cost|package|packages|plan|plans|subscription|monthly|one[- ]time|charge|fee|dam|koto)\b|দাম|মূল্য|প্যাকেজ|খরচ|সাবস্ক্রিপশন|মাসিক|এককালীন/i],
   ["feature", /\b(feature|features|what (does|can) it (do|include)|included|capabilit)/i],
   ["feature", /ফিচার|সুবিধা|কী কী আছে|কি কি আছে/i],
   ["service", /\b(service|services|expertise|what do you offer)\b|সেবা|সার্ভিস/i],
@@ -642,8 +696,9 @@ const TOPIC_RE: [string, RegExp][] = [
 ];
 export function detectMirrorTopic(message: string): string | null {
   const m = String(message || "");
-  if (/\b(order|track|tracking|delivery charge|courier|refund|return my)\b|অর্ডার ট্র্যাক/i.test(m)) return null;
-  for (const [topic, re] of TOPIC_RE) if (re.test(m)) return topic;
+  const norm = normaliseFuzzyMessage(m);
+  if (/\b(order tracking|track (my|the) order|delivery charge|courier|refund my|return my)\b|অর্ডার ট্র্যাক/i.test(norm)) return null;
+  for (const [topic, re] of TOPIC_RE) if (re.test(m) || re.test(norm)) return topic;
   return null;
 }
 const SYNONYMS: Record<string, string[]> = {
@@ -654,98 +709,322 @@ const SYNONYMS: Record<string, string[]> = {
   ecommerce: ["elite", "e-commerce", "ecommerce", "store"],
 };
 function cardScore(card: MirrorCard, message: string): number {
-  const m = message.toLowerCase();
+  const m = normaliseFuzzyMessage(message).toLowerCase();
   const hayName = `${card.name} ${card.nameBn} ${card.slug.replace(/-/g, " ")}`.toLowerCase();
   const hay = `${hayName} ${card.tagline}`.toLowerCase();
   let score = 0;
   for (const word of hay.split(/[^a-z0-9\u0980-\u09FF]+/).filter((w) => w.length >= 3))
     if (m.includes(word)) score += word.length >= 6 ? 3 : 1;
-  // Product synonyms match name/slug only — taglines mention other
-  // products ("owner", "store"…) and must not pull unrelated cards in.
   for (const [key, words] of Object.entries(SYNONYMS))
     if (words.some((w) => m.includes(w)) && words.some((w) => hayName.includes(w))) score += 6;
   if (card.highlighted) score += 1;
   return score;
 }
+/** Dedupe cards + kill duplicate title/subtitle (tagline == name). */
+export function sanitiseCards(cards: MirrorCard[]): MirrorCard[] {
+  const seen = new Set<string>(); const out: MirrorCard[] = [];
+  for (const c of cards || []) {
+    if (!c || seen.has(c.id)) continue;
+    seen.add(c.id);
+    const tagline = c.tagline && c.tagline !== c.name && c.tagline !== c.nameBn ? c.tagline : "";
+    const taglineBn = c.taglineBn && c.taglineBn !== c.nameBn && c.taglineBn !== c.name ? c.taglineBn : "";
+    out.push({ ...c, tagline, taglineBn,
+      features: [...new Set((c.features || []).filter((f) => f && f !== c.name))],
+      featuresBn: [...new Set((c.featuresBn || []).filter((f) => f && f !== c.nameBn))] });
+  }
+  return out;
+}
+export function dedupeSources(
+  sources: { title: string; url: string; snippet?: string }[], cap = 4,
+): { title: string; url: string; snippet?: string }[] {
+  const seen = new Set<string>(); const out: typeof sources = [];
+  for (const s of sources || []) {
+    const title = String(s?.title || "").trim();
+    if (!title) continue;
+    const key = `${title.toLowerCase()}|${String(s.url || "").trim().toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key); out.push({ ...s, title });
+    if (out.length >= cap) break;
+  }
+  return out;
+}
 const cardFact = (c: MirrorCard): string => [
   `- [${c.type}] ${c.name} (${c.nameBn})`,
   c.priceLabel ? `price ${c.priceLabel}` : "",
-  c.comparePrice && c.price !== null && c.comparePrice > c.price ? `compare ${formatTaka(c.comparePrice)}` : "",
+  c.comparePrice && c.price !== null && c.comparePrice > c.price ? `compare ${formatTaka(c.comparePrice)} (current offer)` : "",
   c.planType ? `plan ${c.planType}` : "",
   c.tagline ? `— ${c.tagline}` : "",
   c.features.length ? `features: ${c.features.slice(0, 6).join("; ")}` : "",
   `link ${c.ctaUrl}`, c.demoUrl ? `demo ${c.demoUrl}` : "",
 ].filter(Boolean).join(" | ");
-const cardFallbackLine = (c: MirrorCard, bn: boolean): string => {
-  const name = bn ? c.nameBn : c.name;
-  const price = bn ? c.priceLabelBn : c.priceLabel;
-  const feats = (bn && c.featuresBn.length ? c.featuresBn : c.features).slice(0, 4);
-  return `• ${name}${price ? ` — ${price}` : ""}${feats.length ? `\n  ${feats.join(", ")}` : ""}\n  ${c.ctaUrl}`;
+const cardFallbackLine = (c: MirrorCard, script: ReplyScript): string => {
+  const name = script === "bn" ? c.nameBn : c.name;
+  const price = script === "bn" ? c.priceLabelBn : c.priceLabel;
+  const feats = (script === "bn" && c.featuresBn.length ? c.featuresBn : c.features).slice(0, 4);
+  const compare = c.comparePrice && c.price !== null && c.comparePrice > c.price
+    ? txt3(script, ` (regular ${formatTaka(c.comparePrice)})`, ` (সাধারণ ${formatTaka(c.comparePrice, true)})`, ` (regular ${formatTaka(c.comparePrice)})`) : "";
+  return `• ${name}${price ? ` — ${price}${compare}` : ""}${feats.length ? `\n  ${feats.join(", ")}` : ""}\n  ${c.ctaUrl}`;
+};
+const normPhone = (s: string): string => {
+  let d = String(s || "").replace(/\D/g, "");
+  if (d.startsWith("880")) d = `0${d.slice(3)}`;
+  return d;
 };
 
 export async function mirrorAnswerFor(
-  clientKey: string, message: string, lang: "bn" | "en",
+  clientKey: string, message: string, lang: "bn" | "en", ctx: MirrorContext = {},
 ): Promise<MirrorAnswer | null> {
-  const topic = detectMirrorTopic(message);
+  const script: ReplyScript = ctx.script || lang;
+  const norm = normaliseFuzzyMessage(message);
+  // Follow-ups resolve against session context: "tell me more about this",
+  // "i was saying about elite store only" (entity named, topic carried).
+  const followMore = /\b(tell|say|give) (me )?more\b|\bmore about (this|it|that)\b|আরো (বলুন|জানতে)/i.test(norm);
+  const onlyNarrow = /\bonly\b|শুধু/i.test(norm) && /\b(saying|talking|mean|meant|about)\b/i.test(norm);
+  let topic = detectMirrorTopic(message);
+  if (followMore && ctx.contextEntity) topic = topic && topic !== "product" ? topic : "product";
+  if (onlyNarrow && !topic) topic = ctx.lastTopic || "pricing";
+  if (!topic && ctx.contextEntity
+      && /\b(this|it|that|eta|seta)\b|এটা|এটি/i.test(norm)
+      && /\b(price|pricing|cost|dam|koto|details?|feature|offer|discount|waiver)\b|দাম|মূল্য/i.test(norm))
+    topic = /\b(offer|discount|waiver)\b/i.test(norm) ? "offers" : "pricing";
   if (!topic) return null;
-  const settings = await getMirrorSettings(clientKey);
-  if (!settings.enabled) return null;
+
+  const [settings, routing] = await Promise.all([
+    getMirrorSettings(clientKey), getClientRouting(clientKey).catch(() => null),
+  ]);
+  // An existing snapshot for a webcraft/informative client is served even
+  // if the sync toggle was left off — answering must not fall to the shop.
+  const serveSnapshot = settings.enabled
+    || (routing && ["webcraft", "informative"].includes(routing.businessType));
+  if (!serveSnapshot) return null;
   const [entries, status] = await Promise.all([mirrorEntries(clientKey), getMirrorStatus(clientKey)]);
   if (!entries.length) return null; // no snapshot yet -> master fallback
-  const bn = lang === "bn";
-  const cardsAll = entries
+  const bn = script === "bn";
+  const cardsAll = sanitiseCards(entries
     .filter((e) => e.status === "published" && e.metadata?.card)
-    .map((e) => e.metadata.card as MirrorCard);
+    .map((e) => e.metadata.card as MirrorCard));
   const scored = cardsAll.map((c) => ({ c, score: cardScore(c, message) }))
     .sort((a, b) => b.score - a.score || a.c.sortOrder - b.c.sortOrder);
   const matchedProducts = new Set(scored.filter((x) => x.score >= 6)
     .map((x) => x.c.productSlug || x.c.slug));
+  // Context entity narrows follow-ups that name no entity themselves.
+  const namedEntity = matchedProducts.size > 0;
+  if (!namedEntity && ctx.contextEntity?.slug && (followMore || onlyNarrow
+      || /\b(this|it|that)\b|এটা/i.test(norm)))
+    matchedProducts.add(ctx.contextEntity.slug);
+  const inEntity = (c: MirrorCard) => !matchedProducts.size
+    || matchedProducts.has(c.productSlug || c.slug);
+  const entityCard = cardsAll.find((c) => c.type === "product" && inEntity(c) && matchedProducts.size)
+    || (ctx.contextEntity ? cardsAll.find((c) => c.slug === ctx.contextEntity?.slug) : undefined);
+  const entity = matchedProducts.size
+    ? { slug: [...matchedProducts][0], name: entityCard?.name || ctx.contextEntity?.name || [...matchedProducts][0] }
+    : undefined;
+  const oneTime = /\bone[- ]time\b|এককালীন|ekkalin/i.test(norm);
+  const monthly = /\bmonthly\b|মাসিক|masik/i.test(norm) && !oneTime;
+  const planFilter = (c: MirrorCard) => oneTime ? !isSubscription(c.planType)
+    : monthly ? isSubscription(c.planType) : true;
+  const bySort = (a: MirrorCard, b: MirrorCard) => a.sortOrder - b.sortOrder;
+  const packages = () => scored.filter((x) => x.c.type === "package" && inEntity(x.c) && planFilter(x.c)).map((x) => x.c);
+  const offerPackages = () => {
+    const pkgs = packages();
+    const discounted = pkgs.filter((c) => c.comparePrice && c.price !== null && c.comparePrice > c.price);
+    const rest = pkgs.filter((c) => !discounted.includes(c))
+      .sort((a, b) => (a.price ?? 1e12) - (b.price ?? 1e12));
+    return [...discounted, ...rest];
+  };
+
   let cards: MirrorCard[] = [];
-  if (topic === "pricing" || topic === "feature" || topic === "demo") {
-    const packages = scored.filter((x) => x.c.type === "package");
-    const inMatched = packages.filter((x) => matchedProducts.has(x.c.productSlug || x.c.slug));
-    cards = (inMatched.length ? inMatched : packages).map((x) => x.c);
-    // Generic pricing: cheapest package per product+plan first, so the
-    // answer spans products instead of one product's whole ladder.
-    if (!inMatched.length && topic === "pricing") {
-      const seen = new Set<string>(); const spread: MirrorCard[] = [];
-      for (const c of [...cards].sort((a, b) => (a.price ?? 1e12) - (b.price ?? 1e12))) {
-        const key = `${c.productSlug}|${c.planType}`;
-        if (seen.has(key)) continue;
-        seen.add(key); spread.push(c);
+  if (topic === "list") {
+    const products = scored.filter((x) => x.c.type === "product" && inEntity(x.c)).map((x) => x.c).sort(bySort);
+    // Service cards join the list only when services were actually asked
+    // for ("products and services", সেবা, seba) — "show me products" is
+    // the product list (existing card contract).
+    const wantsServices = /\b(services?|seba|sebha)\b|সেবা|সার্ভিস/i.test(norm) || /সেবা|সার্ভিস/.test(message);
+    const services = wantsServices
+      ? scored.filter((x) => x.c.type === "service").map((x) => x.c).sort(bySort) : [];
+    // Products AND services, reserving room for services when both exist.
+    const reserve = services.length && settings.maxCards >= 4 ? Math.min(2, services.length) : 0;
+    cards = [...products.slice(0, Math.max(1, settings.maxCards - reserve)),
+      ...services.slice(0, reserve || Math.max(0, settings.maxCards - products.length))];
+    if (matchedProducts.size) cards = products; // narrowed list = that entity
+  } else if (topic === "offers" || topic === "discount") {
+    cards = offerPackages();
+  } else if (topic === "pricing" || topic === "feature" || topic === "demo") {
+    cards = packages();
+    if (!matchedProducts.size && topic === "pricing") {
+      if (oneTime || monthly) cards = [...cards].sort((a, b) => (a.price ?? 1e12) - (b.price ?? 1e12));
+      else {
+        const seen = new Set<string>(); const spread: MirrorCard[] = [];
+        for (const c of [...cards].sort((a, b) => (a.price ?? 1e12) - (b.price ?? 1e12))) {
+          const key = `${c.productSlug}|${c.planType}`;
+          if (seen.has(key)) continue;
+          seen.add(key); spread.push(c);
+        }
+        cards = spread;
       }
-      cards = spread;
     }
   } else if (topic === "service") {
-    cards = scored.filter((x) => x.c.type === "service").map((x) => x.c);
-  } else if (topic === "product") {
-    const products = scored.filter((x) => x.c.type === "product");
-    const hit = products.filter((x) => x.score >= 6);
-    cards = (hit.length ? hit : products).map((x) => x.c);
+    cards = scored.filter((x) => x.c.type === "service").map((x) => x.c).sort(bySort);
+    if (!cards.length) cards = scored.filter((x) => x.c.type === "product").map((x) => x.c).sort(bySort);
+  } else if (topic === "product" || topic === "about") {
+    const products = scored.filter((x) => x.c.type === "product" && inEntity(x.c)).map((x) => x.c).sort(bySort);
+    if (topic === "product" && matchedProducts.size)
+      cards = [...products, ...packages().sort(bySort)]; // entity + its packages
+    else cards = products;
   }
-  cards = cards.slice(0, settings.maxCards);
-
+  cards = sanitiseCards(cards).slice(0, settings.maxCards);
+  const cardSources = () => dedupeSources(cards.map((c) => ({
+    title: bn ? c.nameBn : c.name, url: c.ctaUrl, snippet: c.priceLabel })), 4);
+  const base = { topic, entity, snapshotServed: status.snapshotServed, lastSuccessAt: status.lastSuccessAt };
   const siteEntry = (kind: string) => entries.find((e) => e.metadata?.structured?.kind === kind);
-  let facts = "";
-  let fallback = "";
-  if (topic === "faq" || topic === "process" || topic === "contact") {
-    const kind = topic === "faq" ? "site-faq" : topic === "process" ? "site-process" : "site-contact";
-    const entry = siteEntry(kind);
-    if (!entry) return null; // snapshot has no such section -> master fallback
-    facts = String(entry.body || "").slice(0, 4000);
-    fallback = facts.slice(0, 1800);
-    if (topic === "contact" && !cards.length) cards = [];
-  } else {
-    if (!cards.length) return null;
-    facts = [
-      `Public mirror data (last synced ${status.lastSuccessAt || "unknown"}${status.snapshotServed ? ", serving last snapshot — source currently unreachable" : ""}). Quote prices exactly; cards with image/price/link are shown below your message, so summarise instead of repeating every feature:`,
-      ...cards.map(cardFact),
-    ].join("\n");
-    const intro = bn
-      ? (topic === "pricing" ? "আমাদের প্যাকেজ ও মূল্য:" : topic === "service" ? "আমাদের সেবাসমূহ:" : "আমাদের পণ্য ও প্যাকেজ:")
-      : (topic === "pricing" ? "Here are the packages and pricing:" : topic === "service" ? "Here are our services:" : "Here are our products and packages:");
-    fallback = `${intro}\n${cards.map((c) => cardFallbackLine(c, bn)).join("\n")}`;
+  const guard = "This is a software/agency client, NOT a shop: never mention a shop catalogue, flash sale, coupon, cart, stock, delivery or checkout. Quote prices exactly from the data; cards are shown below your message, so summarise instead of repeating every feature.";
+
+  /* contact-number verification: check the number/email the customer
+   * names (or the one in the previous bot message) against the mirrored
+   * site-settings contact — yes/no with source, never invented. */
+  if (topic === "contact_verify") {
+    const hay = [message, ...(ctx.historyTexts || []).slice().reverse()].join("\n");
+    const phoneM = hay.match(/\+?\d[\d\s-]{8,16}\d/);
+    const emailM = hay.match(/[^\s@]+@[^\s@]+\.[^\s@]+/);
+    const contactEntry = siteEntry("site-contact");
+    const contact = (contactEntry?.metadata?.structured?.contact || {}) as Record<string, string>;
+    const knownPhones = [contact.phone, contact.whatsapp].filter(Boolean).map(normPhone);
+    const knownEmails = [contact.email].filter(Boolean).map((e) => e.toLowerCase());
+    const askedPhone = phoneM ? normPhone(phoneM[0]) : "";
+    const askedEmail = emailM ? emailM[0].toLowerCase().replace(/[.,;]+$/, "") : "";
+    if (!askedPhone && !askedEmail) {
+      // "Is this number correct?" with no number named anywhere:
+      // ask which one + give the published contact (never dump the
+      // raw bilingual site-contact body).
+      const pub = [contact.phone || contact.whatsapp, contact.email].filter(Boolean).join(" / ");
+      const fallback = txt3(script,
+        `Which number do you mean? Please share it and I'll check it against our published contact${pub ? ` — our published phone/WhatsApp and email are: ${pub}` : ""}.`,
+        `কোন নম্বরটির কথা বলছেন? নম্বরটি দিন, আমি প্রকাশিত যোগাযোগের সাথে মিলিয়ে দেখছি${pub ? ` — আমাদের প্রকাশিত ফোন/WhatsApp ও ইমেইল: ${pub}` : ""}।`,
+        `Kon number-tir kotha bolchen? Number-ti din, ami prokashito jogajoger sathe miliye dekhchi${pub ? ` — amader prokashito phone/WhatsApp o email: ${pub}` : ""}.`);
+      return { ...base, topic: "contact_verify", cards: [], facts: fallback, fallback,
+        deterministic: true,
+        sources: dedupeSources([{ title: txt3(script, "Contact information (website)", "যোগাযোগের তথ্য (ওয়েবসাইট)", "Jogajoger tottho (website)"),
+          url: contact.siteUrl || settings.siteBaseUrl }], 1) };
+    }
+    else {
+      const okPhone = askedPhone && knownPhones.includes(askedPhone);
+      const okEmail = askedEmail && knownEmails.includes(askedEmail);
+      const ok = Boolean(okPhone || okEmail);
+      const shown = [askedEmail, phoneM ? phoneM[0].trim() : ""].filter(Boolean).join(" / ");
+      const correct = [contact.email, contact.phone || contact.whatsapp].filter(Boolean).join(" / ");
+      const fallback = ok
+        ? txt3(script,
+          `Yes — ${shown} is correct. It matches the contact information published on our website${contact.siteUrl ? ` (${contact.siteUrl})` : ""}.`,
+          `জি, হ্যাঁ — ${shown} সঠিক। এটি আমাদের ওয়েবসাইটে প্রকাশিত যোগাযোগের তথ্যের সাথে মিলেছে${contact.siteUrl ? ` (${contact.siteUrl})` : ""}।`,
+          `Ji, ha — ${shown} sothik. Eta amader website-e prokashito jogajoger totther sathe mileche${contact.siteUrl ? ` (${contact.siteUrl})` : ""}.`)
+        : txt3(script,
+          `I can't confirm ${shown} — it does not match the contact information published on our website${correct ? `. The published contact is: ${correct}` : ""}. Please use the published contact so you reach the right team.`,
+          `আমি ${shown} নিশ্চিত করতে পারছি না — এটি আমাদের ওয়েবসাইটে প্রকাশিত যোগাযোগের তথ্যের সাথে মেলে না${correct ? `। প্রকাশিত যোগাযোগ: ${correct}` : ""}। সঠিক টিমের কাছে পৌঁছাতে প্রকাশিত যোগাযোগটিই ব্যবহার করুন।`,
+          `Ami ${shown} nishchit korte parchi na — eta amader website-e prokashito jogajoger totther sathe mele na${correct ? `. Prokashito jogajog: ${correct}` : ""}. Sothik team-er kache pouchate prokashito jogajogtai bebohar korun.`);
+      return { ...base, topic: "contact_verify", cards: [], facts: fallback, fallback,
+        deterministic: true,
+        sources: dedupeSources([{ title: txt3(script, "Contact information (website)", "যোগাযোগের তথ্য (ওয়েবসাইট)", "Jogajoger tottho (website)"),
+          url: contact.siteUrl || settings.siteBaseUrl }], 1) };
+    }
   }
-  return { topic, cards, facts, fallback,
-    snapshotServed: status.snapshotServed, lastSuccessAt: status.lastSuccessAt };
+
+  /* domain/hosting payer: answer ONLY from mirrored data; absent = honest
+   * unknown + lead offer, no cards, no invented policy. */
+  if (topic === "domain") {
+    // Strong payer semantics only: a feature line like "website on
+    // your own domain" does NOT say who pays (real-data live failure:
+    // bilingual feature dump instead of an honest answer). Lines are
+    // also filtered to the reply script.
+    const hits: string[] = [];
+    for (const e of entries) {
+      for (const line of String(e.body || "").split(/\n+/)) {
+        const l = line.trim();
+        if (l.length < 12 || l.length > 400) continue;
+        const bnLine = /[\u0980-\u09FF]{4,}/.test(l);
+        if (script === "bn" ? !bnLine && /[A-Za-z]{4,}/.test(l) : bnLine) continue;
+        if (/\b(domain|hosting)\b|ডোমেইন|হোস্টিং/i.test(l)
+          && /(\b(pay|pays|paid|cost|charge|fee|renewal|renew)\b|paid by|pay for|খরচ|টাকা দে|পরিশোধ)/i.test(l)
+          && !/connects your domain|approved domain|domain allowlist/i.test(l))
+          hits.push(l);
+      }
+    }
+    const uniq = [...new Set(hits)].slice(0, 4);
+    if (uniq.length) {
+      const facts = `${guard}\nDomain/hosting facts from the published data:\n${uniq.join("\n")}`;
+      const intro = txt3(script,
+        "From the published package information:",
+        "প্রকাশিত প্যাকেজ তথ্য থেকে:",
+        "Prokashito package tottho theke:");
+      return { ...base, cards: [], facts, fallback: `${intro}\n${uniq.join("\n")}`,
+        sources: dedupeSources([{ title: txt3(script, "Published package/FAQ information", "প্রকাশিত প্যাকেজ/FAQ তথ্য", "Prokashito package/FAQ tottho"), url: settings.siteBaseUrl }], 1),
+        leadOffer: { interest: entity?.name, source: "domain_question" } };
+    }
+    const fallback = txt3(script,
+      `I don't have that in the published package information, so I won't guess who pays for the domain${entity ? ` for ${entity.name}` : ""} — it depends on the package/quotation. If you leave your name and phone number (or email), the team will confirm it exactly for your case. It's completely optional; you can also keep chatting.`,
+      `প্রকাশিত প্যাকেজ তথ্যে এটি নেই, তাই ডোমেইনের খরচ কে দেবে তা আমি অনুমান করে বলব না${entity ? ` (${entity.name}-এর জন্য)` : ""} — এটি প্যাকেজ/কোটেশনের ওপর নির্ভর করে। আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) রেখে গেলে টিম আপনার ক্ষেত্রে ঠিকভাবে নিশ্চিত করে জানাবে। এটি সম্পূর্ণ ঐচ্ছিক; চাইলে কথা চালিয়ে যেতে পারেন।`,
+      `Prokashito package totthye eta nei, tai domain-er khoroch ke debe ta ami onuman kore bolbo na${entity ? ` (${entity.name}-er jonno)` : ""} — eta package/quotation-er upor nirbhor kore. Apnar naam o phone number (othoba email) rekhe gele team apnar khetre thikbhabe nishchit kore janabe. Eta sompurno oichhik; chaile kotha chaliye jete paren.`);
+    return { ...base, cards: [], facts: fallback, fallback, deterministic: true, sources: [],
+      leadOffer: { interest: entity?.name, source: "domain_question" } };
+  }
+
+  if (topic === "faq" || topic === "process" || topic === "contact" || topic === "about") {
+    const kind = topic === "faq" ? "site-faq" : topic === "process" ? "site-process"
+      : topic === "contact" ? "site-contact" : "site-about";
+    const entry = siteEntry(kind);
+    if (!entry && topic !== "about") return null;
+    const rawBody = String(entry?.body || "").slice(0, 4000);
+    // Bilingual mirrored bodies must not dump both languages: keep
+    // lines in the reply script (numbers/URLs survive either way).
+    const body = rawBody.split(/\n+/).filter((l) => {
+      const bnLine = /[\u0980-\u09FF]{4,}/.test(l);
+      if (script === "bn") return bnLine || !/[A-Za-z]{4,}/.test(l);
+      return !bnLine;
+    }).join("\n").trim() || rawBody;
+    const facts = [guard, body,
+      cards.length ? `Related products (cards shown):\n${cards.map(cardFact).join("\n")}` : ""]
+      .filter(Boolean).join("\n\n");
+    const fallback = body ? body.slice(0, 1800)
+      : `${txt3(script, "Here are our products and services:", "আমাদের পণ্য ও সেবা:", "Amader ponno o seba:")}\n${cards.map((c) => cardFallbackLine(c, script)).join("\n")}`;
+    return { ...base, cards: topic === "about" ? cards.slice(0, 3) : [],
+      facts, fallback,
+      sources: dedupeSources([
+        ...(entry ? [{ title: String(entry.title || topic), url: settings.siteBaseUrl }] : []),
+        ...(topic === "about" ? cardSources() : []),
+      ], 4) };
+  }
+
+  if (!cards.length) return null;
+  const facts = [
+    `Public mirror data (last synced ${status.lastSuccessAt || "unknown"}${status.snapshotServed ? ", serving last snapshot" : ""}). ${guard}`,
+    entity ? `The customer is asking about ${entity.name} ONLY — do not bring in other products.` : "",
+    oneTime ? "The customer asked for ONE-TIME pricing only." : monthly ? "The customer asked for MONTHLY pricing only." : "",
+    topic === "offers" || topic === "discount"
+      ? "These are the CURRENT package offers/prices (compare price = regular price). There is no flash sale or coupon here. Never promise an extra discount/waiver beyond the shown prices; for a custom quote, offer to take name/phone/email for the team."
+      : "",
+    ...cards.map(cardFact),
+  ].filter(Boolean).join("\n");
+  const intro = topic === "pricing"
+    ? txt3(script, oneTime ? "Here are the one-time packages and prices:" : "Here are the packages and pricing:",
+        oneTime ? "এককালীন প্যাকেজ ও মূল্য:" : "আমাদের প্যাকেজ ও মূল্য:",
+        oneTime ? "Ekkalin package o dam:" : "Amader package o dam:")
+    : topic === "offers"
+      ? txt3(script, "Here are the current package offers and prices:", "বর্তমান প্যাকেজ অফার ও মূল্য:", "Bortoman package offer o dam:")
+      : topic === "discount"
+        ? txt3(script,
+          `I understand — the prices I can offer are the current published ones below; I can't add an extra waiver/discount beyond them. For a custom quote${entity ? ` on ${entity.name}` : ""}, leave your name and phone number (or email) and the team will check what is possible. It's completely optional.`,
+          `বুঝতে পেরেছি — আমি বর্তমান প্রকাশিত মূল্যই দিতে পারি; এর বাইরে অতিরিক্ত ছাড়/ওয়েভার দেওয়ার সুযোগ আমার নেই।${entity ? ` ${entity.name}-এর জন্য` : ""} কাস্টম কোট চাইলে আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) দিন, টিম দেখে জানাবে কী সম্ভব। এটি সম্পূর্ণ ঐচ্ছিক।`,
+          `Bujhte perechi — ami bortoman prokashito dam-i dite pari; er baire otirikto chhar/waiver dewar sujog amar nei.${entity ? ` ${entity.name}-er jonno` : ""} Custom quote chaile apnar naam o phone number (othoba email) din, team dekhe janabe ki sombhob. Eta sompurno oichhik.`)
+        : topic === "service"
+          ? txt3(script, "Here are our services:", "আমাদের সেবাসমূহ:", "Amader sebasomuho:")
+          : topic === "list"
+            ? txt3(script, "Here are our products and services:", "আমাদের পণ্য ও সেবা:", "Amader ponno o seba:")
+            : txt3(script, entity ? `Here is ${entity.name} and its packages:` : "Here are our products and packages:",
+                entity ? `${entity.name} ও এর প্যাকেজ:` : "আমাদের পণ্য ও প্যাকেজ:",
+                entity ? `${entity.name} o er package:` : "Amader ponno o package:");
+  const fallback = `${intro}\n${cards.map((c) => cardFallbackLine(c, script)).join("\n")}`;
+  return { ...base, cards, facts, fallback, sources: cardSources(),
+    deterministic: topic === "offers" || topic === "discount",
+    leadOffer: topic === "discount" || topic === "offers"
+      ? { interest: entity?.name, source: topic === "discount" ? "custom_quote" : "offer_followup" }
+      : undefined };
 }

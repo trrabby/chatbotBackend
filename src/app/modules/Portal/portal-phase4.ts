@@ -32,6 +32,7 @@ import {
 import { MemorySourceService, refreshSource, runWebsiteImport, assertApprovedDomain, assertUrlSafe } from "../KnowledgeBase/website.crawl";
 import { FaqStore, faqView, normalizeQuestion } from "../Answering/answering.store";
 import { getAnsweringSettings } from "../Answering/answering.settings";
+import { answerUnansweredQuestion } from "../Answering/unanswered-learn";
 
 const db = prisma as any;
 const iso = (v: any): string | null => (v ? new Date(v).toISOString() : null);
@@ -240,6 +241,7 @@ export async function unansweredToFaq(clientKey: string, id: string, body: any, 
   const q = await db.unansweredQuestion.findFirst({ where: { id, clientKey, deletedAt: null } });
   if (!q) throw new ClassifiedError(404, "Unanswered question not found for this client.", "UNANSWERED_NOT_FOUND");
   const answer = String(body?.answer || "").trim();
+  const approveNow = body?.approve === true && !!answer;
   if (answer.length > 8000) throw new ClassifiedError(400, "answer must be at most 8000 characters.", "FAQ_INVALID");
   const settings = await getAnsweringSettings(clientKey);
   const normalized = normalizeQuestion(String(q.question));
@@ -248,16 +250,17 @@ export async function unansweredToFaq(clientKey: string, id: string, body: any, 
   let faq: any; let created = false;
   if (existing) {
     faq = existing;
-    if (answer && existing.status === "candidate" && (existing.metadata?.needsAnswer || !String(existing.answer || "").trim() || /^TODO:/.test(String(existing.answer))))
+    if (answer && existing.status === "candidate" && (existing.metadata?.needsAnswer || !String(existing.answer || "").trim() || /^TODO:/.test(String(existing.answer)) || approveNow))
       faq = await FaqStore.update(clientKey, String(existing.id),
-        { answer, metadata: { ...(existing.metadata || {}), needsAnswer: false, unansweredId: String(q.id) } },
+        { answer, ...(approveNow ? { status: "approved" } : {}),
+          metadata: { ...(existing.metadata || {}), needsAnswer: false, unansweredId: String(q.id) } },
         actor.email || actor.userId, settings);
   } else {
     faq = await FaqStore.create(clientKey, {
       question: String(q.question).slice(0, 1000),
       answer: answer || "TODO: write the approved answer for this question.",
       language: /[\u0980-\u09FF]/.test(String(q.question)) ? "bn" : "en",
-      status: "candidate", source: "unanswered",
+      status: approveNow ? "approved" : "candidate", source: "unanswered",
       metadata: { unansweredId: String(q.id), sessionId: q.sessionId || null, intent: q.intent || null, needsAnswer: !answer },
     }, actor.email || actor.userId, settings);
     created = true;
@@ -274,7 +277,9 @@ export async function unansweredToFaq(clientKey: string, id: string, body: any, 
     faq: faqView(faq, settings), candidate: faqView(faq, settings), created,
     needsAnswer: !answer && faq.status === "candidate" && !!faq.metadata?.needsAnswer,
     unanswered: handled ? unansweredView(handled) : null,
-    note: "FAQ candidate created for approval — approve it in Answering → FAQ before the bot uses it.",
+    note: faq.status === "approved"
+      ? "Approved FAQ saved — the chatbot will use this answer next time this question is asked."
+      : "FAQ candidate created for approval — approve it in Answering → FAQ before the bot uses it.",
   };
 }
 
@@ -743,6 +748,14 @@ export const Phase4Controller = {
   }),
   unansweredFaq: wrap(async (req, res) => {
     const out = await unansweredToFaq(principalOf(req).clientKey, String(req.params.id), req.body || {}, actorOf(req));
+    res.status(out.created ? 201 : 200).json({ success: true, data: out });
+  }),
+  /* Answer-and-learn: typed answer → approved FAQ + published indexed
+     memory + queue resolved, in one step (no second approval). */
+  unansweredAnswer: wrap(async (req, res) => {
+    const p = principalOf(req);
+    const out = await answerUnansweredQuestion(p.clientKey, String(req.params.id), req.body || {},
+      { actorId: p.userId, actorType: "portal", label: p.email || p.userId, ip: ipOf(req) });
     res.status(out.created ? 201 : 200).json({ success: true, data: out });
   }),
 

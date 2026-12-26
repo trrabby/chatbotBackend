@@ -27,7 +27,9 @@
 import { aiChat, type AiMessage } from "../Ai/ai.client";
 import { buildSopSystemPrompt } from "../Ai/ai.sop";
 import { config } from "../../../config";
-import { txt, type Lang } from "../Language/language";
+import { txt, type Lang, type ReplyScript } from "../Language/language";
+import { fuzzyExpansions, normaliseFuzzyMessage } from "../Chat/fuzzy";
+import { dedupeSources } from "../Mirror/mirror.service";
 import { retrieveKnowledge, type RetrievedChunk } from "../KnowledgeBase/knowledgebase.service";
 import { ProductIndexService } from "../ProductIndex/productindex.service";
 import { ShopConnectorService } from "../ShopConnector/shopconnector.service";
@@ -101,6 +103,10 @@ export interface AnsweringInput {
   /** Facts-derived reply used ONLY when no AI can compose (never a
    *  preset answer when AI is available). */
   fallbackReply?: string;
+  /** Correction round: agency/informative/mirror client — never search a
+   *  shop catalogue/product index or flash-sale routes for it. */
+  nonShop?: boolean;
+  replyScript?: ReplyScript;
 }
 export interface AnsweringDeps {
   ai?: (messages: AiMessage[]) => Promise<string | null>;
@@ -121,11 +127,15 @@ const money = (n?: number): string => (n === undefined ? "" : `${n} ${config.cur
 /* ── 2. AI query extraction + keyword fallback ───────────────────────── */
 const EXTRACT_SYSTEM = `You read a shop customer's message — a human problem, need or question in Bangla, English or Banglish (Bangla written in English letters) — and turn it into search material for the shop's saved index (memory, products, FAQ). Reply with STRICT JSON only, no prose, no code fences:
 {"coreWords":["<up to 10 core words: the problem/need/product words, English canonical form>"],"entities":["<named things: product names, brands, categories, places, order/product references>"],"queries":["<up to 6 short search queries a catalogue/index would match: mix English, Bangla and Banglish forms of the same need, product-type and benefit words>"],"synonymSuggestions":[{"term":"<customer word, e.g. dam>","canonical":"<index word, e.g. price>"}],"ambiguous":<true only if the message is too vague to answer without one clarifying question>,"health":<true if a health/body concern>}
-Rules: never invent a brand or product; queries are search phrases, not sentences; translate Banglish core words to their English meaning in coreWords but keep one Banglish query as written; synonymSuggestions only for clear word-meaning pairs in this message.`;
+Rules: never invent a brand or product; queries are search phrases, not sentences; translate Banglish core words to their English meaning in coreWords but keep one Banglish query as written; synonymSuggestions only for clear word-meaning pairs in this message. Correct obvious typos in coreWords/queries (cahtbot->chatbot, sotre->store, waver->waiver, packege->package) and translate Banglish (ponno=product, seba=service, dam=price, kinte=buy).`;
 
 export function keywordExtraction(message: string, synonyms: SynonymMap = {}, maxQueries = 6): Extraction {
   const canonical = applySynonyms(message, synonyms);
-  const core = coreTokens(canonical).slice(0, 10);
+  // Correction round: typo/Banglish core-word expansion (cahtbot->chatbot,
+  // sotre->store, waver->waiver, packege->package, ponno->product) so the
+  // saved index matches what the customer meant.
+  const expanded = fuzzyExpansions(message);
+  const core = [...new Set([...coreTokens(canonical), ...expanded])].slice(0, 10);
   const entities = [...new Set([
     ...(message.match(/"([^"]{2,60})"/g) || []).map((s) => s.replace(/"/g, "")),
     ...(message.match(/\b[A-Z][a-zA-Z0-9-]{2,}(?:\s+[A-Z][a-zA-Z0-9-]{2,})*/g) || []),
@@ -136,6 +146,7 @@ export function keywordExtraction(message: string, synonyms: SynonymMap = {}, ma
     if (t.length >= 2 && !queries.some((x) => x.toLowerCase() === t.toLowerCase())) queries.push(t);
   };
   push(core.join(" "));
+  if (expanded.length) push(normaliseFuzzyMessage(canonical).replace(/[?!.।]/g, ""));
   push(canonical.replace(/[?!.।]/g, ""));
   for (const e of entities) push(e);
   if (core.length > 2) push(core.slice(0, Math.ceil(core.length / 2)).join(" "));
@@ -329,9 +340,12 @@ export async function searchSavedIndex(
   }
 
   // Product index (saved, price/stock stripped) + live search per query.
-  const productIndex = deps.productIndex
-    || ((ck: string, q: string) => ProductIndexService.retrieveCandidates(ck, q, 12));
-  const liveSearch = deps.liveSearch || defaultLiveSearch;
+  const productIndex = input.nonShop && !deps.productIndex
+    ? async () => null
+    : deps.productIndex || ((ck: string, q: string) => ProductIndexService.retrieveCandidates(ck, q, 12));
+  const liveSearch = input.nonShop && !deps.liveSearch
+    ? async () => [] as ShopProduct[]
+    : deps.liveSearch || defaultLiveSearch;
   const [indexLists, liveLists] = await Promise.all([
     Promise.all(queries.slice(0, 3).map((q) =>
       productIndex(clientKey, q).then((r) => ({ q, ranked: r?.ranked || [] })).catch(() => ({ q, ranked: [] })))),
@@ -352,7 +366,7 @@ export async function searchSavedIndex(
   // product index + catalogue evidence, live-refreshed) feeds the same
   // matched-data pool — the unified answer still comes from the pipeline.
   let solutionKind: string | undefined;
-  if (input.intent === "solution") {
+  if (input.intent === "solution" && !input.nonShop) {
     const solutionSearch = deps.solutionSearch
       || ((ck: string, msg: string) => SolutionService.findSolutions(msg, ck, {
         history: (input.history || []).filter((h) => h.role === "user").map((h) => h.content).slice(-3),
@@ -398,7 +412,8 @@ export async function searchSavedIndex(
 
   // Live route facts + caller-fetched live facts (changing data).
   const routeFacts = deps.routeFacts || fetchRouteFacts;
-  for (const item of await routeFacts(clientKey, input.message, extraction).catch(() => [])) add(item);
+  if (!input.nonShop)
+    for (const item of await routeFacts(clientKey, input.message, extraction).catch(() => [])) add(item);
   if (input.extraFacts?.trim())
     add({ kind: "live_fact", id: "caller-live-facts", title: "Live facts for this question",
       text: input.extraFacts.trim().slice(0, 3000), score: 0.95 });
@@ -449,9 +464,13 @@ async function verifyFaqLiveFacts(
     const extraction = keywordExtraction(input?.message || entry.question, {});
     const routed = input ? await routeFacts(clientKey, input.message, extraction).catch(() => []) : [];
     const haystack = `${input?.extraFacts || ""}\n${routed.map((r) => r.text).join("\n")}`;
-    if (!haystack.trim()) return { ok: false, products: [], reason: "live facts could not be re-fetched" };
     const figures = [...String(entry.answer).matchAll(/(?:৳|tk|taka|bdt)?\s*(\d[\d,]{1,})/gi)]
       .map((m) => m[1].replace(/,/g, ""));
+    // A taught answer whose only "live" signal is a word like
+    // "available" carries no figure to re-verify — reuse it as taught
+    // (owner/portal Save & learn must answer next time, mirror too).
+    if (!figures.length) return { ok: true, products: [] };
+    if (!haystack.trim()) return { ok: false, products: [], reason: "live facts could not be re-fetched" };
     const missing = figures.filter((f) => !new RegExp(`(^|[^0-9])${f}([^0-9]|$)`).test(haystack.replace(/,/g, "")));
     return missing.length
       ? { ok: false, products: [], reason: "stored live figure no longer matches live facts" }
@@ -492,7 +511,9 @@ async function composeUnified(
   const facts = [
     `Customer's problem/question, in their own words: "${input.message}"`,
     `Core words understood: ${extraction.coreWords.join(", ") || "(none)"}${extraction.entities.length ? ` | Entities: ${extraction.entities.join(", ")}` : ""}`,
-    `ALL matched saved data from this shop's index (memory, products, FAQ) and live routes — this is the ONLY source for facts, prices, stock, dates and policies. Product cards are shown below your message, so do not repeat a full price list:`,
+    input.nonShop
+      ? `ALL matched saved data (memory, packages, FAQ) — this is the ONLY source for facts and prices. This client is a software/agency/informative business, NOT a shop: never mention a shop catalogue, flash sale, coupon, cart, stock, delivery or checkout. Cards are shown below your message, so do not repeat a full price list:`
+      : `ALL matched saved data from this shop's index (memory, products, FAQ) and live routes — this is the ONLY source for facts, prices, stock, dates and policies. Product cards are shown below your message, so do not repeat a full price list:`,
     ...items.map((i, n) => `[${n + 1}] (${i.kind}) ${i.title}\n${i.text}`),
     `Write ONE unified answer to the customer's actual problem from this data. Never invent a product, price, stock, date, policy or promise that is not above. If the data only partly answers, answer that part plainly and ask ONE short follow-up question. Never mention indexes, queries, citations or internal machinery.`,
     input.intent === "solution" ? `The customer described a problem: acknowledge it warmly, present each genuinely related product as something that may help (based only on its own evidence above), with its live price/stock, and end with ONE next step.` : "",
@@ -501,8 +522,8 @@ async function composeUnified(
   try {
     const out = await ai([
       { role: "system", content: buildSopSystemPrompt({
-        lang: input.lang, facts, memoryText: input.memoryText,
-        ownerInstructions: input.ownerInstructions }) },
+        lang: input.lang, facts, memoryText: input.memoryText, replyScript: input.replyScript,
+        nonShop: input.nonShop, ownerInstructions: input.ownerInstructions }) },
       ...(input.history || []).slice(-12).map((h) => ({ role: h.role, content: h.content })),
       { role: "user", content: `${quoteLine(input)}${input.message}` },
     ]);
@@ -518,8 +539,8 @@ async function composeClarify(
   try {
     const out = await ai([
       { role: "system", content: buildSopSystemPrompt({
-        lang: input.lang, memoryText: input.memoryText,
-        ownerInstructions: input.ownerInstructions, conversational: true }) },
+        lang: input.lang, memoryText: input.memoryText, replyScript: input.replyScript,
+        nonShop: input.nonShop, ownerInstructions: input.ownerInstructions, conversational: true }) },
       { role: "user", content: `The customer's message is not clear enough to answer without guessing. Core words understood: ${extraction.coreWords.join(", ") || "(none)"}. Closest saved topics found: ${titles.join("; ") || "(none)"}. Ask exactly ONE short clarifying question that would let you answer correctly. Do not answer the original question, do not list products or prices, do not ask for contact details.\n\nCustomer message: ${quoteLine(input)}${input.message}` },
     ]);
     const text = (out || "").trim();
@@ -530,9 +551,15 @@ async function composeClarify(
     `Just to be sure I help with the right thing${topic ? ` about "${topic}"` : ""} — could you tell me a little more about what you need?`,
     `সঠিকভাবে সাহায্য করতে${topic ? ` "${topic}" সম্পর্কে` : ""} আরেকটু বিস্তারিত বলবেন কি — ঠিক কী দরকার আপনার?`);
 }
-/** No-AI fallback: the matched saved data itself, never preset wording. */
+/** No-AI fallback: the matched saved data itself, never preset wording.
+ *  Internal labels never reach the customer: a saved FAQ shows only its
+ *  answer, not "Saved FAQ: … Q: … A: …". */
 function dataFallback(items: MatchedItem[]): string {
-  return items.slice(0, 4).map((i) => i.kind === "product" ? i.text : `${i.title}\n${i.text}`).join("\n\n").slice(0, 2500);
+  return items.slice(0, 4).map((i) => {
+    if (i.kind === "product") return i.text;
+    if (i.kind === "faq") return i.text.replace(/^Q:[\s\S]*?\nA:\s*/, "");
+    return `${i.title}\n${i.text}`;
+  }).join("\n\n").slice(0, 2500);
 }
 
 /* ── the pipeline ────────────────────────────────────────────────────── */
@@ -599,8 +626,9 @@ export async function runAnswering(input: AnsweringInput, deps: AnsweringDeps = 
   const citations: Citation[] = items.map((i) => ({
     kind: i.kind, id: i.id, title: i.title, score: Math.round(i.score * 1000) / 1000, query: i.query,
   }));
-  const sources: SourceLink[] = items.filter((i) => i.kind === "memory")
-    .map((i) => ({ title: i.title, url: "", snippet: i.text.slice(0, 200) }));
+  const sources: SourceLink[] = dedupeSources(items
+    .filter((i) => i.kind === "memory" && i.score >= 0.3)
+    .map((i) => ({ title: i.title, url: "", snippet: i.text.slice(0, 200) })), 4);
 
   // Confidence gate: weak/ambiguous match → ONE clarifying question.
   const clarifyBar = extraction.ambiguous

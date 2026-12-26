@@ -18,7 +18,23 @@ const zero = (clientKey: string): Analytics => ({
 export const AdminService = {
   async logUnanswered(clientKey: string, question: string, intent?: string, sessionId?: string) {
     try {
-      const row = await prisma.unansweredQuestion.create({ data: { clientKey, question, intent, sessionId } });
+      // One open queue row per question: repeats bump occurrenceCount +
+      // lastSeenAt instead of flooding the dashboard queue with copies.
+      const db = prisma as any;
+      const existing = await db.unansweredQuestion.findFirst({
+        where: { clientKey, question, resolved: false, deletedAt: null },
+      }).catch(() => null);
+      if (existing) {
+        await db.unansweredQuestion.update({
+          where: { id: existing.id },
+          data: { occurrenceCount: (existing.occurrenceCount ?? 1) + 1, lastSeenAt: new Date(),
+            ...(sessionId ? { sessionId } : {}) },
+        });
+        return;
+      }
+      const row = await prisma.unansweredQuestion.create({
+        data: { clientKey, question, intent, sessionId, lastSeenAt: new Date() } as any,
+      });
       void notifyUnansweredPush({ clientKey, questionId: String(row.id), question }).catch(() => null);
     } catch { /* best-effort */ }
   },

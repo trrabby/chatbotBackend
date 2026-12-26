@@ -86,6 +86,7 @@ export const BN_MESSAGES: Record<string, string> = {
   LEAD_UPDATE_INVALID: "লিড আপডেটের তথ্য ঠিক নেই — যাচাই করে আবার দিন।",
   CONVERSATION_NOT_FOUND: "এই ক্লায়েন্টের জন্য কথোপকথন পাওয়া যায়নি।",
   UNANSWERED_NOT_FOUND: "উত্তরহীন প্রশ্নটি পাওয়া যায়নি।",
+  UNANSWERED_ANSWER_REQUIRED: "আগে উত্তরটি লিখুন (অন্তত ২ অক্ষর) — সংরক্ষণ করলেই বট এটি শিখে নেবে, তাই খালি রাখা যাবে না।",
   FAQ_ANSWER_REQUIRED: "FAQ-এর উত্তর দিন, তারপর অনুমোদনের জন্য পাঠান।",
   CHANNEL_FEATURE_NOT_GRANTED: "এই চ্যানেলের লাইসেন্স ফিচার এই ক্লায়েন্টকে দেওয়া হয়নি।",
   CHANNEL_CONNECT_INVALID: "চ্যানেল কানেক্টের তথ্য ঠিক নেই — আইডি ও টোকেন যাচাই করুন।",

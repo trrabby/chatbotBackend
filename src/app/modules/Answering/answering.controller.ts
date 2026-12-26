@@ -325,6 +325,9 @@ export function registerOwnerAnsweringRoutes(router: Router): void {
       outputRatePer1M: q.outputRatePer1M === undefined ? undefined : Number(q.outputRatePer1M),
       currency: q.currency ? String(q.currency) : undefined }) });
   }));
+  /* Unanswered queue + answer-and-learn owner routes live in dev.route
+     (GET /clients/:id/unanswered, POST .../unanswered/:uid/answer);
+     portal mirror is POST /api/portal/unanswered/:id/answer. */
   router.get("/clients/:id/faq/duplicates", h.faqDuplicates);
   router.post("/clients/:id/faq/bulk", h.bulkFaq);
   router.get("/clients/:id/faq", h.listFaq);

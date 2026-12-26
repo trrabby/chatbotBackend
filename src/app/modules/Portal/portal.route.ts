@@ -37,6 +37,7 @@ router.get("/conversations", PortalController.conversations);
 router.get("/conversations/:sessionId", Phase4Controller.conversation);
 router.get("/unanswered", PortalController.unanswered);
 router.post("/unanswered/:id/faq", requirePortalRole("staff"), Phase4Controller.unansweredFaq);
+router.post("/unanswered/:id/answer", requirePortalRole("staff"), Phase4Controller.unansweredAnswer); // answer → approved FAQ + memory, learned
 router.patch("/unanswered/:id", requirePortalRole("staff"), PortalController.resolveUnanswered);
 router.post("/unanswered/:id/suggest-knowledge", requirePortalRole("staff"), PortalController.suggestKnowledge);
 router.get("/settings", PortalController.settings);

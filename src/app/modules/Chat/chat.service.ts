@@ -5,7 +5,7 @@ import { aiChat } from "../Ai/ai.client";
 import { buildSopSystemPrompt } from "../Ai/ai.sop";
 import { AdminService } from "../Admin/admin.service";
 import { KnowledgeService } from "../Knowledge/knowledge.service";
-import { extractLanguageDirective, aiLanguageHint, detectLanguage, Lang, quickRepliesFor, resolveLanguage, txt } from "../Language/language";
+import { extractLanguageDirective, aiLanguageHint, detectLanguage, detectReplyScript, Lang, quickRepliesFor, resolveLanguage, resolveReplyScript, scriptToLang, txt, txt3, type ReplyScript } from "../Language/language";
 import { ProductFilters, ShopConnectorService } from "../ShopConnector/shopconnector.service";
 import { describeOrder, describeShipment, trackingFallback } from "./tracking.format";
 import { suggestionsFor } from "./suggest";
@@ -29,7 +29,7 @@ import { ReviewsService } from "../Reviews/reviews.service";
 import { SettingsService } from "../Settings/settings.service";
 import { ShoppingResult, ShoppingService } from "../Shopping/shopping.service";
 import { runAnswering, type AnsweringResult } from "../Answering/answering.pipeline";
-import { mirrorAnswerFor, type MirrorCard } from "../Mirror/mirror.service";
+import { dedupeSources, getClientRouting, mirrorAnswerFor, sanitiseCards, type MirrorCard } from "../Mirror/mirror.service";
 export interface ChatReply { sessionId: string; reply: string; intent: string; language: Lang; products: ShopProduct[]; recommendations: ShopProduct[]; sources: SourceLink[]; quickReplies: string[];
   /** V4: tap-to-shop menu actions for this reply (widget buttons / Messenger quick replies). */
   actions: MenuAction[]; /** V4: cart snapshot after a shopping action. */ cart?: ShoppingResult["cart"];
@@ -44,6 +44,8 @@ export interface ChatReply { sessionId: string; reply: string; intent: string; l
    *  bn/en, price/compare, plan type, features, CTA link) for mirror-enabled
    *  clients. Empty for ordinary shop clients. */
   cards: MirrorCard[];
+  /** Correction round: en / bn (Bengali script) / banglish (Roman Bangla). */
+  replyScript?: ReplyScript;
   /** Phase 2 mirror internal state (snapshot served on source failure). */
   mirror?: { topic: string; snapshotServed: boolean; lastSuccessAt: string | null } }
 export interface ChatInput { sessionId?: string; visitorId?: string; message: string; area?: "inside" | "outside"; subtotal?: number; shopJwt?: string; phone?: string; orderNumber?: string; language?: Lang;
@@ -104,6 +106,8 @@ const fmtOffer = (o: ShopOffer) => {
  * converses with context instead of answering each message cold.
  */
 export interface AiCtx {
+  script?: ReplyScript;
+  nonShop?: boolean;
   history?: { role: "user" | "assistant"; content: string }[];
   memoryText?: string;
   ownerInstructions?: string;
@@ -124,7 +128,7 @@ const aiMessages = (lang: Lang, message: string, facts: string, ctx?: AiCtx, con
   // instructions, so they travel as a user-role context block (the V4.6
   // shape) — the model then talks ABOUT the shop instead of reading the
   // catalogue out as a list next to the product cards.
-  { role: "system" as const, content: buildSopSystemPrompt({ lang, facts: conversational ? undefined : facts, memoryText: ctx?.memoryText, ownerInstructions: ctx?.ownerInstructions, conversational }) },
+  { role: "system" as const, content: buildSopSystemPrompt({ lang, facts: conversational ? undefined : facts, memoryText: ctx?.memoryText, ownerInstructions: ctx?.ownerInstructions, conversational, replyScript: ctx?.script, nonShop: ctx?.nonShop }) },
   ...(ctx?.history || []).map(h => ({ role: h.role, content: h.content })),
   { role: "user" as const, content: conversational && facts ? `Context from the shop's real data:\n${facts}\n\nCustomer message: ${quoteLine}${message}` : `${quoteLine}${message}` },
   ];
@@ -360,12 +364,25 @@ export const ChatService = {
     // additional SOP instructions. Every aiCompose/aiConverse below
     // receives it, so the AI answers WITH the conversation, not cold.
     const mem: SessionMemory = await SessionMemoryService.get(clientKey, input.sessionId as string).catch(() => ({ lastShown: [], topics: [], history: [] }));
-    // V4.8: STICKY language — a bare product name / "inside" / a number keeps the language the customer
-    // was already using, instead of flipping the whole chat on one ambiguous word.
-    if (!input.language) lang = resolveLanguage(input.message, mem.language as Lang | undefined);
-    // V5.3: an explicit request ("write me in Bengali") is a STANDING preference — it beats per-message detection until changed.
-    if (dir) lang = dir.lang; else if (!input.language && mem.languagePref) lang = mem.languagePref;
+    // Correction round: per-message language/script. A CLEAR signal in
+    // THIS message (English words / Bengali script / Banglish markers)
+    // beats the widget-supplied language (live bug: site default "bn"
+    // forced Bangla replies to English questions) and the sticky
+    // language. Ambiguous messages ("yes.", a name, a number) keep the
+    // previous script. An explicit directive ("reply in English") is a
+    // standing preference; Banglish still answers in Roman Bangla.
+    const script: ReplyScript = dir
+      ? (dir.lang === "bn" && detectReplyScript(input.message) === "banglish" ? "banglish" : dir.lang)
+      : resolveReplyScript(input.message, {
+          previous: mem.replyScript || (mem.language as Lang | undefined),
+          supplied: input.language, pref: mem.languagePref });
+    lang = scriptToLang(script);
+    // Business-type routing guard: agency/informative/mirror clients are
+    // NOT shops — no catalogue/flash/coupon/cart/stock routing for them.
+    const routing = await getClientRouting(clientKey).catch(() => null);
+    const nonShop = routing?.nonShop === true;
     const aiCtx: AiCtx = {
+      script, nonShop,
       history: mem.history.slice(-12),
       memoryText: renderMemory(mem),
       ownerInstructions: resolved?.aiInstructions || "",
@@ -392,7 +409,7 @@ export const ChatService = {
           clientKey, message: input.message, lang, intent: String(intent),
           sessionId: input.sessionId, history: aiCtx.history,
           memoryText: aiCtx.memoryText, ownerInstructions: aiCtx.ownerInstructions,
-          replyTo, verifiedUser: verifiedUserCache,
+          replyTo, verifiedUser: verifiedUserCache, nonShop, replyScript: script,
           extraFacts: opts.extraFacts, knownProducts: opts.knownProducts, skipFaq: opts.skipFaq, fallbackReply: opts.fallbackReply,
         });
         if (result.kind !== "none") {
@@ -414,21 +431,155 @@ export const ChatService = {
     // (stale stored FAQ skipped — prices must be the synced ones) + cards[].
     // No snapshot / mirror off / other topic -> null -> master fallback below.
     // Guided flows and structured actions always win.
-    if (!dir?.pure && !input.action?.type
+    // ── LEAD INTENT + "yes." CONTINUATION (non-shop/mirror clients):
+    // "kinte chai" / "i want to take it. my name it Towfiq" starts a lead
+    // (name captured, phone optional, lead created when contact given);
+    // a bare "yes." after an offer/custom-quote question continues it.
+    // Never a catalogue failure, never a cart/delivery flow.
+    const isYesEarly = (msg: string) =>
+      /^(yes|yeah|yep|sure|ok|okay|ji|ha|hmm|ঠিক আছে|হ্যাঁ|জি)[.!\s]*$/i.test(msg.trim());
+    const pendingAskNow = LeadsService.getPendingLeadAsk(sessionKey);
+    // A pending lead ask must never trap a clear new question: only a
+    // phone/email, a bare yes, or a plausible name-only answer belongs
+    // to the ask; anything else clears it and is answered normally.
+    const plausibleNameOnly = (msg: string): boolean => {
+      const d = parseLeadDetails(msg);
+      if (!d.name || d.phone || d.email) return false;
+      const words = d.name.trim().split(/\s+/);
+      return words.length <= 3
+        && !/(ki|koto|ache|chai|ponno|product|package|price|dam|offer|what|show|tell|school|chatbot|elite|webcraft|domain|number|correct|more|about|jonno|kichu)/i.test(d.name);
+    };
+    if (pendingAskNow && !isYesEarly(input.message)
+        && !parseLeadDetails(input.message).phone
+        && !parseLeadDetails(input.message).email
+        && !plausibleNameOnly(input.message)
+        && !/my name|i am|i'm|call me|naam|নাম/i.test(input.message)) {
+      LeadsService.clearPendingLeadAsk(sessionKey);
+    }
+    const isYes = /^(yes|yeah|yep|sure|ok|okay|ji|ha|hmm|ঠিক আছে|হ্যাঁ|জি)[.!\s]*$/i.test(input.message.trim());
+    const lastAssistant = [...mem.history].reverse().find((h) => h.role === "assistant")?.content || "";
+    const offerWasAsked = Boolean(mem.pendingLeadOffer || pendingAskNow)
+      || /(leave your name|custom quote|shall i|want me to|contact you|নাম ও ফোন|কাস্টম কোট)/i.test(lastAssistant);
+    if (nonShop && leadCaptureEnabled && !dir?.pure && !input.action?.type
+        && !GiftService.hasFlow(sessionKey) && !ReturnsService.hasFlow(sessionKey)) {
+      if (isYes && offerWasAsked) {
+        const interest = mem.pendingLeadOffer?.interest || pendingAskNow?.productInterest || mem.lastEntity?.name;
+        LeadsService.setPendingLeadAsk(sessionKey, {
+          productInterest: interest, channel,
+          source: mem.pendingLeadOffer?.source || pendingAskNow?.source || "offer_followup" });
+        mem.pendingLeadOffer = undefined;
+        reply = mem.customer?.name
+          ? txt3(script,
+            `Thank you, ${mem.customer.name}. Please share your phone number (or email) so the team can contact you${interest ? ` about ${interest}` : ""}. It's completely optional — you can also keep chatting.`,
+            `ধন্যবাদ, ${mem.customer.name}। টিম যাতে যোগাযোগ করতে পারে${interest ? ` (${interest} সম্পর্কে)` : ""}, আপনার ফোন নম্বর (অথবা ইমেইল) দিন। এটি সম্পূর্ণ ঐচ্ছিক — চাইলে কথা চালিয়ে যেতে পারেন।`,
+            `Dhonnobad, ${mem.customer.name}. Team jate jogajog korte pare${interest ? ` (${interest} somporke)` : ""}, apnar phone number (othoba email) din. Eta sompurno oichhik — chaile kotha chaliye jete paren.`)
+          : txt3(script,
+            `Of course. Please leave your name and phone number (or email) here and the team will contact you${interest ? ` about ${interest}` : ""}. It's completely optional — you can also keep chatting.`,
+            `অবশ্যই। আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) এখানে দিন, টিম যোগাযোগ করবে${interest ? ` (${interest} সম্পর্কে)` : ""}। এটি সম্পূর্ণ ঐচ্ছিক — চাইলে কথা চালিয়ে যেতে পারেন।`,
+            `Obosshoi. Apnar naam o phone number (othoba email) ekhane din, team jogajog korbe${interest ? ` (${interest} somporke)` : ""}. Eta sompurno oichhik — chaile kotha chaliye jete paren.`);
+        handledByFlow = true; replyIntent = "lead_capture";
+      } else if (intent === "buy" && !pendingAskNow) {
+        const details = parseLeadDetails(input.message);
+        const interest = mem.lastEntity?.name;
+        if (details.name) mem.customer = { ...mem.customer, name: details.name };
+        if (details.phone || details.email) {
+          const lead = await LeadsService.upsertLead(clientKey, {
+            name: details.name || mem.customer?.name, phone: details.phone, email: details.email,
+            channel, source: "buy_intent", productInterest: interest, optIn: true });
+          mem.customer = { name: details.name || mem.customer?.name,
+            phone: details.phone || mem.customer?.phone, email: details.email || mem.customer?.email };
+          reply = lead
+            ? txt3(script,
+              `Thank you${details.name ? `, ${details.name}` : ""} — saved. The team will contact you${interest ? ` about ${interest}` : ""} to confirm the package and next steps. Anything else I can help with?`,
+              `ধন্যবাদ${details.name ? `, ${details.name}` : ""} — সেভ করা হয়েছে। টিম যোগাযোগ করে প্যাকেজ ও পরের ধাপ নিশ্চিত করবে${interest ? ` (${interest})` : ""}। আর কিছু জানতে চান?`,
+              `Dhonnobad${details.name ? `, ${details.name}` : ""} — save kora hoyeche. Team jogajog kore package o porer dhap nishchit korbe${interest ? ` (${interest})` : ""}. Ar kichu jante chan?`)
+            : txt3(script, "I couldn't save those details — please check the phone number or email and try again, or just keep chatting.",
+              "তথ্যগুলো সেভ করতে পারিনি — ফোন নম্বর বা ইমেইল মিলিয়ে আবার চেষ্টা করুন, অথবা শুধু কথা চালিয়ে যান।",
+              "Totthogulo save korte parini — phone number ba email miliye abar chesta korun, othoba shudhu kotha chaliye jan.");
+        } else {
+          LeadsService.setPendingLeadAsk(sessionKey, { productInterest: interest, channel, source: "buy_intent" });
+          reply = txt3(script,
+            `${details.name ? `Thank you, ${details.name}. ` : "Great — "}To start${interest ? ` with ${interest}` : ""}, please share your phone number (or email) so the team can contact you and confirm the package. It's completely optional — you can also keep chatting and ask me anything first.`,
+            `${details.name ? `ধন্যবাদ, ${details.name}। ` : "দারুণ — "}${interest ? `${interest} ` : ""}শুরু করতে আপনার ফোন নম্বর (অথবা ইমেইল) দিন, টিম যোগাযোগ করে প্যাকেজ নিশ্চিত করবে। এটি সম্পূর্ণ ঐচ্ছিক — চাইলে আগে এখানে সব জেনে নিতে পারেন।`,
+            `${details.name ? `Dhonnobad, ${details.name}. ` : "Darun — "}${interest ? `${interest} ` : ""}shuru korte apnar phone number (othoba email) din, team jogajog kore package nishchit korbe. Eta sompurno oichhik — chaile age ekhane sob jene nite paren.`);
+        }
+        handledByFlow = true; replyIntent = "lead_capture";
+      }
+    }
+    // ── PHASE 2 MIRROR (correction round): mirror-first for list/offers/
+    // pricing/entity/domain/contact topics, incl. chip browse/offers.
+    const mirrorActionOk = !input.action?.type
+      || ["browse", "offers", "about", "support", "menu"].includes(input.action.type);
+    if (!handledByFlow && !dir?.pure && mirrorActionOk
         && !GiftService.hasFlow(sessionKey) && !ReturnsService.hasFlow(sessionKey)
         && !pendingBuy.has(sessionKey) && !pendingNumberAsk.has(sessionKey)
         && !LeadsService.getPendingLeadAsk(sessionKey)) {
-      const mirror = await mirrorAnswerFor(clientKey, input.message, lang).catch(() => null);
+      const mirror = await mirrorAnswerFor(clientKey, input.message, lang, {
+        script, contextEntity: mem.lastEntity, lastTopic: mem.lastTopic,
+        historyTexts: mem.history.map((h) => h.content),
+      }).catch(() => null);
       if (mirror) {
-        const res = await pipelineAnswer({ extraFacts: mirror.facts, skipFaq: true, fallbackReply: mirror.fallback });
-        if (!res || res.kind === "none" || res.kind === "clarify")
-          reply = await aiCompose(lang, input.message, mirror.facts, mirror.fallback, aiCtx);
+        if (mirror.deterministic) reply = mirror.fallback;
+        else {
+          const res = await pipelineAnswer({ extraFacts: mirror.facts, skipFaq: true, fallbackReply: mirror.fallback });
+          if (!res || res.kind === "none" || res.kind === "clarify")
+            reply = await aiCompose(lang, input.message, mirror.facts, mirror.fallback, aiCtx);
+          // Reply guard: an AI rewrite that slips into shop-failure
+          // language or the wrong script is replaced by the grounded
+          // fallback (cards/prices identical either way).
+          const shopFail = /(catalogue|catalog) (is )?(unreachable|unavailable)|couldn'?t load the catalogue|trouble reaching the shop|flash sale|coupon code|add to (your )?cart|out of stock|ক্যাটালগ.*(পারছি না|লোড)|ফ্ল্যাশ সেল|কুপন/i.test(reply);
+          const wrongScript = (script === "en" && /[\u0980-\u09FF]/.test(reply.replace(/\u09f3[\u09e6-\u09ef,]+/g, "")))
+            || (script === "banglish" && /[\u0980-\u09FF]{4,}/.test(reply.replace(/\u09f3[\u09e6-\u09ef,]+/g, "")));
+          if (shopFail || wrongScript || !reply.trim()) reply = mirror.fallback;
+        }
         products = []; // structured mirror cards replace shop product cards
-        cards = mirror.cards;
+        cards = sanitiseCards(mirror.cards);
         mirrorMeta = { topic: mirror.topic, snapshotServed: mirror.snapshotServed, lastSuccessAt: mirror.lastSuccessAt };
-        sources = mirror.cards.map((c) => ({ title: lang === "bn" ? c.nameBn : c.name, url: c.ctaUrl, snippet: c.priceLabel }));
+        sources = dedupeSources(mirror.sources, 4);
+        if (mirror.topic === "domain" && mirror.deterministic && !mirror.sources.length)
+          unanswered = true; // honest unknown -> learning queue
+        if (mirror.entity) mem.lastEntity = { ...mirror.entity, topic: mirror.topic };
+        mem.lastTopic = mirror.topic;
+        if (mirror.leadOffer && leadCaptureEnabled) {
+          // Offer only — a bare "yes." converts it to an ask above;
+          // setting the ask here would trap the next real question.
+          mem.pendingLeadOffer = mirror.leadOffer;
+        }
         handledByFlow = true; replyIntent = `mirror_${mirror.topic}`;
       }
+    }
+    // ── NON-SHOP GUARD: whatever the intent rules called it, an agency/
+    // informative/mirror client is answered from its knowledge/packages
+    // or an honest lead offer — never shop catalogue/flash/coupon/cart/
+    // stock/delivery language, never a shop search.
+    if (!handledByFlow && nonShop && !dir?.pure
+        && !GiftService.hasFlow(sessionKey) && !ReturnsService.hasFlow(sessionKey)
+        && !pendingBuy.has(sessionKey) && !pendingNumberAsk.has(sessionKey)
+        && !LeadsService.getPendingLeadAsk(sessionKey)
+        && !["greeting", "smalltalk", "language"].includes(intent)) {
+      const knowledgeFirst = ["unknown", "about", "solution", "product_search",
+        "product_details", "usefulness", "human", "menu", "browse", "offers",
+        "recommend", "reviews"].includes(intent) || Boolean(input.action?.type);
+      let answered = false;
+      if (knowledgeFirst) {
+        const res = await pipelineAnswer({});
+        if (res && (res.kind === "answer" || res.kind === "faq")) {
+          products = []; cards = [];
+          sources = dedupeSources(sources, 4);
+          answered = true;
+        }
+      }
+      if (!answered) {
+        unanswered = true; // learning queue: owner/client answers in dashboard
+        reply = txt3(script,
+          `I can help with our products, services, packages and pricing${mem.lastEntity ? ` — including ${mem.lastEntity.name}` : ""}, and with starting a project. Ask me about a product or package, or leave your name and phone number (or email) and the team will contact you. It's completely optional.`,
+          `আমি আমাদের পণ্য, সেবা, প্যাকেজ ও মূল্য সম্পর্কে সাহায্য করতে পারি${mem.lastEntity ? ` — ${mem.lastEntity.name}সহ` : ""}, এবং প্রজেক্ট শুরু করতেও। কোনো পণ্য বা প্যাকেজ সম্পর্কে জিজ্ঞাসা করুন, অথবা আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) দিন, টিম যোগাযোগ করবে। এটি সম্পূর্ণ ঐচ্ছিক।`,
+          `Ami amader ponno, seba, package o dam somporke sahajjo korte pari${mem.lastEntity ? ` — ${mem.lastEntity.name} shoho` : ""}, ebong project shuru korteo. Kono ponno ba package somporke jigges korun, othoba apnar naam o phone number (othoba email) din, team jogajog korbe. Eta sompurno oichhik.`);
+        if (leadCaptureEnabled) {
+          mem.pendingLeadOffer = { interest: mem.lastEntity?.name, source: "nonshop_guard" };
+        }
+      }
+      handledByFlow = true; replyIntent = answered ? "knowledge" : "lead_capture";
     }
     // V4.7 guard: a "product search" whose text is ALL filler (the search
     // regexes stripped the nouns, e.g. "give me products") is a browse
@@ -658,7 +809,7 @@ export const ChatService = {
         } else {
           const details = parseLeadDetails(input.message);
           if (details.phone || details.email) {
-            const lead = await LeadsService.upsertLead(clientKey, { name: details.name, phone: details.phone, email: details.email, channel: ask.channel, source: ask.source, productInterest: ask.productInterest, optIn: true });
+            const lead = await LeadsService.upsertLead(clientKey, { name: details.name || mem.customer?.name, phone: details.phone, email: details.email, channel: ask.channel, source: ask.source, productInterest: ask.productInterest, optIn: true });
             LeadsService.clearPendingLeadAsk(sessionKey);
             // V4.8: "I'll let you know the moment it's back" must actually be TRUE — V4.7 only saved a lead for the
             // out-of-stock offer, so no alert ever fired. Subscribe the real stock alert with the same contact.
@@ -668,10 +819,24 @@ export const ChatService = {
             // V4.7: captured details join the conversation memory — the
             // bot never asks for them twice (SOP §5).
             if (lead) mem.customer = { name: details.name || mem.customer?.name, phone: details.phone || mem.customer?.phone, email: details.email || mem.customer?.email };
-            reply = lead ? txt(lang,
-              `Thank you${details.name ? `, ${details.name}` : ""} — saved. We'll let you know as soon as there's news about "${ask.productInterest || "your request"}". Anything else I can help with?`,
-              `ধন্যবাদ${details.name ? `, ${details.name}` : ""} — সেভ করা হয়েছে। "${ask.productInterest || "আপনার অনুরোধ"}" সম্পর্কে খবর এলেই জানিয়ে দেব। আর কিছু জানতে চান?`)
+            reply = lead ? txt3(script,
+              `Thank you${details.name ? `, ${details.name}` : ""} — saved. The team will contact you${ask.productInterest ? ` about "${ask.productInterest}"` : ""}. Anything else I can help with?`,
+              `ধন্যবাদ${details.name ? `, ${details.name}` : ""} — সেভ করা হয়েছে। টিম যোগাযোগ করবে${ask.productInterest ? ` ("${ask.productInterest}" সম্পর্কে)` : ""}। আর কিছু জানতে চান?`,
+              `Dhonnobad${details.name ? `, ${details.name}` : ""} — save kora hoyeche. Team jogajog korbe${ask.productInterest ? ` ("${ask.productInterest}" somporke)` : ""}. Ar kichu jante chan?`)
               : txt(lang, "I couldn't save those details — please check the phone number or email and try again, or just keep chatting.", "তথ্যগুলো সেভ করতে পারিনি — ফোন নম্বর বা ইমেইল মিলিয়ে আবার চেষ্টা করুন, অথবা শুধু কথা চালিয়ে যান।");
+            handledByFlow = true; replyIntent = "lead_capture";
+          } else if (isYes || (details.name && (
+            /my name|i am|i'm|call me|naam|নাম/i.test(input.message)
+            || /^[A-Z][a-z]+( [A-Z][a-z]+){0,2}[.!]?$/.test(input.message.trim())
+            || ["buy_intent", "offer_followup", "custom_quote", "domain_question", "nonshop_guard"].includes(ask.source || "")))) {
+            // Name-only (or "yes") answer: capture the name, keep the ask
+            // open for the optional phone/email — never drop it, never
+            // route the name as a product search.
+            if (details.name) mem.customer = { ...mem.customer, name: details.name };
+            reply = txt3(script,
+              `${details.name ? `Thank you, ${details.name}. ` : "Of course. "}Please share your phone number (or email) so the team can contact you${ask.productInterest ? ` about ${ask.productInterest}` : ""}. It's completely optional — you can also keep chatting.`,
+              `${details.name ? `ধন্যবাদ, ${details.name}। ` : "অবশ্যই। "}টিম যাতে যোগাযোগ করতে পারে${ask.productInterest ? ` (${ask.productInterest} সম্পর্কে)` : ""}, আপনার ফোন নম্বর (অথবা ইমেইল) দিন। এটি সম্পূর্ণ ঐচ্ছিক — চাইলে কথা চালিয়ে যেতে পারেন।`,
+              `${details.name ? `Dhonnobad, ${details.name}. ` : "Obosshoi. "}Team jate jogajog korte pare${ask.productInterest ? ` (${ask.productInterest} somporke)` : ""}, apnar phone number (othoba email) din. Eta sompurno oichhik — chaile kotha chaliye jete paren.`);
             handledByFlow = true; replyIntent = "lead_capture";
           } else {
             // Unrelated message: don't trap the customer in the ask.
@@ -706,11 +871,18 @@ export const ChatService = {
     else if (intent === "greeting") {
       // V4.6 (fix 1): AI composes the greeting from shop facts when an AI
       // is configured; the familiar template is the fallback.
-      const { facts } = await shopFactsForAi();
-      const res = await pipelineAnswer({ extraFacts: facts, fallbackReply: txt(lang, "Hello! I can help you find products, check shipping costs, track a shipment or a verified order, or explain what a product is good for. What are you looking for?", "হ্যালো! আমি পণ্য খুঁজতে, শিপিং খরচ জানতে, পার্সেল বা যাচাই করা অর্ডার ট্র্যাক করতে এবং পণ্য কী কাজে লাগে তা জানাতে সাহায্য করতে পারি। আপনি কী খুঁজছেন?") });
-      if (!res || res.kind === "none") reply = await aiCompose(lang, input.message, facts, txt(lang,
-        "Hello! I can help you find products, check shipping costs, track a shipment or a verified order, or explain what a product is good for. What are you looking for?",
-        "হ্যালো! আমি পণ্য খুঁজতে, শিপিং খরচ জানতে, পার্সেল বা যাচাই করা অর্ডার ট্র্যাক করতে এবং পণ্য কী কাজে লাগে তা জানাতে সাহায্য করতে পারি। আপনি কী খুঁজছেন?"), aiCtx);
+      // Correction round: non-shop clients greet as what they are.
+      const { facts } = nonShop
+        ? { facts: "This is a software/agency/informative business. Greet warmly and offer help with products, services, packages, pricing, or starting a project. Never mention a shop catalogue, cart, stock, delivery or order tracking." }
+        : await shopFactsForAi();
+      const greetFallback = nonShop
+        ? txt3(script, "Hello! I can help with our products, services, packages and pricing, or with starting a project. What would you like to know?",
+            "হ্যালো! আমি আমাদের পণ্য, সেবা, প্যাকেজ ও মূল্য সম্পর্কে, অথবা প্রজেক্ট শুরু করতে সাহায্য করতে পারি। আপনি কী জানতে চান?",
+            "Hello! Ami amader ponno, seba, package o dam somporke, othoba project shuru korte sahajjo korte pari. Apni ki jante chan?")
+        : txt(lang, "Hello! I can help you find products, check shipping costs, track a shipment or a verified order, or explain what a product is good for. What are you looking for?", "হ্যালো! আমি পণ্য খুঁজতে, শিপিং খরচ জানতে, পার্সেল বা যাচাই করা অর্ডার ট্র্যাক করতে এবং পণ্য কী কাজে লাগে তা জানাতে সাহায্য করতে পারি। আপনি কী খুঁজছেন?");
+      const res = await pipelineAnswer({ extraFacts: facts, fallbackReply: greetFallback });
+      if (!res || res.kind === "none") reply = await aiCompose(lang, input.message, facts, greetFallback, aiCtx);
+      if (nonShop && /(catalogue|flash sale|coupon|cart|stock|delivery|track)/i.test(reply)) reply = greetFallback;
     }
     else if (intent === "human") {
       // V4.6 (fix 3): a person asked for a person — answer with the shop's
@@ -1012,10 +1184,12 @@ export const ChatService = {
       }
     }
     else if (intent === "menu") {
-      const items = menuEnabled ? menuFor(lang) : [];
+      const items = menuEnabled && !nonShop ? menuFor(lang) : [];
       reply = items.length
         ? `${txt(lang, "Here's what I can do — tap one, or just type:", "আমি যা করতে পারি — একটিতে চাপ দিন, অথবা লিখুন:")}\n${items.map(i => `• ${i.label}`).join("\n")}`
-        : txt(lang, "Just type what you need — a product name, a shipping question, or your tracking number.", "আপনার যা দরকার লিখুন — পণ্যের নাম, শিপিংয়ের প্রশ্ন, অথবা ট্র্যাকিং নম্বর।");
+        : nonShop
+          ? txt(lang, "Ask me about our products, services, packages or pricing — or tap a quick message below.", "আমাদের পণ্য, সেবা, প্যাকেজ বা মূল্য সম্পর্কে জিজ্ঞেস করুন — অথবা নিচের দ্রুত বার্তায় চাপ দিন।")
+          : txt(lang, "Just type what you need — a product name, a shipping question, or your tracking number.", "আপনার যা দরকার লিখুন — পণ্যের নাম, শিপিংয়ের প্রশ্ন, অথবা ট্র্যাকিং নম্বর।");
     }
     else if (intent === "browse") {
       // V4.4: "Show me products" means SHOW THE CATALOGUE — top products as
@@ -1192,6 +1366,11 @@ export const ChatService = {
       // capabilities reply remain (never a fake product-not-found).
       const res = await pipelineAnswer({});
       if (!res || res.kind === "none") {
+        // Learning loop: a real question nothing matched joins the
+        // unanswered queue so owner/client can answer it in the dashboard
+        // and teach the bot (conversational filler never queues).
+        if (!isConversationalQuery(input.message) && input.message.trim().length >= 8)
+          unanswered = true;
         const { facts } = await shopFactsForAi();
         const ai = await aiConverse(lang, input.message, facts, aiCtx);
         reply = ai || txt(lang,
@@ -1294,7 +1473,17 @@ export const ChatService = {
     // language, topic, cart snapshot) and append the turn to the history
     // window the AI receives next time. Written through to
     // ChatSession.memory after persist() has the session row in place.
+    // Correction round final hygiene: deduped/capped sources, deduped
+    // cards with no duplicate title/subtitle, script remembered.
+    sources = dedupeSources(sources, 4);
+    cards = sanitiseCards(cards);
+    if (nonShop && /(catalogue|catalog) (is )?(unreachable|unavailable)|couldn'?t load the catalogue|trouble reaching the shop|ক্যাটালগ.*(পারছি না|লোড করতে পারিনি)/i.test(reply))
+      reply = txt3(script,
+        "I can help with our products, services, packages and pricing — ask me about a product or package, or leave your name and phone number and the team will contact you.",
+        "আমি আমাদের পণ্য, সেবা, প্যাকেজ ও মূল্য সম্পর্কে সাহায্য করতে পারি — কোনো পণ্য বা প্যাকেজ সম্পর্কে জিজ্ঞাসা করুন, অথবা আপনার নাম ও ফোন নম্বর দিন, টিম যোগাযোগ করবে।",
+        "Ami amader ponno, seba, package o dam somporke sahajjo korte pari — kono ponno ba package somporke jigges korun, othoba apnar naam o phone number din, team jogajog korbe.");
     mem.language = lang;
+    mem.replyScript = script;
     if (dir) mem.languagePref = dir.lang;
     SessionMemoryService.noteTopic(mem, handledByFlow ? replyIntent : intent);
     if (products.length) SessionMemoryService.noteShown(clientKey, input.sessionId as string, products);
@@ -1315,9 +1504,9 @@ export const ChatService = {
     SessionMemoryService.pushTurn(mem, replyTo ? `[replying to ${replyTo.role === "assistant" ? "the assistant" : "themselves"}: "${replyTo.content.slice(0, 160)}"] ${input.message}` : input.message, reply);
     // V4: tap-to-shop menu rides along on greeting / menu replies (and on
     // Messenger, where it renders as quick replies).
-    const actions: MenuAction[] = menuEnabled && (replyIntent === "greeting" || replyIntent === "menu" || intent === "about") ? menuFor(lang) : [];
-    const out: ChatReply = { sessionId: input.sessionId || "", reply, intent: handledByFlow ? replyIntent : intent, language: lang, products, recommendations, sources,
-      answerLogId: answeringLogId, feedbackId: answeringLogId, faqEntryId: answeringFaqId, answering: answeringMeta, quickReplies: flowQuickReplies ?? suggestionsFor({ lang, intent: handledByFlow ? replyIntent : intent, productCount: products.length, firstProductOutOfStock: products.length > 0 && products[0].stock !== undefined && products[0].stock <= 0, pending: mem.pendingFlow?.kind === "checkout" ? undefined : mem.pendingFlow?.kind, shoppingEnabled: shopConfig.cartActionsEnabled, hadNoResults, shopUnavailable }), actions, cart, cards, mirror: mirrorMeta, hasMore: listingHasMore || undefined };
+    const actions: MenuAction[] = menuEnabled && !nonShop && (replyIntent === "greeting" || replyIntent === "menu" || intent === "about") ? menuFor(lang) : [];
+    const out: ChatReply = { sessionId: input.sessionId || "", reply, intent: handledByFlow ? replyIntent : intent, language: lang, replyScript: script, products, recommendations, sources,
+      answerLogId: answeringLogId, feedbackId: answeringLogId, faqEntryId: answeringFaqId, answering: answeringMeta, quickReplies: flowQuickReplies ?? suggestionsFor({ lang, intent: handledByFlow ? replyIntent : intent, productCount: products.length, firstProductOutOfStock: products.length > 0 && products[0].stock !== undefined && products[0].stock <= 0, pending: mem.pendingFlow?.kind === "checkout" ? undefined : mem.pendingFlow?.kind, shoppingEnabled: shopConfig.cartActionsEnabled, hadNoResults, shopUnavailable, nonShop, script }), actions, cart, cards, mirror: mirrorMeta, hasMore: listingHasMore || undefined };
     out.sessionId = await persist(input.sessionId, clientKey, input.visitorId, input.message, out, channel, replyTo);
     await SessionMemoryService.save(clientKey, out.sessionId).catch(() => undefined);
     if (unanswered) await AdminService.logUnanswered(clientKey, input.message, intent, out.sessionId);

@@ -63,6 +63,24 @@ ok(widgetSrc.includes("prefers-reduced-motion") && widgetSrc.includes("env(safe-
 ok(widgetSrc.includes("#5c092f") && widgetSrc.includes("#dc0050") && widgetSrc.includes("#180b14"), "plum/pink orbit colours");
 ok(fs.readFileSync(new URL("../public/embed/widget.version", import.meta.url), "utf8").trim() === "6.4.0", "widget version file 6.4.0");
 ok(fs.readFileSync(new URL("../public/home.html", import.meta.url), "utf8").includes("cb-orbit-ring"), "home static orbit preview");
+/* UI corrections (26 Dec 2026): project-wise quick messages (WebCraft
+   mirror set, never generic e-commerce), chip prev/next on large,
+   WhatsApp-style voice bar + honest unsupported, tiny footer switch. */
+ok(P.defaultPresetLines("webcraft").map((l) => l.id).join(",")
+  === "products,pricing,chatbot-demo,school,apartment,contact,callback",
+  "webcraft mirror preset set ids");
+const licenseSrc = fs.readFileSync(new URL("../src/app/modules/License/license.controller.ts", import.meta.url), "utf8");
+ok(licenseSrc.includes("quickReplies: presetQuick,")
+  && !licenseSrc.includes("quickRepliesFor(lang)"),
+  "public-config quick replies project-wise, no generic fallback");
+for (const token of ["cb-scrollnav", "cb-recbar", "cb-recdot", "cb-recwave",
+  "cb-langswitch", "Voice input is not supported in this browser"])
+  ok(widgetSrc.includes(token) && widgetJs.includes(token), "widget UI token " + token);
+ok(widgetSrc.includes("cancelVoice") && widgetSrc.includes("finishVoice"),
+  "widget voice cancel + stop-and-send handlers");
+ok(widgetSrc.includes("@media (min-width: 768px)") && widgetSrc.includes(".cb-scrollnav { display: none; }"),
+  "chip prev/next large-device only");
+
 
 /* ── fake prisma (house pattern) ── */
 const { prisma } = await import("../dist/shared/prisma.js");
@@ -171,7 +189,7 @@ ok(r.s === 400 && r.j.code === "PRESET_LINE_URL_INVALID" && r.j.messageBn, "repl
 r = await call("PUT", `/api/dev/clients/${C.id}/preset-lines`, { headers: T, body: { presetLines: [] } });
 ok(r.s === 200 && r.j.data.presetLines.length === 0 && r.j.data.isSet === true, "replace with explicit empty");
 r = await call("GET", `/api/license/public-config?clientKey=${C.clientId}`, { headers: ORIGIN });
-ok(r.j.data.presetLines.length === 0 && r.j.data.quickReplies.length === 3, "empty presets -> classic quick replies fallback");
+ok(r.j.data.presetLines.length === 0 && r.j.data.quickReplies.length === 0, "empty presets -> no quick replies (project-wise, no generic e-commerce fallback)");
 r = await call("POST", `/api/dev/clients/${C.id}/preset-lines/reset`, { headers: T, body: { businessType: "school" } });
 ok(r.s === 200 && r.j.data.presetLines[0].id === "admission", "reset to school defaults");
 r = await call("POST", `/api/dev/clients/${C.id}/preset-lines/reset`, { headers: T, body: {} });
