@@ -462,6 +462,11 @@ const WIDGET_CSS = `
   border-radius: 999px; padding: 1px 8px; font-size: 10px; font-weight: 700; line-height: 1.7;
   cursor: pointer; }
 .cb-langswitch:hover { border-color: #dc0050; color: #dc0050; }
+/* Host fonts must not leak in: every widget control uses Nunito (Latin)
+   + Noto Sans Bengali (Bengali); only the Bengali title falls to Galada. */
+[data-chatbot-widget], [data-chatbot-widget] button, [data-chatbot-widget] input,
+[data-chatbot-widget] textarea, [data-chatbot-widget] select {
+  font-family: 'Nunito', 'Noto Sans Bengali', system-ui, -apple-system, 'Segoe UI', sans-serif; }
 /* Host sites may set white text (dark theme) — never inherit it into
    the composer: white field, black typed text, readable grey hint. */
 .cb-input { font-family: inherit; background: #fff !important; color: #111 !important;
@@ -489,7 +494,7 @@ const s: Record<string, React.CSSProperties> = {
   panel: { position: "fixed", right: 20, bottom: 88, zIndex: 9999, width: 380, maxWidth: "calc(100vw - 32px)", height: 660, maxHeight: "calc(100dvh - 108px)", display: "flex", flexDirection: "column", background: "#fff", borderRadius: 20, boxShadow: "0 24px 60px rgba(0,0,0,.30), 0 4px 16px rgba(0,0,0,.12)", overflow: "hidden", fontFamily: "'Nunito', 'Noto Sans Bengali', system-ui, -apple-system, 'Segoe UI', sans-serif", lineHeight: 1.6, transformOrigin: "bottom right" },
   header: { color: "#fff", padding: "14px 16px", display: "flex", alignItems: "center", gap: 10 },
   avatar: { width: 38, height: 38, borderRadius: "50%", background: "rgba(255,255,255,.18)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 19, flexShrink: 0 },
-  headerTitle: { fontFamily: "'Galada', 'Nunito', 'Noto Sans Bengali', serif", fontWeight: 400, fontSize: 16, lineHeight: 1.2 },
+  headerTitle: { fontFamily: "'Nunito', 'Galada', 'Noto Sans Bengali', sans-serif", fontWeight: 800, fontSize: 16, lineHeight: 1.2 },
   headerSub: { fontSize: 11.5, opacity: 0.85, display: "flex", alignItems: "center", gap: 5, marginTop: 2 },
   dot: { width: 7, height: 7, borderRadius: "50%", background: "#4ade80", display: "inline-block" },
   closeBtn: { marginLeft: "auto", background: "rgba(255,255,255,.15)", border: "none", color: "#fff", width: 28, height: 28, borderRadius: "50%", cursor: "pointer", fontSize: 15, lineHeight: 1, flexShrink: 0 },
@@ -688,7 +693,8 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     return () => { cancelled = true; };
   }, [apiUrl, clientKey, propLang]);
 
-  // Owner fonts: Galada headings; Nunito (Latin) + Noto Sans Bengali body, loaded
+  // Owner fonts, script-aware: Nunito first (Latin/English headings+body),
+  // Galada second (Bengali title only; its Latin is cursive), Noto Bengali body, loaded
   // once into the host page head; failure is progressive enhancement.
   useEffect(() => { try { if (!document.querySelector('link[data-chatbot-fonts]')) { const pre1 = document.createElement('link'); pre1.rel = 'preconnect'; pre1.href = 'https://fonts.googleapis.com'; const pre2 = document.createElement('link'); pre2.rel = 'preconnect'; pre2.href = 'https://fonts.gstatic.com'; pre2.crossOrigin = 'anonymous'; const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Galada&family=Noto+Sans+Bengali:wght@100..900&family=Nunito:ital,wght@0,200..1000;1,200..1000&display=swap'; l.setAttribute('data-chatbot-fonts','1'); document.head.append(pre1, pre2, l); } } catch { /* font is progressive enhancement */ } }, []);
   // V3.2: the greeting is the first message — set it once config is known

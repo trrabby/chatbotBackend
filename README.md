@@ -654,8 +654,10 @@ Every error is `{success:false, code, message, messageBn}` — read the code:
 
 ## Public home
 
-Font rule (owner, 26 Dec 2026): Galada headings; Nunito (Latin) +
-Noto Sans Bengali (Bengali) body/UI/widget, loaded from Google Fonts
+Font rule (owner, 26 Dec 2026): script-aware headings — Nunito first
+(Latin/English, never cursive), Galada second (Bengali headings/title
+only), Nunito (Latin) + Noto Sans Bengali (Bengali) body/UI/widget,
+loaded from Google Fonts
 (preconnect + variable-weight stylesheet).
 
 Small-device typography (owner, 16 Dec 2026): base sizes are for
