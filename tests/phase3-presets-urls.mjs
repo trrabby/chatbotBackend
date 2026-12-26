@@ -1,5 +1,5 @@
 // Phase 3 backend (26 Dec 2026): per-type preset sets
-// (ecommerce/informative/school/apartment/webcraft-agency/generic) with
+// (ecommerce/informative/school/apartment/webcraft-agency/real-estate/generic) with
 // send-query/open-link/lead + per-type {websiteUrl} placeholders,
 // dashboard-editable client URLs / public API base with scheme-allowlist
 // validation, preset preview + tap-test simulation (no side effects).
@@ -20,7 +20,7 @@ let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 /* ── pure preset sets ── */
 const P = await import("../dist/app/modules/Presets/preset-lines.js");
 const catalog = P.presetBusinessTypeCatalog();
-ok(catalog.map((c) => c.type).join(",") === "ecommerce,informative,school,apartment,webcraft,generic", "catalog types");
+ok(catalog.map((c) => c.type).join(",") === "ecommerce,informative,school,apartment,webcraft,real-estate,generic", "catalog types");
 for (const c of catalog) {
   ok(["send-query", "open-link", "lead"].every((a) => c.defaults.some((l) => l.action === a)),
     c.type + " set has all three actions");
@@ -167,10 +167,10 @@ const ORIGIN = { origin: "https://school.phase3.example.com" };
 
 /* preset view carries Phase 3 metadata */
 r = await call("GET", `/api/dev/clients/${C.id}/preset-lines`, { headers: T });
-ok(r.s === 200 && r.j.data.businessTypes.length === 6
+ok(r.s === 200 && r.j.data.businessTypes.length === 7
   && r.j.data.businessTypes.find((b) => b.type === "webcraft").aliases.includes("webcraft-agency")
   && r.j.data.businessTypes.every((b) => ["send-query", "open-link", "lead"].every((a) => b.defaults.some((l) => l.action === a))),
-  "view: 6 type sets, all actions");
+  "view: 7 type sets, all actions");
 ok(r.j.data.urlSchemes.join(",") === "https,http,tel,mailto"
   && r.j.data.urlPlaceholders.map((x) => x.token).join(",") === "{websiteUrl},{siteBaseUrl},{backendBaseUrl},{publicApiBase}",
   "view: scheme allowlist + placeholders");

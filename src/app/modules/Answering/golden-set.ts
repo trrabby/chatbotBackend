@@ -10,9 +10,9 @@
  */
 import { normaliseBusinessType, type PresetBusinessType } from "../Presets/preset-lines";
 
-export type GoldenBusinessType = PresetBusinessType; // ecommerce|informative|school|apartment|webcraft|generic
+export type GoldenBusinessType = PresetBusinessType; // ecommerce|informative|school|apartment|webcraft|real-estate|generic
 export const GOLDEN_BUSINESS_TYPES: GoldenBusinessType[] =
-  ["ecommerce", "informative", "school", "apartment", "webcraft", "generic"];
+  ["ecommerce", "informative", "school", "apartment", "webcraft", "real-estate", "generic"];
 
 export interface GoldenQuestion {
   id: string;
@@ -168,6 +168,33 @@ const TOPICS: Record<GoldenBusinessType, Topic[]> = {
     ["data-security", "Is my business data safe with you?", "Amar business er data nirapod thakbe ki?", ["data", "safe", "নিরাপদ"]],
     ["portfolio", "Which businesses use your software?", "Kara kara apnader software use kore?", ["business", "client"]],
     ["start-order", "How do I start an order?", "Order shuru korbo kivabe?", ["order", "start", "অর্ডার"]],
+  ]),
+  "real-estate": T([
+    ["properties", "What properties are available now?", "Ekhon ki ki property available ache?", ["property", "available", "প্রপার্টি"]],
+    ["areas", "Which areas do you have properties in?", "Kon kon elakay property ache?", ["area", "location", "এলাকা"]],
+    ["price", "What are the property prices?", "Propertyr dam koto?", ["price", "taka", "মূল্য", "৳"]],
+    ["flat-size", "What sizes of flats are available?", "Ki ki size er flat ache?", ["size", "sqft", "ফ্ল্যাট"]],
+    ["bedrooms", "Do you have 3 bedroom flats?", "3 bedroom flat ache ki?", ["bedroom", "বেডরুম"]],
+    ["bathrooms", "How many bathrooms does the flat have?", "Flat e koyta bathroom ache?", ["bathroom", "বাথরুম"]],
+    ["location", "Where is this property located?", "Property ta kothay obosthito?", ["location", "address", "ঠিকানা"]],
+    ["book-visit", "How can I book a property visit?", "Property visit book korbo kivabe?", ["visit", "book", "ভিজিট"]],
+    ["visit-time", "When can I visit the property?", "Kokhon property dekhte parbo?", ["visit", "time", "ভিজিট"]],
+    ["booking-money", "How much booking money is needed?", "Booking money koto lagbe?", ["booking", "taka", "বুকিং"]],
+    ["installment", "Can I pay in installments?", "Kisti te payment kora jabe ki?", ["installment", "কিস্তি"]],
+    ["loan", "Is a home loan available?", "Home loan pawa jabe ki?", ["loan", "লোন"]],
+    ["handover", "When is the handover date?", "Handover kokhon hobe?", ["handover", "হস্তান্তর"]],
+    ["ready-flat", "Are there ready flats available?", "Ready flat ache ki?", ["ready", "flat", "ফ্ল্যাট"]],
+    ["ongoing-project", "What ongoing projects do you have?", "Choloman project ki ki ache?", ["project", "প্রকল্প"]],
+    ["plot", "Do you sell plots or land?", "Plot ba jomi bikri koren ki?", ["plot", "land", "জমি"]],
+    ["documents", "What documents are needed to buy?", "Kinte ki ki kagoj lagbe?", ["document", "কাগজ"]],
+    ["registration", "How does registration work?", "Registration kivabe hobe?", ["registration", "রেজিস্ট্রেশন"]],
+    ["service-charge", "What is the monthly service charge?", "Mashik service charge koto?", ["service charge", "সার্ভিস চার্জ"]],
+    ["parking", "Is parking available with the flat?", "Flat er sathe parking ache ki?", ["parking", "পার্কিং"]],
+    ["lift-generator", "Is there lift and generator backup?", "Lift ar generator ache ki?", ["lift", "generator", "লিফট"]],
+    ["gas-water", "What are the gas and water arrangements?", "Gas ar panir bebostha ki?", ["gas", "water", "গ্যাস"]],
+    ["negotiation", "Is the price negotiable?", "Dam ki komano jabe?", ["price", "negotiable", "দাম"]],
+    ["contact", "How can I contact your office?", "Office e jogajog korbo kivabe?", ["contact", "phone", "যোগাযোগ"]],
+    ["support", "Can I talk to support?", "Support e kotha bolte chai.", ["support", "সাপোর্ট"]],
   ]),
   generic: T([
     ["help", "How can you help me?", "Apni amake kivabe shahajjo korte paren?", ["help", "সাহায্য"]],

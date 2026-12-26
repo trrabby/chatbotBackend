@@ -56,11 +56,13 @@ export interface PresetLine {
 /** "webcraft" is the canonical key of the plan's "webcraft-agency" set
  *  (kept for stored businessType/Phase 2 compatibility; the alias is
  *  accepted everywhere a business type is read). */
-export type PresetBusinessType = "ecommerce" | "informative" | "school" | "apartment" | "webcraft" | "generic";
+export type PresetBusinessType = "ecommerce" | "informative" | "school" | "apartment" | "webcraft" | "real-estate" | "generic";
 export const PRESET_BUSINESS_TYPES: PresetBusinessType[] =
-  ["ecommerce", "informative", "school", "apartment", "webcraft", "generic"];
+  ["ecommerce", "informative", "school", "apartment", "webcraft", "real-estate", "generic"];
 export const PRESET_BUSINESS_TYPE_ALIASES: Record<string, PresetBusinessType> = {
   "webcraft-agency": "webcraft", agency: "webcraft", "software-company": "webcraft",
+  realestate: "real-estate", property: "real-estate", properties: "real-estate",
+  realtor: "real-estate",
 };
 /** Phase 3 scheme allowlist for open-link preset URLs. */
 export const PRESET_URL_SCHEMES = ["https", "http", "tel", "mailto"] as const;
@@ -93,6 +95,9 @@ export function normaliseBusinessType(raw: unknown): PresetBusinessType {
   const t = String(raw || "").trim().toLowerCase().replace(/[\s_]+/g, "-");
   if (!t) return "generic";
   if (/(webcraft|agency|software-company|it-company)/.test(t)) return "webcraft";
+  // Real estate before ecommerce/apartment: "property shop", "flat sale"
+  // and "housing developer" are sellers, not shops or resident housing.
+  if (/(real-?estate|realtor|propert|housing-developer|land-sale|plot-sale|flat-sale|রিয়েল-?এস্টেট)/.test(t)) return "real-estate";
   if (/(e-?commerce|shop|store|retail|elite|fashion|grocery)/.test(t)) return "ecommerce";
   if (/(school|college|madrasa|education|academy|university|institute)/.test(t)) return "school";
   if (/(apartment|housing|residential|owner|flat|building|society)/.test(t)) return "apartment";
@@ -174,6 +179,19 @@ const DEFAULTS: Record<PresetBusinessType, Omit<PresetLine, "enabled" | "order">
     line("callback", "Request a callback", "কলব্যাক চাই", "phone", "lead",
       "Please call me back about WebCraft products", "WebCraft পণ্য সম্পর্কে আমাকে কল করুন"),
   ],
+  "real-estate": [
+    line("properties", "Show me properties", "প্রপার্টি দেখান", "home", "send-query",
+      "Show me available properties", "কোন কোন প্রপার্টি available আছে দেখান"),
+    line("areas", "Which areas?", "কোন কোন এলাকায়?", "pin", "send-query",
+      "Which areas do you have properties in?", "কোন কোন এলাকায় প্রপার্টি আছে?"),
+    line("price", "Property prices", "প্রপার্টির মূল্য", "wallet", "send-query",
+      "What are the property prices?", "প্রপার্টির মূল্য কত?"),
+    line("book-visit", "Book a visit", "ভিজিট বুক করুন", "calendar", "lead",
+      "I want to book a property visit", "আমি প্রপার্টি ভিজিট বুক করতে চাই"),
+    line("support", "Talk to support", "সাপোর্টে কথা বলুন", "chat"),
+    line("visit-website", "Visit our website", "ওয়েবসাইট দেখুন", "link", "open-link",
+      "Open our website", "আমাদের ওয়েবসাইট খুলুন", "{websiteUrl}/properties"),
+  ],
   generic: [
     line("help", "How can you help?", "কীভাবে সাহায্য করতে পারেন?", "help"),
     line("services", "Services & pricing", "সেবা ও মূল্য", "star", "send-query",
@@ -205,6 +223,7 @@ export function presetBusinessTypeCatalog(): PresetBusinessTypeCatalogEntry[] {
     school: { label: "School / education", labelBn: "স্কুল / শিক্ষা", aliases: ["college", "madrasa", "academy"] },
     apartment: { label: "Apartment / housing", labelBn: "অ্যাপার্টমেন্ট / আবাসন", aliases: ["housing", "residential", "society"] },
     webcraft: { label: "WebCraft / agency", labelBn: "WebCraft / এজেন্সি", aliases: ["webcraft-agency", "agency", "software-company"] },
+    "real-estate": { label: "Real estate / property", labelBn: "রিয়েল এস্টেট / প্রপার্টি", aliases: ["realestate", "property", "properties", "realtor"] },
     generic: { label: "Generic", labelBn: "সাধারণ", aliases: [] },
   };
   return PRESET_BUSINESS_TYPES.map((type) => ({ type, ...meta[type], defaults: defaultPresetLines(type) }));

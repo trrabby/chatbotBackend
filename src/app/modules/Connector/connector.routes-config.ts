@@ -5,7 +5,12 @@
  * (or portal staff) defines, per client, where each kind of data lives:
  *
  *   config.connectorRoutes = {
- *     preset: "elite-store" | "generic-rest" | "knowledge-only" | "custom",
+ *     preset: "elite-store" | "school" | "apartment" | "webcraft"
+ *           | "real-estate" | "generic-rest" | "knowledge-only" | "custom",
+ *             (aliases ecommerce/elite→elite-store, generic→generic-rest,
+ *              knowledge→knowledge-only normalise on save/apply)
+ *     businessType: normalised client business type (exposed in the view
+ *             with recommendedPreset for dashboard preselection),
  *     backendBaseUrl: "https://api.shop.example.com",
  *     websiteUrl: "https://shop.example.com",
  *     routes: {
@@ -37,14 +42,21 @@ import { prisma } from "../../../shared/prisma";
 import { ClassifiedError } from "../../../shared/errors";
 import { decryptSecret, encryptSecret } from "../Platform/platform.crypto";
 import {
-  DISABLED_MODULES, ELITE_CATALOG, ELITE_FIELD_MAPPING, catalogByKey, routeVarDefaults,
-  type RouteMethod,
+  APARTMENT_FIELD_MAPPING, CONNECTOR_CATALOG, CONNECTOR_PRESETS, CONNECTOR_PRESET_ALIASES,
+  DISABLED_MODULES, ELITE_CATALOG, ELITE_FIELD_MAPPING, REAL_ESTATE_FIELD_MAPPING,
+  SCHOOL_FIELD_MAPPING, WEBCRAFT_FIELD_MAPPING, catalogByKey, normaliseConnectorPreset,
+  routeVarDefaults, type ConnectorPreset, type RouteMethod,
 } from "./connector.catalog";
-export { DISABLED_MODULES, ELITE_CATALOG } from "./connector.catalog";
+import { normaliseBusinessType, type PresetBusinessType } from "../Presets/preset-lines";
+export {
+  CONNECTOR_CATALOG, CONNECTOR_PRESETS, CONNECTOR_PRESET_ALIASES, DISABLED_MODULES,
+  ELITE_CATALOG, PROJECT_CATALOG, normaliseConnectorPreset,
+} from "./connector.catalog";
+export type { ConnectorPreset } from "./connector.catalog";
 
 const db = prisma as any;
-/** Catalog keys (Elite-verified) + legacy categoryProducts for old configs. */
-export const ROUTE_KEYS = [...ELITE_CATALOG.map((c) => c.key), "categoryProducts"] as const;
+/** Catalog keys (elite + project presets) + legacy categoryProducts. */
+export const ROUTE_KEYS = [...CONNECTOR_CATALOG.map((c) => c.key), "categoryProducts"] as const;
 /**
  * Frontend editor route keys (chatbotFrontend lib/ops-logic.ts ROUTE_DEFS,
  * 71 keys) that differ from the backend catalog keys → canonical backend
@@ -72,20 +84,55 @@ export const FRONTEND_ROUTE_KEY_ALIASES: Record<string, string> = {
   notificationUnread: "notificationUnreadCount",
   siteSettingsPublic: "siteSettings",
   chatbotConfig: "siteChatbotConfig",
+  feeInfo: "feeStructure", routineList: "classRoutine", duesInfo: "duesList",
+  privacyPolicy: "privacy",
 };
-/** All accepted alias keys → canonical (frontend editor + legacy). */
+/** All accepted alias keys → canonical (frontend editor + legacy +
+ *  project shorthand). Shorthand aliases are input/test only — the view
+ *  exposes canonical keys (plus frontend editor aliases) so a round-trip
+ *  never duplicates a route under two names. */
 export const ROUTE_KEY_ALIASES: Record<string, string> = {
   ...FRONTEND_ROUTE_KEY_ALIASES,
   categories: "categoryList", // legacy pre-catalog key, input/test only
+  property: "propertyList", properties: "propertyList",
+  areas: "areaList", bookVisit: "visitBooking",
+  admission: "admissionInfo", class: "classList", classes: "classList",
+  notice: "noticeList", notices: "noticeList",
+  fee: "feeStructure", fees: "feeStructure",
+  routine: "classRoutine", transport: "transportInfo",
+  building: "buildingList", buildings: "buildingList",
+  flat: "flatList", flats: "flatList",
+  dues: "duesList", maintenance: "maintenanceList",
+  service: "serviceList", services: "serviceList",
+  package: "packageList", packages: "packageList",
+  portfolio: "portfolioList",
+  testimonial: "testimonialList", testimonials: "testimonialList",
+  team: "teamList",
 };
 export const canonicalRouteKey = (k: string): string => ROUTE_KEY_ALIASES[String(k || "")] || String(k || "");
 export type RouteKey = (typeof ROUTE_KEYS)[number];
-export const CONNECTOR_PRESETS = ["elite-store", "generic-rest", "knowledge-only", "custom"] as const;
-export type ConnectorPreset = (typeof CONNECTOR_PRESETS)[number];
+
+/** Preselect helper: the connector preset a dashboard should pre-tick for
+ *  a client's businessType. Knowledge-only/custom stay deliberate manual
+ *  choices — they are never preselected. */
+export function recommendedConnectorPreset(businessType: unknown): ConnectorPreset {
+  switch (normaliseBusinessType(businessType)) {
+    case "ecommerce": return "elite-store";
+    case "school": return "school";
+    case "apartment": return "apartment";
+    case "webcraft": return "webcraft";
+    case "real-estate": return "real-estate";
+    default: return "generic-rest"; // informative / generic / unknown
+  }
+}
+export const preselectConnectorPreset = recommendedConnectorPreset;
 
 export interface RouteDef { path: string; method: RouteMethod; enabled?: boolean }
 export interface ConnectorRoutesConfig {
   preset: ConnectorPreset;
+  /** Normalised client business type (source of truth is the client row;
+   *  mirrored here so the view can expose businessType+recommendedPreset). */
+  businessType?: PresetBusinessType;
   backendBaseUrl: string;
   websiteUrl: string;
   routes: Partial<Record<RouteKey, RouteDef>>;
@@ -104,7 +151,8 @@ const DEFAULT_FIELDS: Record<string, string> = {
 };
 
 /** Preset route maps — starting points the owner edits per client. */
-export function presetRoutes(preset: ConnectorPreset): Pick<ConnectorRoutesConfig, "routes" | "pagePatterns" | "fieldMapping"> {
+export function presetRoutes(presetIn: ConnectorPreset | string): Pick<ConnectorRoutesConfig, "routes" | "pagePatterns" | "fieldMapping"> {
+  const preset = normaliseConnectorPreset(presetIn) ?? "custom";
   if (preset === "knowledge-only")
     return { routes: {}, pagePatterns: [], fieldMapping: { listPath: "data", itemPath: "data", fields: { ...DEFAULT_FIELDS } } };
   if (preset === "elite-store")
@@ -117,6 +165,68 @@ export function presetRoutes(preset: ConnectorPreset): Pick<ConnectorRoutesConfi
       fieldMapping: { listPath: ELITE_FIELD_MAPPING.listPath, itemPath: ELITE_FIELD_MAPPING.itemPath,
         fields: { ...ELITE_FIELD_MAPPING.fields } },
     };
+  // Project presets: paths carry /api, backendBaseUrl is the ORIGIN
+  // (same convention as elite-store); page routes resolve on websiteUrl.
+  const pages = {
+    faq: route("/faq"), about: route("/about"), contact: route("/contact"),
+    terms: route("/terms"), privacy: route("/privacy"), sitemap: route("/sitemap.xml"),
+  };
+  if (preset === "school")
+    return {
+      routes: {
+        admissionInfo: route("/api/admissions"), classList: route("/api/classes"),
+        noticeList: route("/api/notices"), feeStructure: route("/api/fees"),
+        classRoutine: route("/api/class-routines"), transportInfo: route("/api/transport"),
+        publicSettings: route("/api/site-settings/public"), ...pages,
+      },
+      pagePatterns: ["/admission", "/notices/{slug}", "/classes/{slug}", "/pages/{slug}"],
+      fieldMapping: { listPath: SCHOOL_FIELD_MAPPING.listPath, itemPath: SCHOOL_FIELD_MAPPING.itemPath,
+        fields: { ...SCHOOL_FIELD_MAPPING.fields } },
+    };
+  if (preset === "apartment")
+    return {
+      routes: {
+        buildingList: route("/api/buildings"), flatList: route("/api/flats"),
+        duesList: route("/api/dues"), maintenanceList: route("/api/maintenance-requests"),
+        maintenanceRequest: route("/api/maintenance-requests", "POST"),
+        noticeList: route("/api/notices"),
+        publicSettings: route("/api/site-settings/public"), ...pages,
+      },
+      pagePatterns: ["/buildings/{slug}", "/flats/{slug}", "/notices/{slug}", "/pages/{slug}"],
+      fieldMapping: { listPath: APARTMENT_FIELD_MAPPING.listPath, itemPath: APARTMENT_FIELD_MAPPING.itemPath,
+        fields: { ...APARTMENT_FIELD_MAPPING.fields } },
+    };
+  if (preset === "webcraft")
+    // Public CMS paths = verified mirror defaults (hang off /api).
+    return {
+      routes: {
+        serviceList: route("/api/cms/services/public"),
+        serviceDetail: route("/api/cms/services/public/{slug}"),
+        packageList: route("/api/cms/products/public"),
+        packageDetail: route("/api/cms/products/public/{slug}"),
+        portfolioList: route("/api/cms/portfolio/public"),
+        testimonialList: route("/api/cms/testimonials/public"),
+        teamList: route("/api/team/public"),
+        publicSettings: route("/api/site-settings/public"), ...pages,
+      },
+      pagePatterns: ["/services/{slug}", "/packages/{slug}", "/portfolio/{slug}", "/pages/{slug}"],
+      fieldMapping: { listPath: WEBCRAFT_FIELD_MAPPING.listPath, itemPath: WEBCRAFT_FIELD_MAPPING.itemPath,
+        fields: { ...WEBCRAFT_FIELD_MAPPING.fields } },
+    };
+  if (preset === "real-estate")
+    return {
+      routes: {
+        propertyList: route("/api/properties"),
+        propertyDetail: route("/api/properties/{slug}"),
+        propertySearch: route("/api/properties?search={query}"),
+        areaList: route("/api/areas"),
+        visitBooking: route("/api/properties/{id}/visit-booking", "POST"),
+        publicSettings: route("/api/site-settings/public"), ...pages,
+      },
+      pagePatterns: ["/properties/{slug}", "/areas/{slug}", "/pages/{slug}"],
+      fieldMapping: { listPath: REAL_ESTATE_FIELD_MAPPING.listPath, itemPath: REAL_ESTATE_FIELD_MAPPING.itemPath,
+        fields: { ...REAL_ESTATE_FIELD_MAPPING.fields } },
+    };
   if (preset === "generic-rest")
     return {
       routes: {
@@ -125,6 +235,7 @@ export function presetRoutes(preset: ConnectorPreset): Pick<ConnectorRoutesConfi
         orderTrack: route("/orders/{orderId}"),
         delivery: route("/delivery"), policy: route("/policy"),
         faq: route("/faq"), about: route("/about"), contact: route("/contact"),
+        terms: route("/terms"), privacy: route("/privacy"),
         sitemap: route("/sitemap.xml"),
       },
       pagePatterns: ["/products/{slug}", "/categories/{slug}"],
@@ -157,12 +268,11 @@ const cleanPath = (v: unknown, key: string): string => {
 export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesConfig | null): ConnectorRoutesConfig {
   if (!raw || typeof raw !== "object" || Array.isArray(raw))
     throw new ClassifiedError(400, "connectorRoutes object is required.", "CONNECTOR_ROUTES_INVALID");
-  const presetAlias: Record<string, string> = { elite: "elite-store", generic: "generic-rest" };
-  const presetRaw0 = String(raw.preset || existing?.preset || "custom").toLowerCase();
-  const presetRaw = presetAlias[presetRaw0] || presetRaw0;
-  if (!(CONNECTOR_PRESETS as readonly string[]).includes(presetRaw))
-    throw new ClassifiedError(400, `preset must be one of ${CONNECTOR_PRESETS.join(", ")}.`, "CONNECTOR_PRESET_UNKNOWN");
-  const preset = presetRaw as ConnectorPreset;
+  const preset = normaliseConnectorPreset(raw.preset || existing?.preset || "custom");
+  if (!preset)
+    throw new ClassifiedError(400, `preset must be one of ${CONNECTOR_PRESETS.join(", ")} (aliases: ${Object.keys(CONNECTOR_PRESET_ALIASES).join(", ")}).`, "CONNECTOR_PRESET_UNKNOWN");
+  const businessTypeIn = raw.businessType ?? existing?.businessType;
+  const businessType = businessTypeIn ? normaliseBusinessType(businessTypeIn) : undefined;
   const routes: Partial<Record<RouteKey, RouteDef>> = {};
   const rawRoutesIn = raw.routes && typeof raw.routes === "object" ? raw.routes : {};
   const rawRoutes: Record<string, unknown> = { ...rawRoutesIn };
@@ -222,9 +332,12 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
   const timeoutMs = Math.min(60_000, Math.max(1_000, Number(raw.timeoutMs) || existing?.timeoutMs || 8_000));
   return {
     preset,
+    ...(businessType ? { businessType } : {}),
     backendBaseUrl: (() => { const u = cleanUrl(raw.backendBaseUrl ?? raw.baseUrl ?? existing?.backendBaseUrl, "backendBaseUrl");
-      // Elite paths include /api, so its backendBaseUrl is the origin only.
-      return preset === "elite-store" ? u.replace(/\/api$/, "") : u; })(),
+      // Elite/project preset paths include /api, so backendBaseUrl is
+      // the origin only (generic/custom keep whatever base was given).
+      return ["elite-store", "school", "apartment", "webcraft", "real-estate"].includes(preset)
+        ? u.replace(/\/api$/, "") : u; })(),
     websiteUrl: cleanUrl(raw.websiteUrl ?? existing?.websiteUrl
       ?? (() => { try { return raw.baseUrl ? new URL(String(raw.baseUrl)).origin : ""; } catch { return ""; } })(), "websiteUrl"),
     routes, pagePatterns,
@@ -264,17 +377,26 @@ const viewRoutes = (cfg: ConnectorRoutesConfig): Record<string, RouteDef> => {
   return out;
 };
 
-/** Public view — the auth secret is NEVER included, only secretSet. */
-export const connectorRoutesView = (cfg: ConnectorRoutesConfig | null) => cfg ? {
+/** Public view — the auth secret is NEVER included, only secretSet.
+ *  `businessType` (optional override, e.g. the client row's current value)
+ *  + `recommendedPreset` let the dashboard preselect a preset; `presets`
+ *  + `presetAliases` are the full picker list. */
+export const connectorRoutesView = (
+  cfg: ConnectorRoutesConfig | null,
+  businessType?: unknown,
+) => cfg ? {
   preset: cfg.preset, backendBaseUrl: cfg.backendBaseUrl, websiteUrl: cfg.websiteUrl,
+  businessType: businessType ? normaliseBusinessType(businessType) : cfg.businessType ?? null,
+  recommendedPreset: recommendedConnectorPreset(businessType ?? cfg.businessType),
+  presets: [...CONNECTOR_PRESETS], presetAliases: { ...CONNECTOR_PRESET_ALIASES },
   routes: viewRoutes(cfg),
   pagePatterns: cfg.pagePatterns, fieldMapping: cfg.fieldMapping,
   auth: { headerName: cfg.auth.headerName, secretSet: !!cfg.auth.secretSet, envName: cfg.auth.envName || null },
   timeoutMs: cfg.timeoutMs, updatedAt: cfg.updatedAt || null,
   definedRoutes: ROUTE_KEYS.filter((k) => cfg.routes[k]?.path),
-  catalog: ELITE_CATALOG.map((c) => ({ ...c,
-    ...(cfg.routes[c.key] ? { path: cfg.routes[c.key]!.path, method: cfg.routes[c.key]!.method,
-      enabled: cfg.routes[c.key]!.enabled ?? c.enabled, defined: true } : { defined: false }) })),
+  catalog: CONNECTOR_CATALOG.map((c) => ({ ...c,
+    ...(cfg.routes[c.key as RouteKey] ? { path: cfg.routes[c.key as RouteKey]!.path, method: cfg.routes[c.key as RouteKey]!.method,
+      enabled: cfg.routes[c.key as RouteKey]!.enabled ?? c.enabled, defined: true } : { defined: false }) })),
   disabledModules: DISABLED_MODULES,
   // Frontend (c799b4fe) connector shape mirrors:
   type: cfg.preset === "knowledge-only" ? "knowledge-only" : cfg.preset === "elite-store" ? "webcraft-app" : "generic-rest",
@@ -282,16 +404,37 @@ export const connectorRoutesView = (cfg: ConnectorRoutesConfig | null) => cfg ? 
   endpoints: {
     products: cfg.routes.productList?.path || cfg.routes.productSearch?.path,
     product: cfg.routes.productDetail?.path, order: cfg.routes.orderCreate?.path,
+    properties: cfg.routes.propertyList?.path || cfg.routes.propertySearch?.path,
+    property: cfg.routes.propertyDetail?.path,
+    services: cfg.routes.serviceList?.path, packages: cfg.routes.packageList?.path,
   },
   fieldMap: cfg.fieldMapping.fields, listPath: cfg.fieldMapping.listPath, itemPath: cfg.fieldMapping.itemPath,
 } : null;
+
+/** Preselect metadata for a client with NO connector configured yet, so
+ *  the dashboard can pre-tick the recommended preset before first save. */
+export async function connectorRecommendation(clientKey: string): Promise<{
+  businessType: PresetBusinessType; recommendedPreset: ConnectorPreset;
+  presets: ConnectorPreset[]; presetAliases: Record<string, ConnectorPreset>;
+} | null> {
+  const row: any = await db.clientConfig.findUnique({ where: { clientKey } }).catch(() => null);
+  if (!row) return null;
+  const businessType = normaliseBusinessType(row.businessType || row.config?.businessType);
+  return {
+    businessType, recommendedPreset: recommendedConnectorPreset(businessType),
+    presets: [...CONNECTOR_PRESETS], presetAliases: { ...CONNECTOR_PRESET_ALIASES },
+  };
+}
 
 export async function loadConnectorRoutes(clientKey: string): Promise<ConnectorRoutesConfig | null> {
   const row: any = await db.clientConfig.findUnique({ where: { clientKey } }).catch(() => null);
   const raw = row?.config?.connectorRoutes;
   if (!raw || typeof raw !== "object") return null;
-  try { return normaliseConnectorRoutes({ ...raw, auth: { headerName: raw.auth?.headerName, envName: raw.auth?.envName } },
-    { ...raw, auth: { headerName: raw.auth?.headerName || "Authorization", secretEncrypted: raw.auth?.secretEncrypted, secretSet: !!raw.auth?.secretEncrypted, envName: raw.auth?.envName } } as ConnectorRoutesConfig); }
+  // Client row businessType is the source of truth; the stored mirror is
+  // only a fallback for rows that never set one.
+  const businessType = row.businessType || row.config?.businessType || raw.businessType;
+  try { return normaliseConnectorRoutes({ ...raw, businessType, auth: { headerName: raw.auth?.headerName, envName: raw.auth?.envName } },
+    { ...raw, businessType, auth: { headerName: raw.auth?.headerName || "Authorization", secretEncrypted: raw.auth?.secretEncrypted, secretSet: !!raw.auth?.secretEncrypted, envName: raw.auth?.envName } } as ConnectorRoutesConfig); }
   catch { return null; }
 }
 
@@ -322,7 +465,11 @@ export async function saveConnectorRoutes(clientKey: string, raw: any,
   // confirm flag may ride in opts or in the payload itself.
   if (!existing && opts.confirmOverwrite !== true && raw?.confirmOverwrite !== true
       && await connectorRoutesLoadFailed(clientKey)) throw loadFailedError();
-  const cfg = normaliseConnectorRoutes(raw, existing);
+  // businessType is a client field, not connector-editable: the row wins
+  // over any value riding in the payload/view round-trip.
+  const rowBusinessType = row.businessType || row.config?.businessType;
+  const cfg = normaliseConnectorRoutes(
+    rowBusinessType ? { ...raw, businessType: rowBusinessType } : raw, existing);
   const config = { ...((row.config && typeof row.config === "object") ? row.config : {}), connectorRoutes: cfg };
   await db.clientConfig.update({ where: { clientKey }, data: { config } });
   return cfg;
@@ -337,9 +484,9 @@ export async function deleteConnectorRoutes(clientKey: string): Promise<void> {
 }
 export async function applyConnectorPreset(clientKey: string, presetRaw: string,
   urls: { backendBaseUrl?: string; websiteUrl?: string; confirmReplace?: boolean } = {}): Promise<ConnectorRoutesConfig> {
-  const preset = String(presetRaw || "").toLowerCase();
-  if (!(CONNECTOR_PRESETS as readonly string[]).includes(preset))
-    throw new ClassifiedError(400, `preset must be one of ${CONNECTOR_PRESETS.join(", ")}.`, "CONNECTOR_PRESET_UNKNOWN");
+  const preset = normaliseConnectorPreset(presetRaw);
+  if (!preset)
+    throw new ClassifiedError(400, `preset must be one of ${CONNECTOR_PRESETS.join(", ")} (aliases: ${Object.keys(CONNECTOR_PRESET_ALIASES).join(", ")}).`, "CONNECTOR_PRESET_UNKNOWN");
   const existing = await loadConnectorRoutes(clientKey);
   // Phase 0: applying a preset REPLACES routes/pagePatterns/fieldMapping
   // (auth secret + URLs are preserved). When saved routes exist and the
@@ -359,7 +506,7 @@ export async function applyConnectorPreset(clientKey: string, presetRaw: string,
       `This client already has ${definedCount} saved connector route(s) (preset "${existing!.preset}"). Applying "${preset}" replaces routes, page patterns and field mapping. Resend with confirmReplace:true to replace them deliberately.`,
       "CONNECTOR_PRESET_CONFIRM_REQUIRED");
   return saveConnectorRoutes(clientKey, {
-    preset, backendBaseUrl: urls.backendBaseUrl ?? existing?.backendBaseUrl ?? "",
+    preset, businessType: existing?.businessType, backendBaseUrl: urls.backendBaseUrl ?? existing?.backendBaseUrl ?? "",
     websiteUrl: urls.websiteUrl ?? existing?.websiteUrl ?? "",
     routes: p.routes, pagePatterns: p.pagePatterns, fieldMapping: p.fieldMapping,
     auth: { headerName: existing?.auth.headerName || "Authorization" },
@@ -380,7 +527,7 @@ export const authHeadersFor = (cfg: ConnectorRoutesConfig): Record<string, strin
     ? `Bearer ${secret}` : secret;
   return { [cfg.auth.headerName]: value };
 };
-const PAGE_ROUTE_KEYS: RouteKey[] = ["delivery", "policy", "faq", "about", "contact", "sitemap"];
+const PAGE_ROUTE_KEYS: RouteKey[] = ["delivery", "policy", "faq", "about", "contact", "terms", "privacy", "sitemap"];
 export const resolveRouteUrl = (cfg: ConnectorRoutesConfig, key: RouteKey, vars: Record<string, string> = {}): string | null => {
   const def = cfg.routes[key];
   if (!def?.path) return null;

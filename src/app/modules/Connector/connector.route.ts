@@ -13,7 +13,7 @@ import { AppError } from "../../../shared/AppError";
 import { boundChannelClientKey, requireChannelAuth } from "../Channels/auth";
 import { ConnectorService } from "./connector.service";
 import {
-  applyConnectorPreset, connectorRoutesView, loadConnectorRoutes,
+  applyConnectorPreset, connectorRecommendation, connectorRoutesView, loadConnectorRoutes,
   saveConnectorRoutes, testConnectorRoute,
 } from "./connector.routes-config";
 import { errorBody } from "../../../shared/errors";
@@ -63,7 +63,12 @@ router.get("/config", wrap(async (req, res) => {
   if (!clientKey) return;
   const cfg = await ConnectorService.getConfig(clientKey);
   // Never echo a secret value — config holds only the env var NAME by design.
-  res.json({ success: true, data: cfg ? { configured: true, connector: cfg } : { configured: false, connector: null } });
+  // Unconfigured still carries businessType+recommendedPreset so the
+  // dashboard can preselect a preset before the first save.
+  res.json({ success: true, data: cfg
+    ? { configured: true, connector: cfg, businessType: cfg.businessType ?? null,
+        recommendedPreset: cfg.recommendedPreset ?? null }
+    : { configured: false, connector: null, ...(await connectorRecommendation(clientKey)) } });
 }));
 
 router.post("/config", wrap(async (req, res) => {
@@ -80,7 +85,12 @@ router.get("/routes", wrap(async (req, res) => {
   const auth = await requireChannelAuth(req, res); if (!auth) return;
   const clientKey = boundChannelClientKey(req, res, req.query.clientKey); if (!clientKey) return;
   const cfg = await loadConnectorRoutes(clientKey);
-  res.json({ success: true, data: { clientKey, configured: !!cfg, connectorRoutes: connectorRoutesView(cfg) } });
+  const rec = await connectorRecommendation(clientKey);
+  res.json({ success: true, data: { clientKey, configured: !!cfg,
+    businessType: rec?.businessType ?? cfg?.businessType ?? null,
+    recommendedPreset: rec?.recommendedPreset ?? null,
+    presets: rec?.presets, presetAliases: rec?.presetAliases,
+    connectorRoutes: connectorRoutesView(cfg, rec?.businessType) } });
 }));
 router.put("/routes", wrap(async (req, res) => {
   const auth = await requireChannelAuth(req, res); if (!auth) return;

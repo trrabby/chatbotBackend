@@ -302,11 +302,31 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   `POST /api/connector/test-route {clientKey,route,connector,query,sampleId}`
   → `{ok,routeKey,url,status,ms,count,sampleKeys,sample,error{code,message,messageBn}}`.
   `GET|POST /api/connector/config` preserves `preset`+`routes` and the
-  `endpoints` mirror (aliases: preset `elite|generic`, route `categories`).
-  Config shape: `{preset,backendBaseUrl,websiteUrl,routes{productList,
-  productDetail,productSearch,categoryList,categoryProducts,orderCreate,
-  orderTrack,delivery,policy,faq,about,contact,sitemap},pagePatterns[],
-  fieldMapping{listPath,itemPath,fields},auth{headerName,secret|envName,secretSet}}`
+  `endpoints` mirror. Presets: `elite-store|school|apartment|webcraft|
+  real-estate|generic-rest|knowledge-only|custom` (aliases
+  `ecommerce|elite`→elite-store, `generic`→generic-rest,
+  `knowledge`→knowledge-only, `realestate|property`→real-estate,
+  `webcraft-agency`→webcraft; a preset name may also ride as connector
+  `type`, and a preset named without routes seeds its route map).
+  Project route keys: `propertyList|propertyDetail|propertySearch|
+  areaList|visitBooking`, `admissionInfo|classList|noticeList|
+  feeStructure|classRoutine|transportInfo`, `buildingList|flatList|
+  duesList|maintenanceList|maintenanceRequest`, `serviceList|
+  serviceDetail|packageList|packageDetail|portfolioList|
+  testimonialList|teamList|publicSettings`, page `terms|privacy`
+  (shorthand aliases `admission|fees|routine|dues|maintenance|
+  properties|areas|service|package|portfolio|team|…` accepted on
+  save/test, stored canonical). Real-estate field mapping:
+  `title|price|location|area|bedrooms|bathrooms|size|status|image|url`
+  (+`name`=title). Config/view expose `businessType` (normalised client
+  type) + `recommendedPreset` (preselect helper: ecommerce→elite-store,
+  school/apartment/webcraft/real-estate→same-name preset,
+  informative/generic→generic-rest) + `presets[]`/`presetAliases`;
+  unconfigured `GET …/connector-routes` and `GET /api/connector/config`
+  carry the same preselect fields top-level. Config shape:
+  `{preset,businessType,recommendedPreset,backendBaseUrl,websiteUrl,
+  routes{…},pagePatterns[],fieldMapping{listPath,itemPath,fields},
+  auth{headerName,secret|envName,secretSet}}`
   (secret write-only, encrypted, never returned).
 - Memory: `GET /api/portal/memory/storage` (+`/knowledge/storage`),
   `GET /api/dev/clients/:id/memory/storage`,
@@ -394,7 +414,7 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   `chatbot_preset_lines` setting (JSON, no migration) — settings-master
   rules apply (site client 403 `SETTINGS_SITE_MASTER` unless verified site
   ADMIN/SUPER_ADMIN write-through). Defaults seeded by businessType
-  `ecommerce|informative|school|apartment|generic` (aliases normalised,
+  `ecommerce|informative|school|apartment|webcraft|real-estate|generic` (aliases normalised,
   `platform`→informative) when unset; saved `[]` = no presets.
 - Owner: `GET|PUT|PATCH|POST /api/dev/clients/:id/preset-lines`,
   `POST …/preset-lines/reorder {ids[]}`, `POST …/preset-lines/reset {businessType?}`,
@@ -424,7 +444,8 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   value-first capture saves the lead with source `preset:<id>`.
 
 ## Phase 3 — Per-type presets, client URLs, preview/tap-test (26 Dec 2026, no licence keys)
-- Sets: `ecommerce|informative|school|apartment|webcraft|generic`
+- Sets: `ecommerce|informative|school|apartment|webcraft|real-estate|generic`
+  (real-estate: properties/areas/price/book-visit lead/support/website link)
   (`webcraft-agency`/`agency` alias → `webcraft`); EVERY set has
   `send-query` + `open-link` + `lead`. Open-link defaults are per-type
   placeholders: ecommerce `{websiteUrl}/shop`, informative

@@ -894,7 +894,7 @@ export async function getClientRouting(clientKey: string): Promise<ClientRouting
   const businessType = normaliseBusinessType(row?.businessType || row?.config?.businessType);
   const mirrorEnabled = settings?.enabled === true;
   const nonShop = mirrorEnabled
-    || ["webcraft", "informative", "school", "apartment"].includes(businessType);
+    || ["webcraft", "informative", "school", "apartment", "real-estate"].includes(businessType);
   return { businessType, mirrorEnabled, nonShop };
 }
 

@@ -11,7 +11,7 @@ import {
   createPortalUserWithPreset, resetPortalUserPassword, suggestPresetPassword, userView,
 } from "../Portal/portal.auth";
 import {
-  applyConnectorPreset, connectorRoutesView, loadConnectorRoutes,
+  applyConnectorPreset, connectorRecommendation, connectorRoutesView, loadConnectorRoutes,
   saveConnectorRoutes, testConnectorRoute,
 } from "../Connector/connector.routes-config";
 import {
@@ -94,7 +94,12 @@ export const OwnerUpdateController = {
   getConnectorRoutes: wrap(async (req, res) => {
     const row = await clientRow(String(req.params.id));
     const cfg = await loadConnectorRoutes(String(row.clientKey));
-    res.json({ success: true, data: { clientKey: String(row.clientKey), configured: !!cfg, connectorRoutes: connectorRoutesView(cfg) } });
+    const rec = await connectorRecommendation(String(row.clientKey));
+    res.json({ success: true, data: { clientKey: String(row.clientKey), configured: !!cfg,
+      businessType: rec?.businessType ?? cfg?.businessType ?? null,
+      recommendedPreset: rec?.recommendedPreset ?? null,
+      presets: rec?.presets, presetAliases: rec?.presetAliases,
+      connectorRoutes: connectorRoutesView(cfg, rec?.businessType) } });
   }),
   saveConnectorRoutes: wrap(async (req, res) => {
     const row = await clientRow(String(req.params.id));

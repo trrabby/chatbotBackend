@@ -270,10 +270,10 @@ ok(r.j.data.clients.length >= 2
 r = await call("GET", "/api/portal/answering/analytics", { headers: BT });
 eq(r.j.data.funnel.asked, 1, "portal analytics tenant-isolated");
 
-/* golden catalog: 50 x 6 */
+/* golden catalog: 50 x 7 */
 r = await call("GET", "/api/portal/golden-set", { headers: VT });
 eq(r.s, 200, "viewer can read golden catalog");
-eq(r.j.data.sets.length, 6, "six business types");
+eq(r.j.data.sets.length, 7, "seven business types");
 ok(r.j.data.sets.every((s) => s.total === 50), "50 questions per type");
 r = await call("GET", "/api/portal/golden-set?businessType=school", { headers: PT });
 eq(r.j.data.questions.length, 50, "school set 50");

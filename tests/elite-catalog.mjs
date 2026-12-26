@@ -35,7 +35,7 @@ prisma.clientConfig = {
 };
 rows.push({ clientKey: "elite1", config: {} });
 
-const { ELITE_CATALOG, DISABLED_MODULES } = await import("../dist/app/modules/Connector/connector.catalog.js");
+const { ELITE_CATALOG, CONNECTOR_CATALOG, DISABLED_MODULES } = await import("../dist/app/modules/Connector/connector.catalog.js");
 const cfg = await import("../dist/app/modules/Connector/connector.routes-config.js");
 const byKey = Object.fromEntries(ELITE_CATALOG.map((c) => [c.key, c]));
 
@@ -78,7 +78,7 @@ ok(applied.backendBaseUrl === ORIGIN, "elite backendBaseUrl is origin (/api stri
 ok(applied.routes.productList.path === "/api/products" && applied.routes.cartClear.method === "DELETE" && applied.routes.orderCancel.method === "PATCH", "preset exact routes incl PATCH/DELETE");
 ok(applied.fieldMapping.fields.price === "variants.0.price" && applied.fieldMapping.fields.stock === "variants.0.stock" && applied.fieldMapping.fields.id === "publicId", "Elite variant field mapping");
 const view = cfg.connectorRoutesView(applied);
-ok(Array.isArray(view.catalog) && view.catalog.length === ELITE_CATALOG.length && view.disabledModules.length === 16, "view includes catalog + disabledModules");
+ok(Array.isArray(view.catalog) && view.catalog.length === CONNECTOR_CATALOG.length && view.catalog.length > ELITE_CATALOG.length && view.disabledModules.length === 16, "view includes elite+project catalog + disabledModules");
 ok(view.catalog.find((c) => c.key === "productList").defined === true, "catalog view marks defined routes");
 
 /* enabled flag preserved across save without explicit flag */

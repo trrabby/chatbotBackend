@@ -531,10 +531,16 @@ email/username + preset password.
 
 Owner Console (or portal) → client → Connector routes:
 
-1. Pick a preset: **elite-store** (full verified Elite Store catalog —
-   products, categories, flash sales, orders, reviews, site settings…;
-   admin/secret modules are listed as disabled with reasons and are never
-   called), **generic-rest**, **knowledge-only**, or **custom**.
+1. Pick a preset — preselected from the client's business type:
+   **school** (admission/classes/notices/fees/routine/transport),
+   **apartment** (buildings/flats/dues/maintenance), **webcraft**
+   (services/packages/portfolio/testimonials/team), **real-estate**
+   (properties/areas/visit booking; fields title/price/location/area/
+   bedrooms/bathrooms/size/status), **elite-store** = Ecommerce / Elite
+   Store (full verified catalog; `ecommerce` alias accepted),
+   **generic-rest**, **knowledge-only**, or **custom**. A real-estate
+   buyer selects **Real Estate**, then edits paths/fields to his API —
+   Custom only when no preset fits.
 2. Set backend base URL + website URL. For elite-store, paths already
    include `/api` — give the origin only.
 3. Adjust individual routes if needed: path, method, enabled on/off, auth

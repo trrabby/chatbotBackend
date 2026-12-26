@@ -148,7 +148,7 @@ export const ELITE_CATALOG: CatalogEntry[] = [
   e(["designLayout", "designs", "GET", "/api/designs/layout", "public", "memory", "Public design layout for a zone", {}]),
   e(["designSite", "designs", "GET", "/api/designs/site", "public", "memory", "Site-wide card designs", {}]),
   /* website pages (websiteUrl, not backend API — not source-verified) */
-  ...(["delivery", "policy", "faq", "about", "contact", "sitemap"] as const).map((key): CatalogEntry => ({
+  ...(["delivery", "policy", "faq", "about", "contact", "terms", "privacy", "sitemap"] as const).map((key): CatalogEntry => ({
     key, module: "pages", method: "GET",
     path: key === "sitemap" ? "/sitemap.xml" : key === "policy" ? "/return-policy" : `/${key}`,
     auth: "public", usage: "memory", enabled: true,
@@ -157,7 +157,80 @@ export const ELITE_CATALOG: CatalogEntry[] = [
   })),
 ];
 
-export const catalogByKey = new Map(ELITE_CATALOG.map((c) => [c.key, c]));
+/* ── project presets (school / apartment / webcraft / real-estate) ──────
+ * Starting-point route maps the owner edits per client — NOT source-
+ * verified against a specific client's backend (verified:false), except
+ * the WebCraft public paths, which mirror the verified mirror defaults
+ * (Mirror/mirror.settings MIRROR_DEFAULTS, hanging off /api). Paths carry
+ * /api and backendBaseUrl is the ORIGIN, same convention as elite-store.
+ * Personal routes (dues, maintenance) are customer-auth and are never
+ * used as public live facts / memory sources. */
+const p = ([key, module, method, path, auth, usage, purpose, hints = {}, extra = {}]: E): CatalogEntry => ({
+  key, module, method, path, auth, usage, purpose, fieldMappingHints: hints,
+  enabled: auth === "public" || auth === "customer",
+  verified: false,
+  ...(method !== "GET" ? { destructive: true } : {}),
+  ...extra,
+});
+const PROP = { id: "id", title: "title", name: "title", slug: "slug", description: "description",
+  price: "price", location: "location", area: "area", bedrooms: "bedrooms", bathrooms: "bathrooms",
+  size: "size", status: "status", image: "image", url: "url" };
+export const PROJECT_CATALOG: CatalogEntry[] = [
+  /* real estate */
+  p(["propertyList", "real-estate", "GET", "/api/properties", "public", "both", "List properties (title/price/location/area/bedrooms/bathrooms/size/status)", PROP]),
+  p(["propertyDetail", "real-estate", "GET", "/api/properties/{slug}", "public", "both", "Property detail by slug", PROP]),
+  p(["propertySearch", "real-estate", "GET", "/api/properties?search={query}", "public", "live", "Search properties by keyword/area", PROP]),
+  p(["areaList", "real-estate", "GET", "/api/areas", "public", "both", "Areas/locations with properties", { id: "id", name: "name", slug: "slug", count: "propertyCount" }]),
+  p(["visitBooking", "real-estate", "POST", "/api/properties/{id}/visit-booking", "public", "live", "Book a property visit (lead-confirmed; test-route dry-runs it)", { id: "id", status: "status" }]),
+  /* school */
+  p(["admissionInfo", "school", "GET", "/api/admissions", "public", "both", "Admission information, dates and requirements", { id: "id", title: "title", name: "title", description: "description", date: "date", status: "status" }]),
+  p(["classList", "school", "GET", "/api/classes", "public", "both", "Classes/sections offered", { id: "id", name: "name", title: "name", className: "name", description: "description" }]),
+  p(["noticeList", "notices", "GET", "/api/notices", "public", "both", "Latest notices (school / apartment)", { id: "id", title: "title", name: "title", description: "description", date: "date", url: "url" }]),
+  p(["feeStructure", "school", "GET", "/api/fees", "public", "both", "Fee structure (admission/monthly/other fees)", { id: "id", name: "name", title: "name", amount: "amount", fee: "amount", className: "className", description: "description" }]),
+  p(["classRoutine", "school", "GET", "/api/class-routines", "public", "both", "Class routine / timetable", { id: "id", name: "name", title: "name", className: "className", description: "description", date: "date" }]),
+  p(["transportInfo", "school", "GET", "/api/transport", "public", "both", "Transport routes and charges", { id: "id", name: "name", title: "name", description: "description", amount: "amount", status: "status" }]),
+  /* apartment */
+  p(["buildingList", "apartment", "GET", "/api/buildings", "public", "both", "Buildings in the project/society", { id: "id", name: "name", title: "name", description: "description", image: "image", status: "status" }]),
+  p(["flatList", "apartment", "GET", "/api/flats", "public", "both", "Flats (availability/size/status)", { id: "id", name: "flatNumber", title: "flatNumber", flat: "flatNumber", building: "building.name", size: "size", status: "status", image: "image" }]),
+  p(["duesList", "apartment", "GET", "/api/dues", "customer", "live", "Resident dues (rent/service charge) — personal, customer-auth only", { id: "id", name: "name", amount: "amount", dueAmount: "dueAmount", status: "status", date: "date" }]),
+  p(["maintenanceList", "apartment", "GET", "/api/maintenance-requests", "customer", "live", "Maintenance requests — personal, customer-auth only", { id: "id", title: "title", name: "title", description: "description", status: "status", date: "date" }]),
+  p(["maintenanceRequest", "apartment", "POST", "/api/maintenance-requests", "customer", "live", "Create a maintenance request (test-route dry-runs it)", { id: "id", status: "status" }]),
+  /* webcraft / agency (public CMS paths = verified mirror defaults) */
+  p(["serviceList", "webcraft", "GET", "/api/cms/services/public", "public", "both", "Public services list", { id: "id", name: "name", title: "name", slug: "slug", description: "description", image: "image", url: "slug" }, { verified: true }]),
+  p(["serviceDetail", "webcraft", "GET", "/api/cms/services/public/{slug}", "public", "both", "Public service detail by slug", { id: "id", name: "name", title: "name", slug: "slug", description: "description" }, { verified: true }]),
+  p(["packageList", "webcraft", "GET", "/api/cms/products/public", "public", "both", "Public products/packages with pricing", { id: "id", name: "name", title: "name", slug: "slug", description: "description", price: "price", image: "image", url: "slug" }, { verified: true }]),
+  p(["packageDetail", "webcraft", "GET", "/api/cms/products/public/{slug}", "public", "both", "Public product/package detail by slug", { id: "id", name: "name", title: "name", slug: "slug", description: "description", price: "price" }, { verified: true }]),
+  p(["portfolioList", "webcraft", "GET", "/api/cms/portfolio/public", "public", "both", "Public portfolio list", { id: "id", name: "name", title: "title", slug: "slug", description: "description", image: "image", url: "url" }, { verified: true }]),
+  p(["testimonialList", "webcraft", "GET", "/api/cms/testimonials/public", "public", "both", "Public testimonials", { id: "id", name: "author", title: "author", author: "author", description: "message", rating: "rating" }, { verified: true }]),
+  p(["teamList", "webcraft", "GET", "/api/team/public", "public", "both", "Public team list", { id: "id", name: "name", title: "name", description: "role", image: "image" }, { verified: true }]),
+  p(["publicSettings", "site-settings", "GET", "/api/site-settings/public", "public", "both", "Public site settings (about/contact/terms/privacy source)", { name: "siteName", title: "siteName", description: "description" }, { verified: true }]),
+];
+/** Every route key the connector accepts (elite + project presets). */
+export const CONNECTOR_CATALOG: CatalogEntry[] = [...ELITE_CATALOG, ...PROJECT_CATALOG];
+export const catalogByKey = new Map(CONNECTOR_CATALOG.map((c) => [c.key, c]));
+
+/** Connector preset names + accepted aliases. Canonical names are stored;
+ *  aliases (ecommerce/elite, generic, knowledge, …) normalise onto them
+ *  on save/apply/test so either spelling round-trips to one preset. */
+export const CONNECTOR_PRESETS = [
+  "elite-store", "school", "apartment", "webcraft", "real-estate",
+  "generic-rest", "knowledge-only", "custom",
+] as const;
+export type ConnectorPreset = (typeof CONNECTOR_PRESETS)[number];
+export const CONNECTOR_PRESET_ALIASES: Record<string, ConnectorPreset> = {
+  elite: "elite-store", ecommerce: "elite-store", "e-commerce": "elite-store",
+  generic: "generic-rest", knowledge: "knowledge-only",
+  realestate: "real-estate", property: "real-estate", properties: "real-estate",
+  "webcraft-agency": "webcraft", agency: "webcraft",
+  education: "school", housing: "apartment",
+};
+/** Canonical preset for a name/alias, or null when unknown. */
+export function normaliseConnectorPreset(raw: unknown): ConnectorPreset | null {
+  const t = String(raw || "").trim().toLowerCase().replace(/[\s_]+/g, "-");
+  if (!t) return null;
+  if ((CONNECTOR_PRESETS as readonly string[]).includes(t)) return t as ConnectorPreset;
+  return CONNECTOR_PRESET_ALIASES[t] || null;
+}
 
 /** Modules present in Elite Store that the chatbot must never call. */
 export const DISABLED_MODULES: { module: string; enabled: false; verified: true; reason: string }[] = [
@@ -185,12 +258,36 @@ export const ELITE_FIELD_MAPPING = {
   fields: { ...P, url: "slug", shortDescription: "shortDescription", description: "description" },
 };
 
+/** Preset field mappings (owner-editable starting points). `name` mirrors
+ *  the title-like field so memory/answering name handling works unchanged. */
+export const REAL_ESTATE_FIELD_MAPPING = { listPath: "data", itemPath: "data", fields: { ...PROP } };
+export const SCHOOL_FIELD_MAPPING = {
+  listPath: "data", itemPath: "data",
+  fields: { id: "id", name: "title", title: "title", description: "description",
+    className: "className", amount: "amount", fee: "amount", date: "date",
+    status: "status", url: "url", image: "image" },
+};
+export const APARTMENT_FIELD_MAPPING = {
+  listPath: "data", itemPath: "data",
+  fields: { id: "id", name: "name", title: "title", description: "description",
+    building: "building.name", flat: "flatNumber", size: "size",
+    amount: "amount", dueAmount: "dueAmount", date: "date",
+    status: "status", url: "url", image: "image" },
+};
+export const WEBCRAFT_FIELD_MAPPING = {
+  listPath: "data", itemPath: "data",
+  fields: { id: "id", name: "name", title: "name", slug: "slug",
+    description: "description", price: "price", author: "author",
+    rating: "rating", status: "status", url: "slug", image: "image" },
+};
+
 /** Placeholder values so test-route can resolve every {var} in a path. */
 export const ROUTE_VAR_DEFAULTS: Record<string, string> = {
   query: "sample", q: "sample", id: "1", slug: "sample-slug", productId: "1",
   variantId: "1", couponCode: "SAMPLE", code: "SAMPLE", orderId: "1",
   orderNumber: "SAMPLE-ORDER", trackingNumber: "SAMPLE-TRACKING", vendorId: "1",
   categoryId: "1", brandId: "1", publicId: "sample",
+  propertyId: "1", area: "sample-area", buildingId: "1", flatId: "1", classId: "1",
 };
 export const routeVarDefaults = (path: string): Record<string, string> =>
   Object.fromEntries([...path.matchAll(/\{([a-zA-Z]+)\}/g)].map((m) => [m[1], ROUTE_VAR_DEFAULTS[m[1]] || "sample"]));

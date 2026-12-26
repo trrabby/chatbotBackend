@@ -635,7 +635,7 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
     }
     // Owner update: seed from defined page routes + concrete page patterns.
     if (routesCfg) {
-      for (const key of ["delivery", "policy", "faq", "about", "contact"] as const) {
+      for (const key of ["delivery", "policy", "faq", "about", "contact", "terms", "privacy"] as const) {
         const u = resolveRouteUrl(routesCfg, key);
         if (u) enqueue(u);
       }
@@ -656,12 +656,22 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
       if (m.slug) bySlug.set(m.slug, r);
     }
 
-    // Owner update: API routes (productList/categoryList) become memory via
-    // the client's OWN field mapping. Price/stock: stale snapshot metadata
-    // only, never in the body (same rule as crawled product pages).
+    // Owner update: API list routes become memory via the client's OWN
+    // field mapping. Price/stock: stale snapshot metadata only, never in
+    // the body (same rule as crawled product pages). Personal routes
+    // (duesList/maintenanceList) are deliberately absent.
+    const API_LIST_LABELS = {
+      productList: "Product", categoryList: "Category",
+      propertyList: "Property", areaList: "Area",
+      classList: "Class", noticeList: "Notice",
+      buildingList: "Building", flatList: "Flat",
+      serviceList: "Service", packageList: "Package",
+      portfolioList: "Portfolio", testimonialList: "Testimonial", teamList: "Team member",
+    } as const;
     if (routesCfg && routesCfg.preset !== "knowledge-only") {
-      for (const key of ["productList", "categoryList"] as const) {
+      for (const key of Object.keys(API_LIST_LABELS) as (keyof typeof API_LIST_LABELS)[]) {
         if (routesCfg.routes[key]?.enabled === false) continue; // owner-disabled route
+        if (routesCfg.routes[key] && routesCfg.routes[key]!.method !== "GET") continue;
         const routeUrl = resolveRouteUrl(routesCfg, key, { query: "" });
         if (!routeUrl) continue;
         try {
@@ -674,24 +684,33 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
           fetched++;
           for (const item of arr.slice(0, 500)) {
             const f = (field: string) => getPathValue(item, routesCfg.fieldMapping.fields[field] || field);
-            const name = String(f("name") ?? item?.name ?? item?.title ?? "").trim();
+            const name = String(f("name") ?? item?.name ?? item?.title ?? item?.author ?? "").trim();
             if (!name) continue;
             const itemId = String(f("id") ?? item?.slug ?? name);
             const canonicalUrl = `${routeUrl.split("?")[0]}#${key}:${itemId}`;
             const fetchedAt = nowIso();
-            const lines = [key === "productList" ? `Product: ${name}` : `Category: ${name}`];
+            const lines = [`${API_LIST_LABELS[key]}: ${name}`];
             const desc = String(f("description") ?? "").trim(); if (desc) lines.push(`Description: ${desc}`);
+            // Mapped scalar facts (property location/bedrooms/size/status,
+            // fee amount, flat building, …) — price/stock stay snapshot-only.
+            for (const field of ["location", "area", "bedrooms", "bathrooms", "size", "status",
+              "className", "amount", "date", "building", "flat", "author", "rating"]) {
+              const v = f(field);
+              if (v !== undefined && v !== null && v !== "" && typeof v !== "object")
+                lines.push(`${field}: ${v}`);
+            }
             const cat = f("category"); const catName = typeof cat === "object" ? cat?.name : cat;
             if (catName && key === "productList") lines.push(`Category: ${catName}`);
             const brand = f("brand"); const brandName = typeof brand === "object" ? brand?.name : brand;
             if (brandName) lines.push(`Brand: ${brandName}`);
             if (f("sku")) lines.push(`SKU: ${f("sku")}`);
-            lines.push(`Source: client backend route "${key}" fetched at ${fetchedAt}. Live price/stock always come from the shop API, never from this memory.`);
+            lines.push(`Source: client backend route "${key}" fetched at ${fetchedAt}. Live price/stock/availability always come from the client API, never from this memory.`);
             const body = lines.join("\n\n").slice(0, 60_000);
             const websiteHash = contentHashOf(`${name}\n${body.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, "<fetched-at>")}`);
             const metadata: Record<string, unknown> = {
               sourceUrl: routeUrl, canonicalUrl, sourceDomain: domain,
-              routeType: key === "productList" ? "product" : "category", connectorRoute: key,
+              routeType: key === "productList" ? "product" : key === "categoryList" ? "category"
+                : API_LIST_LABELS[key].toLowerCase().replace(/\s+/g, "-"), connectorRoute: key,
               fetchedAt, slug: String(item?.slug || itemId), websiteHash,
               sourceId: String(source.id), runId: String(run.id),
               ...(f("price") !== undefined || f("stock") !== undefined ? {

@@ -207,6 +207,26 @@ export async function extractQueries(
 
 /* ── live route facts (connector routes, GET-only, enabled only) ─────── */
 const ROUTE_FACT_KEYS: { key: RouteKey; match: RegExp; label: string }[] = [
+  // Project presets first (specific), generic pages after. Personal
+  // routes (duesList/maintenanceList) are deliberately absent — resident
+  // data must never become a public live fact.
+  { key: "propertyList" as RouteKey, match: /propert|plot|জমি|প্রপার্টি/i, label: "Properties" },
+  { key: "areaList" as RouteKey, match: /\barea|এলাকা/i, label: "Areas" },
+  { key: "admissionInfo" as RouteKey, match: /admission|ভর্তি/i, label: "Admission" },
+  { key: "feeStructure" as RouteKey, match: /tuition|school fee|বেতন/i, label: "Fees" },
+  { key: "classRoutine" as RouteKey, match: /routine|timetable|রুটিন/i, label: "Class routine" },
+  { key: "transportInfo" as RouteKey, match: /transport|school bus|পরিবহন/i, label: "Transport" },
+  { key: "noticeList" as RouteKey, match: /notice|নোটিশ/i, label: "Notices" },
+  { key: "classList" as RouteKey, match: /\bclass|শ্রেণি/i, label: "Classes" },
+  { key: "buildingList" as RouteKey, match: /building|বিল্ডিং/i, label: "Buildings" },
+  { key: "flatList" as RouteKey, match: /\bflat|ফ্ল্যাট/i, label: "Flats" },
+  { key: "serviceList" as RouteKey, match: /service|সেবা/i, label: "Services" },
+  { key: "packageList" as RouteKey, match: /package|pricing|প্যাকেজ/i, label: "Packages" },
+  { key: "portfolioList" as RouteKey, match: /portfolio|পোর্টফোলিও/i, label: "Portfolio" },
+  { key: "testimonialList" as RouteKey, match: /testimonial|review|মতামত/i, label: "Testimonials" },
+  { key: "teamList" as RouteKey, match: /\bteam|টিম/i, label: "Team" },
+  { key: "terms" as RouteKey, match: /terms|শর্তাবলি/i, label: "Terms" },
+  { key: "privacy" as RouteKey, match: /privacy|গোপনীয়তা/i, label: "Privacy" },
   { key: "delivery" as RouteKey, match: /deliver|shipping|charge|fee|ডেলিভারি|শিপিং/i, label: "Delivery" },
   { key: "policy" as RouteKey, match: /policy|return|refund|exchange|warranty|নীতি|ফেরত|বদলি/i, label: "Policy" },
   { key: "faq" as RouteKey, match: /faq|question|জিজ্ঞাসা/i, label: "FAQ page" },

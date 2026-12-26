@@ -14,7 +14,7 @@ import {
 import { errorBody } from "../../../shared/errors";
 import * as svc from "./portal.service";
 import {
-  applyConnectorPreset, connectorRoutesView, loadConnectorRoutes,
+  applyConnectorPreset, connectorRecommendation, connectorRoutesView, loadConnectorRoutes,
   saveConnectorRoutes, testConnectorRoute,
 } from "../Connector/connector.routes-config";
 import {
@@ -121,8 +121,14 @@ export const PortalController = {
   channels: wrap(async (req, res) => res.json({ success: true, data: await svc.channelsStatus(principalOf(req).clientKey) })),
   /* owner update: connector routes + settings registry + memory storage */
   connectorRoutes: wrap(async (req, res) => {
-    const cfg = await loadConnectorRoutes(principalOf(req).clientKey);
-    res.json({ success: true, data: { configured: !!cfg, connectorRoutes: connectorRoutesView(cfg) } });
+    const clientKey = principalOf(req).clientKey;
+    const cfg = await loadConnectorRoutes(clientKey);
+    const rec = await connectorRecommendation(clientKey);
+    res.json({ success: true, data: { configured: !!cfg,
+      businessType: rec?.businessType ?? cfg?.businessType ?? null,
+      recommendedPreset: rec?.recommendedPreset ?? null,
+      presets: rec?.presets, presetAliases: rec?.presetAliases,
+      connectorRoutes: connectorRoutesView(cfg, rec?.businessType) } });
   }),
   saveConnectorRoutes: wrap(async (req, res) => {
     const p = principalOf(req);

@@ -38,6 +38,8 @@
 import { prisma } from "../../../shared/prisma";
 import { AppError } from "../../../shared/AppError";
 import type { ShopProduct } from "../ShopConnector/shopconnector.types";
+import { normaliseConnectorPreset, type ConnectorPreset } from "./connector.catalog";
+import { normaliseBusinessType } from "../Presets/preset-lines";
 
 export type ConnectorType = "generic-rest" | "webcraft-app" | "knowledge-only";
 export interface ConnectorConfig {
@@ -45,7 +47,8 @@ export interface ConnectorConfig {
   baseUrl?: string;
   authHeader?: string;
   authEnv?: string;
-  endpoints?: { products?: string; product?: string; order?: string };
+  endpoints?: { products?: string; product?: string; order?: string;
+    properties?: string; property?: string; services?: string; packages?: string };
   listPath?: string;
   itemPath?: string;
   fieldMap?: Record<string, string>;
@@ -57,6 +60,9 @@ export interface ConnectorConfig {
   backendBaseUrl?: string;
   websiteUrl?: string;
   pagePatterns?: string[];
+  /** Normalised client business type + dashboard preselect preset. */
+  businessType?: string;
+  recommendedPreset?: ConnectorPreset;
 }
 
 const DEFAULTS: Record<Exclude<ConnectorType, "knowledge-only">, Required<Pick<ConnectorConfig, "endpoints" | "fieldMap">> & { listPath: string }> = {
@@ -74,8 +80,20 @@ const DEFAULTS: Record<Exclude<ConnectorType, "knowledge-only">, Required<Pick<C
 
 export function normaliseConnectorConfig(raw: any): ConnectorConfig | null {
   if (!raw || typeof raw !== "object") return null;
-  const type = String(raw.type || "generic-rest").toLowerCase();
+  const typeRaw = String(raw.type || "generic-rest").toLowerCase();
+  // A preset name/alias sent as `type` (school, real-estate, ecommerce…)
+  // maps onto the engine type and is kept as the canonical preset.
+  const presetFromType = ["generic-rest", "webcraft-app", "knowledge-only"].includes(typeRaw)
+    ? null : normaliseConnectorPreset(typeRaw);
+  const type = presetFromType
+    ? presetFromType === "knowledge-only" ? "knowledge-only"
+      : presetFromType === "elite-store" ? "webcraft-app" : "generic-rest"
+    : typeRaw;
   if (!["generic-rest", "webcraft-app", "knowledge-only"].includes(type)) return null;
+  // Unknown preset strings are kept verbatim so saveConnectorRoutes can
+  // refuse them (CONNECTOR_PRESET_UNKNOWN) instead of silently customising.
+  const preset = normaliseConnectorPreset(raw.preset) || presetFromType
+    || (raw.preset ? String(raw.preset) : undefined);
   return {
     type: type as ConnectorType,
     baseUrl: raw.baseUrl ? String(raw.baseUrl).replace(/\/+$/, "") : undefined,
@@ -86,19 +104,25 @@ export function normaliseConnectorConfig(raw: any): ConnectorConfig | null {
     itemPath: raw.itemPath ? String(raw.itemPath) : undefined,
     fieldMap: raw.fieldMap && typeof raw.fieldMap === "object" ? raw.fieldMap : undefined,
     timeoutMs: Number(raw.timeoutMs) > 0 ? Number(raw.timeoutMs) : undefined,
-    preset: raw.preset ? String(raw.preset) : undefined,
+    preset,
     routes: raw.routes && typeof raw.routes === "object" ? raw.routes : undefined,
     backendBaseUrl: raw.backendBaseUrl ? String(raw.backendBaseUrl).replace(/\/+$/, "") : undefined,
     websiteUrl: raw.websiteUrl ? String(raw.websiteUrl).replace(/\/+$/, "") : undefined,
     pagePatterns: Array.isArray(raw.pagePatterns) ? raw.pagePatterns.map(String) : undefined,
+    businessType: raw.businessType ? String(raw.businessType) : undefined,
+    recommendedPreset: normaliseConnectorPreset(raw.recommendedPreset) || undefined,
   };
 }
 
-/** Stored config for a client: ClientConfig.connector ?? ClientConfig.config.connector. */
+/** Stored config for a client: ClientConfig.connector ?? ClientConfig.config.connector.
+ *  businessType is enriched from the client row (source of truth). */
 export async function storedConnectorConfig(clientKey: string): Promise<ConnectorConfig | null> {
   const row: any = await prisma.clientConfig.findUnique({ where: { clientKey } }).catch(() => null);
   if (!row) return null;
-  return normaliseConnectorConfig(row.connector ?? row.config?.connector);
+  const cfg = normaliseConnectorConfig(row.connector ?? row.config?.connector);
+  if (!cfg) return null;
+  const businessType = row.businessType || row.config?.businessType || cfg.businessType;
+  return businessType ? { ...cfg, businessType: normaliseBusinessType(businessType) } : cfg;
 }
 
 const getPath = (obj: any, path?: string): any => {
@@ -204,12 +228,15 @@ export const ConnectorService = {
   async getConfig(clientKey: string): Promise<ConnectorConfig | null> {
     const legacy = await storedConnectorConfig(clientKey);
     try {
-      const { loadConnectorRoutes, connectorRoutesView } = await import("./connector.routes-config");
-      const view: any = connectorRoutesView(await loadConnectorRoutes(clientKey));
+      const { loadConnectorRoutes, connectorRoutesView, recommendedConnectorPreset } =
+        await import("./connector.routes-config");
+      const view: any = connectorRoutesView(await loadConnectorRoutes(clientKey), legacy?.businessType);
       if (view) return { ...(legacy || {}), ...view,
         type: (legacy?.type || view.type) as ConnectorType,
         baseUrl: legacy?.baseUrl || view.baseUrl,
         endpoints: { ...(view.endpoints || {}), ...(legacy?.endpoints || {}) } } as ConnectorConfig;
+      if (legacy) return { ...legacy,
+        recommendedPreset: recommendedConnectorPreset(legacy.businessType) };
     } catch { /* legacy only */ }
     return legacy;
   },
@@ -217,13 +244,16 @@ export const ConnectorService = {
   /** Persist into ClientConfig.config.connector (merge — other config keys survive). */
   async saveConfig(clientKey: string, raw: any): Promise<ConnectorConfig> {
     const cfg = normaliseConnectorConfig(raw);
-    if (!cfg) throw new AppError(400, 'connector.type must be "generic-rest", "webcraft-app" or "knowledge-only".');
+    if (!cfg) throw new AppError(400, 'connector.type must be "generic-rest", "webcraft-app", "knowledge-only" or a connector preset (elite-store, school, apartment, webcraft, real-estate, custom).');
     if (cfg.type !== "knowledge-only") {
       if (!cfg.baseUrl) throw new AppError(400, "connector.baseUrl is required unless type is knowledge-only.");
       assertBaseUrlAllowed(cfg.baseUrl);
     }
     const row: any = await prisma.clientConfig.findUnique({ where: { clientKey } }).catch(() => null);
     if (!row) throw new AppError(404, `Unknown clientKey "${clientKey}". Provision the client first.`);
+    const rowBusinessType = row.businessType || row.config?.businessType;
+    if (rowBusinessType) cfg.businessType = normaliseBusinessType(rowBusinessType);
+    else if (cfg.businessType) cfg.businessType = normaliseBusinessType(cfg.businessType);
     // Keep the canonical route definitions in sync when the payload carries
     // preset/routes (frontend editor) — memory fetch reads those. This runs
     // FIRST: its Phase 0 guard (409 CONNECTOR_ROUTES_LOAD_FAILED when saved
@@ -233,11 +263,20 @@ export const ConnectorService = {
     let savedView: any = null;
     if (cfg.preset || cfg.routes) {
       try {
-        const { saveConnectorRoutes, connectorRoutesView } = await import("./connector.routes-config");
+        const { saveConnectorRoutes, connectorRoutesView, presetRoutes, recommendedConnectorPreset } =
+          await import("./connector.routes-config");
+        cfg.recommendedPreset = recommendedConnectorPreset(cfg.businessType);
+        // Preset named but no routes sent: seed the preset route map
+        // instead of saving an empty route set under that preset name.
+        const seed = cfg.preset && !cfg.routes ? presetRoutes(cfg.preset) : null;
         const saved = await saveConnectorRoutes(clientKey, {
-          preset: cfg.preset || "custom", backendBaseUrl: cfg.backendBaseUrl || cfg.baseUrl,
-          websiteUrl: cfg.websiteUrl, routes: cfg.routes || {}, pagePatterns: cfg.pagePatterns,
-          fieldMapping: { listPath: cfg.listPath, itemPath: cfg.itemPath, fields: cfg.fieldMap },
+          preset: cfg.preset || "custom", businessType: cfg.businessType,
+          backendBaseUrl: cfg.backendBaseUrl || cfg.baseUrl,
+          websiteUrl: cfg.websiteUrl, routes: cfg.routes || seed?.routes || {},
+          pagePatterns: cfg.pagePatterns ?? seed?.pagePatterns,
+          fieldMapping: cfg.fieldMap || cfg.listPath || cfg.itemPath
+            ? { listPath: cfg.listPath, itemPath: cfg.itemPath, fields: cfg.fieldMap }
+            : seed?.fieldMapping,
           auth: { headerName: cfg.authHeader, envName: cfg.authEnv }, timeoutMs: cfg.timeoutMs,
         }, { confirmOverwrite: raw?.confirmOverwrite === true });
         savedView = connectorRoutesView(saved);
@@ -253,6 +292,12 @@ export const ConnectorService = {
     await prisma.clientConfig.update({ where: { clientKey },
       data: { config: { ...base, connector: cfg } as any } });
     if (savedView) return { ...cfg, ...savedView, type: cfg.type } as ConnectorConfig;
+    if (!cfg.recommendedPreset) {
+      try {
+        const { recommendedConnectorPreset } = await import("./connector.routes-config");
+        cfg.recommendedPreset = recommendedConnectorPreset(cfg.businessType);
+      } catch { /* recommendation is advisory only */ }
+    }
     return cfg;
   },
 
