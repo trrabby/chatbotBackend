@@ -32,7 +32,7 @@ import { invalidateLicenseCache } from "../License/license.service";
 import { KnowledgeBaseService } from "../KnowledgeBase/knowledgebase.service";
 import { loadConnectorRoutes, saveConnectorRoutes } from "../Connector/connector.routes-config";
 import { defaultPresetLines } from "../Presets/preset-lines";
-import { MIRROR_DEFAULTS } from "../Mirror/mirror.settings";
+import { MIRROR_SETTING_DEFS } from "../Mirror/mirror.settings";
 
 const db = prisma as any;
 export const OWN_CLIENT_KEY = (): string =>
@@ -389,18 +389,10 @@ export async function ensureOwnClient(opts: { forceKnowledge?: boolean; actor?: 
   // Fill missing keys only; dashboard edits (URL/paths/interval/map) stand.
   const mirrorDefaults: Record<string, string> = {
     mirror_enabled: "true",
-    mirror_public_api_base: MIRROR_DEFAULTS.publicApiBase,
-    mirror_site_base_url: MIRROR_DEFAULTS.siteBaseUrl,
-    mirror_package_link_template: MIRROR_DEFAULTS.packageLinkTemplate,
-    mirror_sync_interval_minutes: String(MIRROR_DEFAULTS.syncIntervalMinutes),
-    mirror_max_cards: String(MIRROR_DEFAULTS.maxCards),
-    mirror_products_path: MIRROR_DEFAULTS.productsPath,
-    mirror_services_path: MIRROR_DEFAULTS.servicesPath,
-    mirror_portfolio_path: MIRROR_DEFAULTS.portfolioPath,
-    mirror_testimonials_path: MIRROR_DEFAULTS.testimonialsPath,
-    mirror_team_path: MIRROR_DEFAULTS.teamPath,
-    mirror_site_settings_path: MIRROR_DEFAULTS.siteSettingsPath,
-    mirror_display_name_map: MIRROR_DEFAULTS.displayNameMapText,
+    ...Object.fromEntries(MIRROR_SETTING_DEFS
+      .filter((d) => d.key !== "mirror_enabled" && d.defaultValue !== undefined
+        && String(d.defaultValue) !== "")
+      .map((d) => [d.key, String(d.defaultValue)])),
   };
   for (const [key, value] of Object.entries(mirrorDefaults)) {
     if (byKey.has(key)) continue;

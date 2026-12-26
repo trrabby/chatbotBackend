@@ -527,3 +527,25 @@ guards present — 113/113 live assertions. Backend ALL test:* pass
 answering 90, phase6 91, phase8 101, master-data 150, preset-lines 102,
 rest as listed) + smoke, tsc clean. Stray .js none, secrets scan clean.
 Licence keys: none.
+
+## Correction round 2 — lead separate/support/Banglish/public URL types, BACKEND (26 Dec 2026, no licence keys)
+| # | Feature | Test | Status |
+|---|---|---|---|
+|C2-01|Lead name/phone separate messages after support/yes./take-it: "Name: Towfiq" then "Mobile; 016…" (also name,phone one message, my name it Towfiq); saved confirm name+phone, lead persisted, never generic help|correction-round2 + live|Done|
+|C2-02|support / I need support gives real mirrored contact (phone+email) + optional name/phone lead offer|correction-round2 + live|Done|
+|C2-03|Banglish "chatbot somporke bolo" Roman Bangla reply (replyScript banglish, no Bengali script, chatbot cards only, product-detail data used)|correction-round2 + live|Done|
+|C2-04|Dashboard-editable public API URL types each own source/status/memory+index: products, product-details {slug}, services, service-details {slug}, site-settings, about, terms, policies, faq (defaults /site-settings/public), categories (default blank), portfolio/testimonials/team; path or full https URL, list/page/detail shape + SSRF validation; status {path,status,count,lastSyncAt,error,url} + sourceUrls; edited URL refresh re-answers from new source|correction-round2 + live|Done|
+|C2-05|Duplicate card titles/tagline==title/sources deduped in backend payload|correction-round2 + live|Done|
+Licence keys added in correction round 2: **none**.
+Tests: correction-round2 85 + correction 100 + phase2-mirror 63 + ALL
+test:* suites + smoke pass, tsc clean. INTEGRATION LIVE (26 Dec):
+fresh PostgreSQL 5401 (18 migrations), backend production 5400,
+frontend production 3400 (API baked 127.0.0.1:5400), mock public API:
+50/50 live assertions — registry defaults every URL type, sync state ok,
+per-type endpoints ok with counts (products 4, product-details 2,
+services 1, service-details 1, site-settings 2, about 1, terms 1,
+policies 2, faq 1; categories 2 after edit), terms/privacy/about from
+memory, Banglish, dedupe, support + 4 lead sequences persisted
+(inbox tab + DB rows), edited about path/full terms URL refresh
+(About-v2/Terms-v2), categories answer, memory storage 200;
+frontend /, /owner, /portal 200, CORS preflight 204.

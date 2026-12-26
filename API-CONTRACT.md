@@ -565,12 +565,33 @@ client/user, connector, test, publish or approve actions offline.
 Settings registry section `mirror` (client scope, form fields, no raw
 JSON): `mirror_enabled`, `mirror_public_api_base`, `mirror_site_base_url`,
 `mirror_package_link_template`, `mirror_sync_interval_minutes`,
-`mirror_max_cards`, `mirror_products_path`, `mirror_services_path`,
-`mirror_portfolio_path`, `mirror_testimonials_path`, `mirror_team_path`,
-`mirror_site_settings_path`, `mirror_display_name_map`
-(`RAW_NAME=Display|বাংলা` per line). URLs: https public only (SSRF
-guard); paths: list endpoints ending `/public` only, blank skips.
-Own client seeded enabled, base `https://api.webcraft.com.bd/api`.
+`mirror_max_cards`, `mirror_products_path`,
+`mirror_product_details_path` (default `/cms/products/public/{slug}`),
+`mirror_services_path`, `mirror_service_details_path`
+(`/cms/services/public/{slug}`), `mirror_categories_path` (blank default —
+WebCraft publishes none), `mirror_portfolio_path`,
+`mirror_testimonials_path`, `mirror_team_path`,
+`mirror_site_settings_path` (public settings), `mirror_about_path`,
+`mirror_terms_path`, `mirror_policies_path` (privacy + refund/return),
+`mirror_faq_path`, `mirror_display_name_map`
+(`RAW_NAME=Display|বাংলা` per line). About/terms/policies/FAQ default to
+`/site-settings/public` (WebCraft publishes those bodies there); each is
+its OWN sync source. A source value is a path on the public API base or a
+full https URL. URLs: https public only (SSRF guard: no
+credentials/private/loopback/link-local/metadata/.local/.internal, DNS
+re-checked + redirects re-validated at fetch); list paths end `/public`,
+page paths end `/public` or `/public/<page>`, detail templates end
+`/public/{slug}` and are fetched only for slugs the public list returned.
+Blank skips a source. Own client seeded enabled, base
+`https://api.webcraft.com.bd/api`, site `https://webcraft.com.bd`.
+
+Every source type syncs into the client's memory/index (published
+KnowledgeEntry + chunks, hash-diffed) on the refresh interval
+(`mirror_sync_interval_minutes`, scheduler) or sync-now, and is used in
+answering (products/packages/services cards, categories, about, terms,
+privacy/refund policies, FAQ/process/contact). Detail payloads merge over
+their list rows. A failing source keeps its last snapshot; other sources
+still refresh.
 
 - `GET /api/dev/clients/:id/mirror/status` (owner) /
   `GET /api/portal/mirror/status` (portal, own client)
@@ -580,14 +601,20 @@ Own client seeded enabled, base `https://api.webcraft.com.bd/api`.
 Status: `{clientKey, enabled, state: disabled|never|ok|degraded|failed,
 snapshotServed, publicApiBase, siteBaseUrl, syncIntervalMinutes,
 lastAttemptAt, lastSuccessAt, nextSyncAt, lastError, counts, cards,
-endpoints:{<kind>:{ok,status,hash,count,error,at}}}`; sync adds
+sourceUrls:{<kind>:url}, endpoints:{<kind>:{path, status:
+ok|error|never|disabled, count, lastSyncAt, error, ok, statusCode, hash,
+at, url}}}` with kinds `products, product-details, services,
+service-details, categories, portfolio, testimonials, team,
+site-settings, about, terms, policies, faq`; sync adds
 `{created, updated, unchanged, removed, preserved}`. Sync disabled ->
 409 `MIRROR_DISABLED`; bad URL -> 400 `MIRROR_URL_INVALID`.
 503/failure keeps the last snapshot (`degraded` + `snapshotServed:true`).
 
 Chat (`POST /api/chat/message`, stream meta/done too): mirror topics
-(product/pricing/package/feature/service/FAQ/process/contact) on a
-mirror-enabled client add `cards` (always present, `[]` otherwise) and
+(product/pricing/package/feature/service/categories/FAQ/process/contact/
+support/about/terms/privacy/refund) on a mirror-enabled client add
+`cards` (always present, `[]` otherwise; duplicate titles/taglines and
+duplicate sources are deduped in the backend payload) and
 `mirror:{topic, snapshotServed, lastSuccessAt}` (internal state).
 Card: `{id, type:"product"|"package"|"service", slug, productSlug?,
 packageId?, image, name, nameBn, tagline, taglineBn, price,

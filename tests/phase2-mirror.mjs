@@ -73,6 +73,15 @@ const mock = http.createServer((req, res) => {
     p.data[1].packages[0].price = 650;
     return send(200, p);
   }
+  const pd = u.pathname.match(/\/cms\/products\/public\/([a-z0-9-]+)$/);
+  if (pd) { const item = productsPayload().data.find((x) => x.slug === pd[1]);
+    if (!item) return send(404, { success: false, message: "nf" });
+    const detail = structuredClone(item);
+    if (u.pathname.startsWith("/api2/") && detail.slug === "ai-chatbot") detail.packages[0].price = 650;
+    return send(200, { success: true, data: detail }); }
+  if (/\/cms\/services\/public\/[a-z0-9-]+$/.test(u.pathname)) return send(200, { success: true, data:
+    { id: 1, slug: "web-app-development", title: "Web App Development", tagline: "Custom web apps",
+      description: "We build web apps.", features: ["Next.js", "TypeScript"], featuresBn: [], isPublished: true, sortOrder: 1 } });
   if (u.pathname.endsWith("/cms/services/public")) return send(200, { success: true, data: [
     { id: 1, slug: "web-app-development", title: "Web App Development", titleBn: null,
       tagline: "Custom web apps", description: "We build web apps.",
@@ -93,7 +102,7 @@ const mock = http.createServer((req, res) => {
     faq_items_bn: "প্রজেক্টে কতদিন লাগে? | পরিধির ওপর নির্ভর করে।",
     why_us_items: "Bengali-first | Bangla first, English too.",
     meta_pixel_id: "SHOULD-NOT-MIRROR", push_vapid_public_key: "SHOULD-NOT-MIRROR",
-    privacy_policy_body: "SHOULD-NOT-MIRROR",
+    privacy_policy_body: "Privacy: contact details are used only to reply.",
   } } });
   return send(404, { success: false, message: "not found" });
 }).listen(0, "127.0.0.1");
@@ -221,7 +230,10 @@ ok(MS.mirrorUrlError("https://user:pass@api.webcraft.com.bd/api") !== null, "cre
 ok(MS.mirrorUrlError("https://api.webcraft.com.bd/api") === null, "public https allowed");
 ok(MS.mirrorPathError("/cms/products/public") === null
   && MS.mirrorPathError("/cms/products/{slug}") !== null
-  && MS.mirrorPathError("https://evil.example.com/cms/products/public") !== null, "path guards");
+  && MS.mirrorPathError("https://api.webcraft.com.bd/api/cms/products/public") === null
+  && MS.mirrorPathError("https://169.254.169.254/cms/products/public") !== null
+  && MS.mirrorDetailPathError("/cms/products/public/{slug}") === null
+  && MS.mirrorDetailPathError("/cms/products/admin/{slug}") !== null, "path guards (list/detail/full-URL SSRF)");
 process.env.MIRROR_ALLOW_PRIVATE_URLS = "true";
 
 /* point dashboard at mock + sync-now (owner) */
@@ -234,12 +246,14 @@ r = await call("POST", `/api/dev/clients/${OWN_ID}/mirror/sync`, { headers: T, b
 ok(r.s === 200 && r.j.data.state === "ok" && r.j.data.created >= 10,
   "sync ok, entries created: " + JSON.stringify(r.j.data).slice(0, 400));
 ok(r.j.data.counts.products >= 7 && r.j.data.cards >= 7 && r.j.data.lastSuccessAt, "counts + cards in status");
-ok(hits.every((h) => h.endsWith("/public")), "list endpoints only fetched: " + hits.join(","));
+ok(hits.every((h) => /\/public(\/[a-z0-9-]+)?$/.test(h)), "public endpoints only fetched (list + public detail): " + hits.join(","));
 const mirrorEntries = stores.knowledgeEntry.filter((e) => e.clientKey === OWN && e.metadata?.mirror);
 ok(mirrorEntries.length >= 10 && mirrorEntries.every((e) => e.status === "published" && e.sourceType === "mirror"),
   "mirror memory entries published");
 ok(!mirrorEntries.some((e) => /Unpublished|Secret Draft/.test(e.title + e.body)), "unpublished items never mirrored");
-ok(!JSON.stringify(mirrorEntries).includes("SHOULD-NOT-MIRROR"), "site-settings allowlist: no pixel/VAPID/legal");
+ok(!JSON.stringify(mirrorEntries).includes("SHOULD-NOT-MIRROR"), "site-settings allowlist: no pixel/VAPID");
+ok(mirrorEntries.some((e) => e.metadata.sourceKind === "policies" && /Privacy:/.test(e.body)),
+  "privacy policy mirrored via its own policies source");
 const starter = mirrorEntries.find((e) => e.metadata.mirrorKey === "package:ai-chatbot:21");
 ok(starter?.metadata.card.name === "Chatbot Starter" && starter.metadata.card.nameBn === "চ্যাটবট স্টার্টার",
   "display-name mapping applied");
@@ -299,7 +313,7 @@ ok((r.j.data.cards || []).some((c) => c.price === 550) && /550/.test(r.j.data.re
 killProducts = true;
 r = await call("POST", `/api/dev/clients/${OWN_ID}/mirror/sync`, { headers: T, body: {} });
 ok(r.j.data.state === "degraded" && r.j.data.snapshotServed === true
-  && r.j.data.endpoints.products.ok === false && r.j.data.endpoints.products.status === 503,
+  && r.j.data.endpoints.products.ok === false && r.j.data.endpoints.products.status === "error" && r.j.data.endpoints.products.statusCode === 503 && r.j.data.endpoints.products.path === "/cms/products/public" && r.j.data.endpoints.products.lastSyncAt,
   "503 -> degraded + snapshot: " + JSON.stringify(r.j.data).slice(0, 400));
 r = await chat("Chatbot pricing?", "en");
 ok((r.j.data.cards || []).some((c) => c.price === 550) && r.j.data.mirror.snapshotServed === true,

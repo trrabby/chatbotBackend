@@ -1,17 +1,24 @@
 /**
  * Phase 2 — server-side public-data MIRROR sync + structured cards.
  *
- * Poll (scheduler, per-client interval) + hash diff: each configured LIST
- * endpoint (…/public only — single-item endpoints are never fetched, so an
- * unpublished slug can never leak) is fetched server-side, hashed, and only
+ * Poll (scheduler, per-client interval) + hash diff: each configured
+ * public endpoint TYPE (products, product details, services, service
+ * details, public settings, about, terms, privacy/refund policies,
+ * portfolio/testimonials/team — dashboard-editable paths or full https
+ * URLs) is fetched server-side on the refresh interval (or sync-now),
+ * hashed, and only
  * changed items are rewritten into the client's memory (KnowledgeEntry
  * sourceType "mirror", published, indexed) with structured card data in
  * metadata. On 503/any failure the LAST SNAPSHOT stays live: entries and
  * cards are untouched, status reports degraded + snapshotServed. With no
  * snapshot at all, answering falls back to the master/seeded knowledge.
  *
- * Only public data: site-settings is allowlisted key-by-key (contact, FAQ,
- * process, why-us…); analytics/pixel/VAPID/legal-body keys never mirror.
+ * Only public data: public-settings is allowlisted key-by-key (contact,
+ * FAQ, process, why-us…); analytics/pixel/VAPID keys never mirror. About /
+ * terms / policy bodies sync through their OWN sources (own status, own
+ * memory entry + index chunks), defaulting to the public-settings fields
+ * WebCraft publishes them in. Detail templates are fetched only for slugs
+ * the public list returned, so an unpublished slug can never leak.
  */
 import { createHash } from "node:crypto";
 import { prisma } from "../../../shared/prisma";
@@ -20,8 +27,8 @@ import { audit } from "../Platform/platform.audit";
 import { KnowledgeBaseService } from "../KnowledgeBase/knowledgebase.service";
 import { assertUrlSafe } from "../KnowledgeBase/website.crawl";
 import {
-  getMirrorSettings, mirrorAllowPrivate, mirrorPathError, mirrorUrlError,
-  type MirrorSettings,
+  getMirrorSettings, mirrorAllowPrivate, mirrorSourcePathError, mirrorUrlError,
+  resolveMirrorSourceUrl, type MirrorSettings, type MirrorSourceShape,
 } from "./mirror.settings";
 import { normaliseFuzzyMessage } from "../Chat/fuzzy";
 import { txt3, type ReplyScript } from "../Language/language";
@@ -29,6 +36,30 @@ import { normaliseBusinessType, type PresetBusinessType } from "../Presets/prese
 
 const db = prisma as any;
 export const MIRROR_STATUS_KEY = "__mirror_status";
+/** Every dashboard-editable public source type -> the URL it syncs from. */
+export function mirrorSourcePaths(s: MirrorSettings): Record<string, string> {
+  return {
+    products: s.productsPath, "product-details": s.productDetailsPath,
+    services: s.servicesPath, "service-details": s.serviceDetailsPath,
+    portfolio: s.portfolioPath, testimonials: s.testimonialsPath,
+    team: s.teamPath, "site-settings": s.siteSettingsPath,
+    about: s.aboutPath, terms: s.termsPath, policies: s.policiesPath,
+    faq: s.faqPath, categories: s.categoriesPath,
+  };
+}
+export function mirrorSourceUrls(s: MirrorSettings): Record<string, string> {
+  const kinds: [string, string][] = [
+    ["products", s.productsPath], ["product-details", s.productDetailsPath],
+    ["services", s.servicesPath], ["service-details", s.serviceDetailsPath],
+    ["portfolio", s.portfolioPath], ["testimonials", s.testimonialsPath],
+    ["team", s.teamPath], ["site-settings", s.siteSettingsPath],
+    ["about", s.aboutPath], ["terms", s.termsPath],
+    ["policies", s.policiesPath], ["faq", s.faqPath],
+    ["categories", s.categoriesPath],
+  ];
+  return Object.fromEntries(kinds.filter(([, path]) => path.trim())
+    .map(([kind, path]) => [kind, resolveMirrorSourceUrl(s.publicApiBase, path)]));
+}
 
 export type MirrorCardType = "product" | "package" | "service";
 export interface MirrorCard {
@@ -59,6 +90,20 @@ export interface MirrorCard {
 }
 
 export interface MirrorEndpointStatus {
+  /** Configured path or full URL for this source type. */
+  path: string;
+  /** ok | error | never | disabled */
+  status: "ok" | "error" | "never" | "disabled";
+  count: number;
+  lastSyncAt: string | null;
+  error: string | null;
+  /** Back-compat extras for existing consumers. */
+  ok: boolean; statusCode: number | null; hash: string | null; at: string | null;
+  url: string;
+}
+/** Internal stored per-endpoint record (mapped to the contract shape in
+ *  getMirrorStatus: {path,status,count,lastSyncAt,error}). */
+interface StoredMirrorEndpointStatus {
   ok: boolean; status: number | null; hash: string | null;
   count: number; error: string | null; at: string;
 }
@@ -77,6 +122,8 @@ export interface MirrorStatus {
   counts: Record<string, number>;
   cards: number;
   endpoints: Record<string, MirrorEndpointStatus>;
+  /** Full URL each configured source type syncs from (detail = template). */
+  sourceUrls: Record<string, string>;
 }
 
 /* ── small helpers ─────────────────────────────────────────────────────── */
@@ -326,7 +373,6 @@ function siteSettingsItems(s: MirrorSettings, values: Record<string, unknown>): 
   const v: Record<string, unknown> = {};
   for (const k of MIRROR_SITE_SETTING_KEYS) if (values[k] !== undefined) v[k] = values[k];
   const str = (k: string) => stripHtml(v[k]);
-  const faq = parsePipeItems(v.faq_items), faqBn = parsePipeItems(v.faq_items_bn);
   const process = parsePipeItems(v.process_steps), processBn = parsePipeItems(v.process_steps_bn);
   const why = parsePipeItems(v.why_us_items), whyBn = parsePipeItems(v.why_us_items_bn);
   const contact = {
@@ -341,10 +387,7 @@ function siteSettingsItems(s: MirrorSettings, values: Record<string, unknown>): 
     category: "Mirror site settings", card: null, structured, body,
   });
   const items: MirrorItem[] = [];
-  if (faq.length || faqBn.length) items.push(mk("faq", "Frequently asked questions (site)",
-    [...faq.map((f) => `Q: ${f.title}\nA: ${f.text}`),
-     ...faqBn.map((f) => `প্রশ্ন: ${f.title}\nউত্তর: ${f.text}`)].join("\n\n"),
-    { kind: "site-faq", faq, faqBn }));
+  // FAQ/about/terms/policies have their own sources (below).
   if (process.length || processBn.length) items.push(mk("process", "How we work / process (site)",
     [...process.map((p, i) => `${i + 1}. ${p.title} — ${p.text}`),
      ...processBn.map((p, i) => `${i + 1}. ${p.title} — ${p.text}`)].join("\n"),
@@ -362,12 +405,104 @@ function siteSettingsItems(s: MirrorSettings, values: Record<string, unknown>): 
      contact.hours ? `Working hours: ${contact.hours}` : "",
      str("cta_text"), str("cta_text_bn"), str("cta_response_text")].filter(Boolean).join("\n"),
     { kind: "site-contact", contact }));
-  const about = [str("site_name"), str("tagline"), str("tagline_bn"),
-    str("hero_headline_bn"), str("hero_subheadline_bn"), str("about_text"),
-    str("about_text_bn"), str("packages_subtext"), str("packages_subtext_bn")]
-    .filter(Boolean).join("\n");
-  if (about) items.push(mk("about", "About (site)", about, { kind: "site-about" }));
+  // About/terms/policies are NOT built here — each has its own source
+  // (pageItems below) so it refreshes/reports/answers independently.
   return items;
+}
+
+/* Page-content sources: about / terms / privacy / refund. Each syncs as
+ * its OWN memory entry + index chunks with its own endpoint status, even
+ * when the dashboard points several at the same public-settings URL
+ * (WebCraft publishes about_text / terms_body / privacy_policy_body there).
+ * A dedicated page payload ({title, body|content|html, titleBn, bodyBn})
+ * works too. Empty body = no entry, status ok with count 0. */
+const PAGE_SOURCES: Record<string, {
+  structuredKind: string; defaultTitle: string; sitePath: string;
+  valueKeys: string[]; titleKeys: string[]; bnKeys: string[];
+}> = {
+  about: { structuredKind: "site-about", defaultTitle: "About (site)", sitePath: "/about",
+    valueKeys: ["about_text"], titleKeys: [], bnKeys: ["about_text_bn"] },
+  terms: { structuredKind: "site-terms", defaultTitle: "Terms of Service", sitePath: "/terms-of-service",
+    valueKeys: ["terms_body"], titleKeys: ["terms_title"], bnKeys: ["terms_body_bn"] },
+  privacy: { structuredKind: "site-privacy", defaultTitle: "Privacy Policy", sitePath: "/privacy-policy",
+    valueKeys: ["privacy_policy_body"], titleKeys: ["privacy_policy_title"], bnKeys: ["privacy_policy_body_bn"] },
+  refund: { structuredKind: "site-refund", defaultTitle: "Refund Policy", sitePath: "/refund-policy",
+    valueKeys: ["refund_policy_body", "refund_body", "return_policy_body", "returns_policy_body"],
+    titleKeys: ["refund_policy_title", "return_policy_title"], bnKeys: ["refund_policy_body_bn", "return_policy_body_bn"] },
+};
+function pageItems(kind: string, s: MirrorSettings, json: any, sourceKind = kind): MirrorItem[] {
+  const cfg = PAGE_SOURCES[kind];
+  if (!cfg) return [];
+  const data = json?.data ?? json ?? {};
+  const values: Record<string, unknown> = (data?.values || json?.values || {}) as Record<string, unknown>;
+  const fillPlaceholders = (text: string): string => text.replace(
+    /\{\{\s*(site_name|site_url|contact_email|contact_phone|office_address)\s*\}\}/g,
+    (_m, k) => stripHtml(values[k]) || (k === "site_url" ? s.siteBaseUrl : ""));
+  const dedicatedBody = stripHtml(data?.body || data?.content || data?.html || data?.text || data?.description);
+  const valueBody = cfg.valueKeys.map((k) => stripHtml(values[k])).find(Boolean) || "";
+  const bodyBn = stripHtml(data?.bodyBn || data?.contentBn)
+    || cfg.bnKeys.map((k) => stripHtml(values[k])).find(Boolean) || "";
+  // About also carries the site identity lines when read from settings.
+  const aboutLead = kind === "about" && !dedicatedBody
+    ? [stripHtml(values.site_name), stripHtml(values.tagline), stripHtml(values.tagline_bn),
+       stripHtml(values.hero_headline_bn), stripHtml(values.hero_subheadline_bn),
+       stripHtml(values.packages_subtext), stripHtml(values.packages_subtext_bn)].filter(Boolean)
+    : [];
+  const body = fillPlaceholders([dedicatedBody || valueBody, bodyBn && bodyBn !== (dedicatedBody || valueBody) ? bodyBn : ""]
+    .filter(Boolean).join("\n\n")).slice(0, 12000);
+  const fullBody = [...aboutLead, body].filter(Boolean).join("\n\n");
+  if (!fullBody) return [];
+  const title = stripHtml(data?.title || data?.name)
+    || cfg.titleKeys.map((k) => stripHtml(values[k])).find(Boolean) || cfg.defaultTitle;
+  const pageUrl = `${s.siteBaseUrl}${cfg.sitePath}`;
+  return [{
+    mirrorKey: `${kind}:page`, sourceKind,
+    title: kind === "about" ? cfg.defaultTitle : title,
+    category: `Mirror ${kind}`, card: null,
+    structured: { kind: cfg.structuredKind, pageUrl },
+    body: `${fullBody}\n\nPage: ${pageUrl}`,
+  }];
+}
+
+/** Policies source = privacy + refund/return entries in one sync. */
+function policiesItems(s: MirrorSettings, json: any): MirrorItem[] {
+  return [...pageItems("privacy", s, json, "policies"),
+    ...pageItems("refund", s, json, "policies")];
+}
+/** FAQ source: faq_items pipe format (public settings) or a dedicated
+ *  public list of {question, answer} / {title, text}. */
+function faqItems(s: MirrorSettings, json: any): MirrorItem[] {
+  const data = json?.data ?? json ?? {};
+  const values: Record<string, unknown> = (data?.values || json?.values || {}) as Record<string, unknown>;
+  let faq = parsePipeItems(values.faq_items);
+  let faqBn = parsePipeItems(values.faq_items_bn);
+  if (!faq.length && Array.isArray(data)) {
+    faq = data.filter((r: any) => r && r.isPublished !== false).map((r: any) => ({
+      title: stripHtml(r.question || r.title || r.q), text: stripHtml(r.answer || r.text || r.body || r.a),
+    })).filter((f: any) => f.title);
+  }
+  if (!faq.length && !faqBn.length) return [];
+  return [{
+    mirrorKey: "faq:page", sourceKind: "faq",
+    title: "Frequently asked questions (site)", category: "Mirror faq", card: null,
+    structured: { kind: "site-faq", faq, faqBn },
+    body: [...faq.map((f) => `Q: ${f.title}\nA: ${f.text}`),
+      ...faqBn.map((f) => `প্রশ্ন: ${f.title}\nউত্তর: ${f.text}`)].join("\n\n"),
+  }];
+}
+function categoryItems(s: MirrorSettings, rows: any[]): MirrorItem[] {
+  return rows.filter((r) => r && typeof r === "object" && r.isPublished !== false).map((r: any, i: number) => {
+    const title = stripHtml(r.title || r.name || `Category ${i + 1}`);
+    const slug = slugify(r.slug || title) || `category-${r.id ?? i}`;
+    const text = stripHtml(r.description || r.tagline).slice(0, 1000);
+    const textBn = stripHtml(r.descriptionBn || r.nameBn).slice(0, 1000);
+    return {
+      mirrorKey: `categories:${slug}`, sourceKind: "categories",
+      title: `${title} — category`, category: "Mirror categories", card: null,
+      structured: { kind: "category", slug },
+      body: [title, text, textBn, `Website: ${s.siteBaseUrl}`].filter(Boolean).join("\n\n"),
+    };
+  });
 }
 
 /* ── fetching (SSRF-guarded, redirect re-validated, size/time capped) ──── */
@@ -458,7 +593,24 @@ export async function getMirrorStatus(clientKey: string): Promise<MirrorStatus> 
     lastSuccessAt: stored?.lastSuccessAt || null,
     nextSyncAt: stored?.nextSyncAt || null,
     lastError: stored?.lastError || null,
-    counts, cards, endpoints: stored?.endpoints || {},
+    counts, cards,
+    endpoints: Object.fromEntries(Object.entries(mirrorSourcePaths(settings))
+      .filter(([, path]) => path.trim())
+      .map(([kind, path]) => {
+        const e = stored?.endpoints?.[kind] || {};
+        const ok = e.ok === true;
+        return [kind, {
+          path,
+          status: !settings.enabled ? "disabled" : e.at ? (ok ? "ok" : "error") : "never",
+          count: Number(e.count) || counts[kind] || 0,
+          lastSyncAt: e.at || null,
+          error: e.error || null,
+          ok, statusCode: e.status ?? e.statusCode ?? null,
+          hash: e.hash || null, at: e.at || null,
+          url: resolveMirrorSourceUrl(settings.publicApiBase, path),
+        } as MirrorEndpointStatus];
+      })),
+    sourceUrls: mirrorSourceUrls(settings),
   };
 }
 
@@ -486,15 +638,28 @@ export async function syncMirror(
     if (siteErr) throw new ClassifiedError(400, `Site link base URL: ${siteErr}`, "MIRROR_URL_INVALID");
 
     const stored = await readStoredStatus(clientKey);
-    const endpoints: Record<string, MirrorEndpointStatus> = { ...(stored?.endpoints || {}) };
-    const sources: { kind: string; path: string; build: (json: any) => MirrorItem[] }[] = [
-      { kind: "products", path: settings.productsPath, build: (j: any) => productItems(settings, listOf(j)) },
-      { kind: "services", path: settings.servicesPath, build: (j: any) => serviceItems(settings, listOf(j)) },
-      { kind: "portfolio", path: settings.portfolioPath, build: (j: any) => genericItems("portfolio", listOf(j), settings) },
-      { kind: "testimonials", path: settings.testimonialsPath, build: (j: any) => genericItems("testimonials", listOf(j), settings) },
-      { kind: "team", path: settings.teamPath, build: (j: any) => genericItems("team", listOf(j), settings) },
-      { kind: "site-settings", path: settings.siteSettingsPath,
+    const endpoints: Record<string, StoredMirrorEndpointStatus> = { ...(stored?.endpoints || {}) };
+    // Each URL TYPE is its own source: own fetch, own status row, own
+    // memory entries/index. Detail templates merge over their list rows.
+    const sources: { kind: string; path: string; shape: MirrorSourceShape;
+      detailKind?: string; detailPath?: string;
+      build: (json: any, rows?: any[]) => MirrorItem[] }[] = [
+      { kind: "products", path: settings.productsPath, shape: "list" as MirrorSourceShape,
+        detailKind: "product-details", detailPath: settings.productDetailsPath,
+        build: (j: any, rows?: any[]) => productItems(settings, rows ?? listOf(j)) },
+      { kind: "services", path: settings.servicesPath, shape: "list" as MirrorSourceShape,
+        detailKind: "service-details", detailPath: settings.serviceDetailsPath,
+        build: (j: any, rows?: any[]) => serviceItems(settings, rows ?? listOf(j)) },
+      { kind: "portfolio", path: settings.portfolioPath, shape: "list" as MirrorSourceShape, build: (j: any) => genericItems("portfolio", listOf(j), settings) },
+      { kind: "testimonials", path: settings.testimonialsPath, shape: "list" as MirrorSourceShape, build: (j: any) => genericItems("testimonials", listOf(j), settings) },
+      { kind: "team", path: settings.teamPath, shape: "list" as MirrorSourceShape, build: (j: any) => genericItems("team", listOf(j), settings) },
+      { kind: "site-settings", path: settings.siteSettingsPath, shape: "list" as MirrorSourceShape,
         build: (j: any) => siteSettingsItems(settings, (j?.data?.values || j?.data || j?.values || {}) as Record<string, unknown>) },
+      { kind: "about", path: settings.aboutPath, shape: "page" as MirrorSourceShape, build: (j: any) => pageItems("about", settings, j) },
+      { kind: "terms", path: settings.termsPath, shape: "page" as MirrorSourceShape, build: (j: any) => pageItems("terms", settings, j) },
+      { kind: "policies", path: settings.policiesPath, shape: "page" as MirrorSourceShape, build: (j: any) => policiesItems(settings, j) },
+      { kind: "faq", path: settings.faqPath, shape: "page" as MirrorSourceShape, build: (j: any) => faqItems(settings, j) },
+      { kind: "categories", path: settings.categoriesPath, shape: "list" as MirrorSourceShape, build: (j: any) => categoryItems(settings, listOf(j)) },
     ].filter((src) => src.path.trim());
 
     let created = 0, updated = 0, unchanged = 0, removed = 0, preserved = 0;
@@ -503,23 +668,75 @@ export async function syncMirror(
     const nowIso = new Date().toISOString();
     // Settings fingerprint: a dashboard URL/name-map change rebuilds cards
     // even when the payload itself is byte-identical.
-    const fingerprint = hashOf(["mirror-cards-v2", settings.publicApiBase,
+    const fingerprint = hashOf(["mirror-cards-v3", settings.publicApiBase,
       settings.siteBaseUrl, settings.packageLinkTemplate,
-      settings.displayNameMapText]);
+      settings.displayNameMapText, mirrorSourceUrls(settings)]);
 
     for (const src of sources) {
-      const pathErr = mirrorPathError(src.path);
+      const pathErr = mirrorSourcePathError(src.path, src.shape);
       if (pathErr) {
         endpoints[src.kind] = { ok: false, status: null, hash: endpoints[src.kind]?.hash || null,
           count: endpoints[src.kind]?.count || 0, error: pathErr, at: nowIso };
         errors.push(`${src.kind}: ${pathErr}`);
         continue;
       }
-      const url = `${settings.publicApiBase}${src.path.startsWith("/") ? src.path : `/${src.path}`}`;
+      const url = resolveMirrorSourceUrl(settings.publicApiBase, src.path);
       try {
         const { status, json } = await fetchMirrorJson(url, deps);
-        const payloadHash = hashOf([fingerprint, src.path, json?.data ?? json]);
-        const items = src.build(json);
+        // Detail template: fetch each published slug the LIST returned
+        // (never a guessed/unpublished slug), merge detail over list row.
+        // A detail failure keeps the list row and marks that type degraded.
+        let rows: any[] | undefined;
+        let detailPayloads: any[] = [];
+        if (src.detailKind && src.detailPath?.trim()) {
+          const detailErr = mirrorSourcePathError(src.detailPath, "detail");
+          const template = resolveMirrorSourceUrl(settings.publicApiBase, src.detailPath);
+          rows = listOf(json);
+          if (detailErr) {
+            endpoints[src.detailKind] = { ok: false, status: null,
+              hash: endpoints[src.detailKind]?.hash || null,
+              count: endpoints[src.detailKind]?.count || 0, error: detailErr, at: nowIso };
+            errors.push(`${src.detailKind}: ${detailErr}`);
+          } else {
+            const slugs = [...new Set(rows
+              .filter((row: any) => row && row.isPublished !== false)
+              .map((row: any) => slugify(row.slug || row.name || row.title))
+              .filter((slug: string) => /^[a-z0-9][a-z0-9-]*$/.test(slug)))].slice(0, 50);
+            const bySlug = new Map<string, any>();
+            const detailErrors: string[] = [];
+            let detailStatus: number | null = null;
+            for (const slug of slugs) {
+              try {
+                const got = await fetchMirrorJson(template.replaceAll("{slug}", encodeURIComponent(slug)), deps);
+                detailStatus = got.status;
+                const detail = got.json?.data ?? got.json;
+                if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+                  bySlug.set(slug, detail); detailPayloads.push(detail);
+                }
+              } catch (e: any) {
+                detailStatus = Number(e?.status) || detailStatus;
+                detailErrors.push(`${slug}: ${String(e?.message || e).slice(0, 160)}`);
+              }
+            }
+            if (bySlug.size) rows = rows.map((row: any) => {
+              const detail = bySlug.get(slugify(row?.slug || row?.name || row?.title));
+              if (!detail) return row;
+              return { ...row, ...detail,
+                packages: Array.isArray(detail.packages) && detail.packages.length ? detail.packages : row.packages,
+                features: Array.isArray(detail.features) && detail.features.length ? detail.features : row.features,
+                featuresBn: Array.isArray(detail.featuresBn) && detail.featuresBn.length ? detail.featuresBn : row.featuresBn };
+            });
+            endpoints[src.detailKind] = { ok: detailErrors.length === 0, status: detailStatus,
+              hash: hashOf([template, detailPayloads]), count: bySlug.size,
+              error: detailErrors.length ? detailErrors.join("; ").slice(0, 500) : null, at: nowIso };
+            if (detailErrors.length) errors.push(`${src.detailKind}: ${detailErrors.join("; ").slice(0, 300)}`);
+            else anyOk = true;
+          }
+        }
+        const payloadHash = hashOf([fingerprint, src.kind, src.path, src.detailPath || "", json?.data ?? json, detailPayloads]);
+        // Duplicate rows/titles from the source collapse to one memory
+        // entry/card (first wins) — never duplicate cards in the payload.
+        const items = [...new Map(src.build(json, rows).map((item) => [item.mirrorKey, item])).values()];
         const existingEntries = (await mirrorEntries(clientKey))
           .filter((e) => e.metadata?.sourceKind === src.kind);
         if (endpoints[src.kind]?.hash === payloadHash && existingEntries.length >= items.length && items.length > 0) {
@@ -678,18 +895,22 @@ export async function getClientRouting(clientKey: string): Promise<ClientRouting
 }
 
 const TOPIC_RE: [string, RegExp][] = [
+  ["terms", /\b(terms of service|terms and conditions|terms)\b|শর্তাবলি|টার্মস/i],
+  ["privacy", /\b(privacy policy|privacy)\b|গোপনীয়তা/i],
+  ["refund", /\b(refund policy|return policy|refund|money back)\b|রিফান্ড|ফেরত নীতি/i],
   ["contact_verify", /\b(is|was) (this|that|the) (number|phone|email|address) (correct|right|valid|yours)\b|\b(correct|right) number\b|\b(is|was)\b[^.?!]{0,40}\b(correct|right|valid)\b|\+\d[\d\s-]{8,}\d[^.?!]{0,20}\b(correct|right)\b|নম্বরটি (কি )?(ঠিক|সঠিক)|নাম্বার.*ঠিক/i],
   ["domain", /\b(domain|hosting)\b[^.?!]{0,60}\b(pay|pays|paid|cost|charge|included|include|free|who|whose|price|fee)\b|\bwho pays\b[^.?!]{0,40}\b(domain|hosting)\b|ডোমেইন[^।?!]{0,40}(খরচ|টাকা|দেবে|দিবে|কার)|হোস্টিং[^।?!]{0,40}(খরচ|টাকা|দেবে)/i],
   ["discount", /\b(waiver|waver|discount|less price|price less|reduce|reduction|negotiate|bargain|cheaper|kom dam|dam kom)\b|ছাড় (দিন|দেবেন|পাব)|দাম কম|কম দামে/i],
   ["offers", /\b(what|which|any|current|running|today'?s|special) offers?\b|\boffers? (are )?(running|available|going on)\b|\b(promotion|promotions|deals?)\b|অফার (চলছে|আছে|কী|কি)|কোন অফার/i],
   ["list", /\b(show|see|list|give|find|browse|view|display)\b[^.?!]{0,40}\b(all )?(products?|services?|items?|packages?)\b|\bwhat (products?|services?|software|solutions?)( and (products?|services?))? do you (have|offer|sell|provide)\b|\b(products?|services?) (list|ache|available)\b|\bki ki (product|service)\b|কী কী (পণ্য|সেবা|প্রোডাক্ট|সার্ভিস)|কি কি (পণ্য|সেবা)|সব (পণ্য|সেবা)|পণ্য দেখান|সেবা দেখান/i],
-  ["about", /\b(tell|say|talk) (me |us )?about (webcraft|your (company|business|agency|team)|you|yourselves)\b|\babout webcraft\b|\bwho (is|are) webcraft\b|\bwhat is webcraft\b|webcraft (সম্পর্কে|কী|কি)|ওয়েবক্রাফট সম্পর্কে/i],
-  ["contact", /\b(contact|phone|email|whatsapp|address|office|call you|reach you|support number)\b|যোগাযোগ|ফোন|ইমেইল|ঠিকানা|কল কর/i],
+  ["about", /\b(tell|say|talk) (me |us )?about (webcraft|your (company|business|agency|team)|you|yourselves)\b|\babout webcraft\b|\bwho (is|are) webcraft\b|\bwhat is webcraft\b|\b(webcraft|apnader (company|business)|company) somporke\b|webcraft (সম্পর্কে|কী|কি)|ওয়েবক্রাফট সম্পর্কে/i],
+  ["contact", /\b(contact|phone|email|whatsapp|address|office|call you|reach you|support( number| team| contact)?|customer support|talk to (a )?(person|human|support))\b|যোগাযোগ|ফোন|ইমেইল|ঠিকানা|কল কর|সাপোর্ট/i],
   ["process", /\b(process|how (do|does) (you|it) work|implementation|how to start|get started|steps)\b|প্রক্রিয়া|কীভাবে কাজ|কিভাবে কাজ|শুরু কর/i],
   ["faq", /\b(faq|frequently asked|common questions)\b|সাধারণ প্রশ্ন/i],
   ["pricing", /\b(price|pricing|cost|package|packages|plan|plans|subscription|monthly|one[- ]time|charge|fee|dam|koto)\b|দাম|মূল্য|প্যাকেজ|খরচ|সাবস্ক্রিপশন|মাসিক|এককালীন/i],
   ["feature", /\b(feature|features|what (does|can) it (do|include)|included|capabilit)/i],
   ["feature", /ফিচার|সুবিধা|কী কী আছে|কি কি আছে/i],
+  ["categories", /\b(categories|category list|what categories)\b|ক্যাটাগরি/i],
   ["service", /\b(service|services|expertise|what do you offer)\b|সেবা|সার্ভিস/i],
   ["demo", /\b(demo|live example|see it|try it)\b|ডেমো/i],
   ["product", /\b(product|products|software|solution|solutions|elite|school|apartment|chatbot|e-?commerce|store)\b|পণ্য|প্রোডাক্ট|সফটওয়্যার|স্কুল|অ্যাপার্টমেন্ট|চ্যাটবট|ই-কমার্স/i],
@@ -720,20 +941,42 @@ function cardScore(card: MirrorCard, message: string): number {
   if (card.highlighted) score += 1;
   return score;
 }
-/** Dedupe cards + kill duplicate title/subtitle (tagline == name). */
+/** Normalised comparison key for duplicate titles/sources. */
+const normKey = (v: unknown): string => stripHtml(v).toLowerCase()
+  .replace(/[^a-z0-9\u0980-\u09FF]+/g, " ").trim();
+/**
+ * Dedupe cards in the backend payload: same id, or same title at the same
+ * price/plan (duplicate source rows), collapse to one. Tagline equal to
+ * the title (either language, normalised) is dropped; features dedupe
+ * normalised and never repeat the title/tagline.
+ */
 export function sanitiseCards(cards: MirrorCard[]): MirrorCard[] {
   const seen = new Set<string>(); const out: MirrorCard[] = [];
   for (const c of cards || []) {
-    if (!c || seen.has(c.id)) continue;
-    seen.add(c.id);
-    const tagline = c.tagline && c.tagline !== c.name && c.tagline !== c.nameBn ? c.tagline : "";
-    const taglineBn = c.taglineBn && c.taglineBn !== c.nameBn && c.taglineBn !== c.name ? c.taglineBn : "";
+    if (!c) continue;
+    const titleKey = normKey(c.name);
+    const keys = [`id:${c.id}`, `title:${titleKey}|${c.price ?? ""}|${c.planType || ""}`];
+    if (keys.some((k) => seen.has(k))) continue;
+    keys.forEach((k) => seen.add(k));
+    const tagline = c.tagline && normKey(c.tagline) !== titleKey && normKey(c.tagline) !== normKey(c.nameBn) ? c.tagline : "";
+    const taglineBn = c.taglineBn && normKey(c.taglineBn) !== normKey(c.nameBn) && normKey(c.taglineBn) !== titleKey ? c.taglineBn : "";
+    const dedupeList = (list: string[] | undefined, drop: string[]): string[] => {
+      const seenF = new Set(drop.map(normKey).filter(Boolean)); const kept: string[] = [];
+      for (const f of list || []) {
+        const k = normKey(f);
+        if (!k || seenF.has(k)) continue;
+        seenF.add(k); kept.push(f);
+      }
+      return kept;
+    };
     out.push({ ...c, tagline, taglineBn,
-      features: [...new Set((c.features || []).filter((f) => f && f !== c.name))],
-      featuresBn: [...new Set((c.featuresBn || []).filter((f) => f && f !== c.nameBn))] });
+      features: dedupeList(c.features, [c.name, c.nameBn, tagline]),
+      featuresBn: dedupeList(c.featuresBn, [c.nameBn, c.name, taglineBn]) });
   }
   return out;
 }
+/** Dedupe sources by normalised title OR normalised URL (trailing slash /
+ *  case ignored); empty-URL memory sources dedupe by title only. */
 export function dedupeSources(
   sources: { title: string; url: string; snippet?: string }[], cap = 4,
 ): { title: string; url: string; snippet?: string }[] {
@@ -741,9 +984,11 @@ export function dedupeSources(
   for (const s of sources || []) {
     const title = String(s?.title || "").trim();
     if (!title) continue;
-    const key = `${title.toLowerCase()}|${String(s.url || "").trim().toLowerCase()}`;
-    if (seen.has(key)) continue;
-    seen.add(key); out.push({ ...s, title });
+    const urlKey = String(s.url || "").trim().toLowerCase().replace(/\/+$/, "");
+    const keys = [`title:${normKey(title)}`, ...(urlKey ? [`url:${urlKey}`] : [])];
+    if (keys.some((k) => seen.has(k))) continue;
+    keys.forEach((k) => seen.add(k));
+    out.push({ ...s, title });
     if (out.length >= cap) break;
   }
   return out;
@@ -757,13 +1002,18 @@ const cardFact = (c: MirrorCard): string => [
   c.features.length ? `features: ${c.features.slice(0, 6).join("; ")}` : "",
   `link ${c.ctaUrl}`, c.demoUrl ? `demo ${c.demoUrl}` : "",
 ].filter(Boolean).join(" | ");
+const banglishPrice = (label: string): string => label
+  .replace(/\/month/g, "/mash").replace(/one-time/g, "ekkalin");
 const cardFallbackLine = (c: MirrorCard, script: ReplyScript): string => {
   const name = script === "bn" ? c.nameBn : c.name;
-  const price = script === "bn" ? c.priceLabelBn : c.priceLabel;
+  const price = script === "bn" ? c.priceLabelBn
+    : script === "banglish" ? banglishPrice(c.priceLabel) : c.priceLabel;
   const feats = (script === "bn" && c.featuresBn.length ? c.featuresBn : c.features).slice(0, 4);
   const compare = c.comparePrice && c.price !== null && c.comparePrice > c.price
     ? txt3(script, ` (regular ${formatTaka(c.comparePrice)})`, ` (সাধারণ ${formatTaka(c.comparePrice, true)})`, ` (regular ${formatTaka(c.comparePrice)})`) : "";
-  return `• ${name}${price ? ` — ${price}${compare}` : ""}${feats.length ? `\n  ${feats.join(", ")}` : ""}\n  ${c.ctaUrl}`;
+  const featLine = feats.length
+    ? `\n  ${script === "banglish" ? "subidha: " : ""}${feats.join(", ")}` : "";
+  return `• ${name}${price ? ` — ${script === "banglish" ? "dam " : ""}${price}${compare}` : ""}${featLine}\n  ${c.ctaUrl}`;
 };
 const normPhone = (s: string): string => {
   let d = String(s || "").replace(/\D/g, "");
@@ -877,7 +1127,10 @@ export async function mirrorAnswerFor(
     title: bn ? c.nameBn : c.name, url: c.ctaUrl, snippet: c.priceLabel })), 4);
   const base = { topic, entity, snapshotServed: status.snapshotServed, lastSuccessAt: status.lastSuccessAt };
   const siteEntry = (kind: string) => entries.find((e) => e.metadata?.structured?.kind === kind);
-  const guard = "This is a software/agency client, NOT a shop: never mention a shop catalogue, flash sale, coupon, cart, stock, delivery or checkout. Quote prices exactly from the data; cards are shown below your message, so summarise instead of repeating every feature.";
+  const guard = "This is a software/agency client, NOT a shop: never mention a shop catalogue, flash sale, coupon, cart, stock, delivery or checkout. Quote prices exactly from the data; cards are shown below your message, so summarise instead of repeating every feature."
+    + (script === "banglish"
+      ? " The customer wrote Banglish: answer in Roman Bangla prose (e.g. \"Chatbot somporke boli — dam holo…\"), never an English list or English intro."
+      : "");
 
   /* contact-number verification: check the number/email the customer
    * names (or the one in the previous bot message) against the mirrored
@@ -967,9 +1220,19 @@ export async function mirrorAnswerFor(
       leadOffer: { interest: entity?.name, source: "domain_question" } };
   }
 
-  if (topic === "faq" || topic === "process" || topic === "contact" || topic === "about") {
+  if (topic === "categories") {
+    const cats = entries.filter((e) => e.metadata?.sourceKind === "categories");
+    if (!cats.length) return null;
+    const names = cats.map((e) => String(e.title || "").replace(/ — category$/, ""));
+    const intro = txt3(script, "Our categories:", "আমাদের ক্যাটাগরি:", "Amader category gulo holo:");
+    const fallback = `${intro}\n${names.map((name) => `• ${name}`).join("\n")}`;
+    return { ...base, cards: [], facts: `${guard}\nCategories:\n${names.join(", ")}`, fallback,
+      sources: dedupeSources([{ title: txt3(script, "Categories (website)", "ক্যাটাগরি (ওয়েবসাইট)", "Category (website)"), url: settings.siteBaseUrl }], 1) };
+  }
+  if (["faq", "process", "contact", "about", "terms", "privacy", "refund"].includes(topic)) {
     const kind = topic === "faq" ? "site-faq" : topic === "process" ? "site-process"
-      : topic === "contact" ? "site-contact" : "site-about";
+      : topic === "contact" ? "site-contact" : topic === "terms" ? "site-terms"
+      : topic === "privacy" ? "site-privacy" : topic === "refund" ? "site-refund" : "site-about";
     const entry = siteEntry(kind);
     if (!entry && topic !== "about") return null;
     const rawBody = String(entry?.body || "").slice(0, 4000);
@@ -983,12 +1246,26 @@ export async function mirrorAnswerFor(
     const facts = [guard, body,
       cards.length ? `Related products (cards shown):\n${cards.map(cardFact).join("\n")}` : ""]
       .filter(Boolean).join("\n\n");
-    const fallback = body ? body.slice(0, 1800)
+    const pageUrl = String(entry?.metadata?.structured?.pageUrl || settings.siteBaseUrl);
+    let fallback = body ? body.slice(0, 1800)
       : `${txt3(script, "Here are our products and services:", "আমাদের পণ্য ও সেবা:", "Amader ponno o seba:")}\n${cards.map((c) => cardFallbackLine(c, script)).join("\n")}`;
+    if (topic === "contact" && body) {
+      // Support contact + optional lead ask: the next message may be the
+      // customer's name/phone (separate messages included) — chat turns
+      // this leadOffer into a pending ask, never generic help.
+      fallback += `\n\n${txt3(script,
+        "Or leave your name and phone number (or email) here and the team will contact you. It's completely optional — you can also keep chatting.",
+        "অথবা আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) এখানে দিন, টিম যোগাযোগ করবে। এটি সম্পূর্ণ ঐচ্ছিক — চাইলে কথা চালিয়ে যেতে পারেন।",
+        "Othoba apnar naam o phone number (othoba email) ekhane din, team jogajog korbe. Eta sompurno oichhik — chaile kotha chaliye jete paren.")}`;
+    }
+    if (["terms", "privacy", "refund"].includes(topic) && body && body.length > 1800)
+      fallback += `\n\n${txt3(script, `Full text: ${pageUrl}`, `সম্পূর্ণ লেখা: ${pageUrl}`, `Puro lekha: ${pageUrl}`)}`;
     return { ...base, cards: topic === "about" ? cards.slice(0, 3) : [],
       facts, fallback,
+      deterministic: topic === "contact",
+      leadOffer: topic === "contact" ? { interest: entity?.name, source: "support" } : undefined,
       sources: dedupeSources([
-        ...(entry ? [{ title: String(entry.title || topic), url: settings.siteBaseUrl }] : []),
+        ...(entry ? [{ title: String(entry.title || topic), url: pageUrl }] : []),
         ...(topic === "about" ? cardSources() : []),
       ], 4) };
   }
@@ -1020,7 +1297,7 @@ export async function mirrorAnswerFor(
             ? txt3(script, "Here are our products and services:", "আমাদের পণ্য ও সেবা:", "Amader ponno o seba:")
             : txt3(script, entity ? `Here is ${entity.name} and its packages:` : "Here are our products and packages:",
                 entity ? `${entity.name} ও এর প্যাকেজ:` : "আমাদের পণ্য ও প্যাকেজ:",
-                entity ? `${entity.name} o er package:` : "Amader ponno o package:");
+                entity ? `${entity.name} somporke boli — er package gulo niche dilam, dam shoho:` : "Amader ponno o package gulo holo, dam shoho:");
   const fallback = `${intro}\n${cards.map((c) => cardFallbackLine(c, script)).join("\n")}`;
   return { ...base, cards, facts, fallback, sources: cardSources(),
     deterministic: topic === "offers" || topic === "discount",

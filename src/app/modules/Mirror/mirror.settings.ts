@@ -31,11 +31,26 @@ export interface MirrorSettings {
   syncIntervalMinutes: number;
   maxCards: number;
   productsPath: string;
+  /** Detail template, e.g. "/cms/products/public/{slug}" — fetched once per
+   *  slug the public LIST returned, merged over the list row. */
+  productDetailsPath: string;
   servicesPath: string;
+  serviceDetailsPath: string;
   portfolioPath: string;
   testimonialsPath: string;
   teamPath: string;
   siteSettingsPath: string;
+  /** Page-content sources (about/terms/policies). Each is its own sync
+   *  source with its own status/memory entry, even when several default to
+   *  the same public-settings endpoint (WebCraft publishes about + legal
+   *  bodies inside /site-settings/public). A dedicated page endpoint
+   *  (…/public or …/public/<slug>) or a full https URL also works. */
+  aboutPath: string;
+  termsPath: string;
+  /** Privacy + refund/return policies in one source. */
+  policiesPath: string;
+  faqPath: string;
+  categoriesPath: string;
   /** Raw line-format mapping, as typed in the dashboard. */
   displayNameMapText: string;
   /** Parsed: RAW_NAME -> { en, bn }. */
@@ -50,11 +65,20 @@ export const MIRROR_DEFAULTS: Omit<MirrorSettings, "displayNames"> = {
   syncIntervalMinutes: 60,
   maxCards: 6,
   productsPath: "/cms/products/public",
+  productDetailsPath: "/cms/products/public/{slug}",
   servicesPath: "/cms/services/public",
+  serviceDetailsPath: "/cms/services/public/{slug}",
   portfolioPath: "/cms/portfolio/public",
   testimonialsPath: "/cms/testimonials/public",
   teamPath: "/team/public",
   siteSettingsPath: "/site-settings/public",
+  aboutPath: "/site-settings/public",
+  termsPath: "/site-settings/public",
+  policiesPath: "/site-settings/public",
+  faqPath: "/site-settings/public",
+  // WebCraft publishes no categories endpoint today — blank = skipped
+  // until the dashboard points it at one (e.g. /cms/categories/public).
+  categoriesPath: "",
   // Raw package names in the CMS (CHATBOT_STARTER…) read badly in chat;
   // the dashboard can extend/override these lines.
   displayNameMapText: [
@@ -85,17 +109,31 @@ export const MIRROR_SETTING_DEFS: MirrorSettingDef[] = [
   { key: "mirror_max_cards", field: "maxCards", type: "number", label: "Max cards per answer", labelBn: "উত্তরে সর্বোচ্চ কার্ড", defaultValue: 6,
     help: "Cards attached to one chat answer (1–12)." },
   { key: "mirror_products_path", field: "productsPath", type: "text", label: "Products endpoint path", labelBn: "প্রোডাক্ট এন্ডপয়েন্ট পথ", defaultValue: MIRROR_DEFAULTS.productsPath,
-    help: "List endpoint only, must end /public. Blank = skip this source." },
+    help: "Products list endpoint (path or full https URL), must end /public. Synced into memory/cards. Blank = skip." },
+  { key: "mirror_product_details_path", field: "productDetailsPath", type: "text", label: "Product details endpoint", labelBn: "প্রোডাক্ট বিবরণ এন্ডপয়েন্ট", defaultValue: MIRROR_DEFAULTS.productDetailsPath,
+    help: "Detail template fetched per published product slug and merged into memory/cards, e.g. /cms/products/public/{slug}. Must be a /public/{slug} template. Blank = list data only." },
   { key: "mirror_services_path", field: "servicesPath", type: "text", label: "Services endpoint path", labelBn: "সার্ভিস এন্ডপয়েন্ট পথ", defaultValue: MIRROR_DEFAULTS.servicesPath,
-    help: "List endpoint only, must end /public. Blank = skip this source." },
+    help: "Services list endpoint (path or full https URL), must end /public. Synced into memory/cards. Blank = skip." },
+  { key: "mirror_service_details_path", field: "serviceDetailsPath", type: "text", label: "Service details endpoint", labelBn: "সেবার বিবরণ এন্ডপয়েন্ট", defaultValue: MIRROR_DEFAULTS.serviceDetailsPath,
+    help: "Detail template fetched per published service slug and merged into memory/cards, e.g. /cms/services/public/{slug}. Blank = list data only." },
   { key: "mirror_portfolio_path", field: "portfolioPath", type: "text", label: "Portfolio endpoint path", labelBn: "পোর্টফোলিও এন্ডপয়েন্ট পথ", defaultValue: MIRROR_DEFAULTS.portfolioPath,
     help: "List endpoint only, must end /public. Blank = skip this source." },
   { key: "mirror_testimonials_path", field: "testimonialsPath", type: "text", label: "Testimonials endpoint path", labelBn: "মতামত এন্ডপয়েন্ট পথ", defaultValue: MIRROR_DEFAULTS.testimonialsPath,
     help: "List endpoint only, must end /public. Blank = skip this source." },
   { key: "mirror_team_path", field: "teamPath", type: "text", label: "Team endpoint path", labelBn: "টিম এন্ডপয়েন্ট পথ", defaultValue: MIRROR_DEFAULTS.teamPath,
     help: "List endpoint only, must end /public. Blank = skip this source." },
-  { key: "mirror_site_settings_path", field: "siteSettingsPath", type: "text", label: "Site-settings endpoint path", labelBn: "সাইট-সেটিংস এন্ডপয়েন্ট পথ", defaultValue: MIRROR_DEFAULTS.siteSettingsPath,
-    help: "Public site-settings list endpoint (FAQ/process/contact source), must end /public. Only allowlisted keys are mirrored. Blank = skip." },
+  { key: "mirror_site_settings_path", field: "siteSettingsPath", type: "text", label: "Public settings endpoint", labelBn: "পাবলিক সেটিংস এন্ডপয়েন্ট", defaultValue: MIRROR_DEFAULTS.siteSettingsPath,
+    help: "Public settings endpoint (path or full https URL, must end /public): FAQ/process/why-us/contact source. Only allowlisted keys are mirrored. Blank = skip." },
+  { key: "mirror_about_path", field: "aboutPath", type: "text", label: "About endpoint", labelBn: "আমাদের সম্পর্কে এন্ডপয়েন্ট", defaultValue: MIRROR_DEFAULTS.aboutPath,
+    help: "About content source, synced into memory on its own. WebCraft default reads about_text from public settings; a dedicated …/public or …/public/about endpoint (or full https URL) also works. Blank = skip." },
+  { key: "mirror_terms_path", field: "termsPath", type: "text", label: "Terms endpoint", labelBn: "শর্তাবলি এন্ডপয়েন্ট", defaultValue: MIRROR_DEFAULTS.termsPath,
+    help: "Terms of Service source, synced into memory on its own. WebCraft default reads terms_body from public settings; a dedicated public page endpoint also works. Blank = skip." },
+  { key: "mirror_policies_path", field: "policiesPath", type: "text", label: "Policies endpoint", labelBn: "নীতিমালার এন্ডপয়েন্ট", defaultValue: MIRROR_DEFAULTS.policiesPath,
+    help: "Privacy + refund/return policy source, synced into memory on its own. WebCraft default reads privacy_policy_body / refund_policy_body from public settings; a dedicated public page endpoint also works. Blank = skip." },
+  { key: "mirror_faq_path", field: "faqPath", type: "text", label: "FAQ endpoint", labelBn: "FAQ এন্ডপয়েন্ট", defaultValue: MIRROR_DEFAULTS.faqPath,
+    help: "FAQ source, synced into memory on its own. WebCraft default reads faq_items from public settings; a dedicated …/public FAQ list also works. Blank = skip." },
+  { key: "mirror_categories_path", field: "categoriesPath", type: "text", label: "Categories endpoint", labelBn: "ক্যাটাগরি এন্ডপয়েন্ট", defaultValue: MIRROR_DEFAULTS.categoriesPath,
+    help: "Categories list endpoint (must end /public), synced into memory. Blank = skip (WebCraft has no categories endpoint by default)." },
   { key: "mirror_display_name_map", field: "displayNameMapText", type: "textarea", label: "Display-name mapping", labelBn: "প্রদর্শন নামের ম্যাপিং", defaultValue: MIRROR_DEFAULTS.displayNameMapText,
     help: "One per line: RAW_NAME=Display name|বাংলা নাম. Used when a package/product name is a raw code like CHATBOT_STARTER. No JSON needed." },
 ];
@@ -124,19 +162,64 @@ export function mirrorUrlError(raw: unknown): string | null {
   return null;
 }
 
-/** List-endpoint-only path: /…/public, no scheme/placeholder/traversal. */
-export function mirrorPathError(raw: unknown): string | null {
+/**
+ * Source endpoint shape check. A source may be a path on the public API
+ * base ("/cms/products/public") OR a full https URL — both go through the
+ * same SSRF rules (https + public host, no credentials; DNS re-checked and
+ * redirects re-validated at fetch time). Only PUBLIC endpoints ever sync:
+ *   list   — path ends /public
+ *   page   — ends /public or /public/<slug> (about/terms/policies)
+ *   detail — ends /public/{slug} (fetched only for slugs the public list
+ *            itself returned, so an unpublished slug can never leak)
+ */
+export type MirrorSourceShape = "list" | "page" | "detail";
+export function mirrorSourcePathError(raw: unknown, shape: MirrorSourceShape): string | null {
   const s = String(raw ?? "").trim();
   if (!s) return null; // blank = source skipped
-  if (s.length > 200) return "path is too long (max 200 characters).";
-  if (/[\s\\]/.test(s) || s.includes("://") || s.startsWith("//"))
-    return "enter a path only, e.g. /cms/products/public (no domain).";
-  if (!s.startsWith("/")) return "path must start with /, e.g. /cms/products/public.";
-  if (s.includes("..") || s.includes("{") || s.includes("}") || s.includes("?") || s.includes("#"))
-    return "list endpoints only — no placeholders, query strings or single-item paths.";
-  if (!/\/public$/.test(s.replace(/\/+$/, "")))
-    return "list endpoints only — the path must end with /public (single-item endpoints are never synced).";
+  if (s.length > 500) return "endpoint is too long (max 500 characters).";
+  if (/[\s\\]/.test(s) || s.startsWith("//"))
+    return "enter a path like /cms/products/public or a full https URL.";
+  let path = s;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) {
+    const urlErr = mirrorUrlError(s.replaceAll("{slug}", "sample-slug"));
+    if (urlErr) return urlErr;
+    const u = new URL(s.replaceAll("{slug}", "sample-slug"));
+    if (u.search || u.hash) return "no query strings — public endpoints only.";
+    path = decodeURIComponent(u.pathname).replaceAll("sample-slug", "{slug}");
+  } else if (!s.startsWith("/")) {
+    return "enter a path starting with / (e.g. /cms/products/public) or a full https URL.";
+  }
+  if (path.includes("..") || path.includes("?") || path.includes("#"))
+    return "public endpoints only — no traversal, query strings or fragments.";
+  const clean = path.replace(/\/+$/, "");
+  if (shape === "detail") {
+    if ((clean.match(/\{slug\}/g) || []).length !== 1 || /[{}]/.test(clean.replace("{slug}", "")))
+      return "detail endpoint must be a template with one {slug}, e.g. /cms/products/public/{slug}.";
+    if (!/\/public\/\{slug\}$/.test(clean))
+      return "detail endpoints only — the template must end with /public/{slug} (admin/private detail routes are never synced).";
+    return null;
+  }
+  if (/[{}]/.test(clean)) return "no placeholders here — use the details endpoint for {slug} templates.";
+  if (shape === "page") {
+    if (!/\/public(\/[a-z0-9][a-z0-9-]*)?$/.test(clean))
+      return "public page endpoints only — the path must end with /public or /public/<page>, e.g. /site-settings/public.";
+    return null;
+  }
+  if (!/\/public$/.test(clean))
+    return "list endpoints only — the path must end with /public (single items sync via the details endpoint).";
   return null;
+}
+/** List-endpoint-only path (back-compat name). */
+export const mirrorPathError = (raw: unknown): string | null => mirrorSourcePathError(raw, "list");
+export const mirrorPagePathError = (raw: unknown): string | null => mirrorSourcePathError(raw, "page");
+export const mirrorDetailPathError = (raw: unknown): string | null => mirrorSourcePathError(raw, "detail");
+
+/** Full URL a source syncs from: full URL as typed, else base + path. */
+export function resolveMirrorSourceUrl(publicApiBase: string, pathOrUrl: string): string {
+  const s = String(pathOrUrl || "").trim();
+  if (!s) return "";
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) return s;
+  return `${String(publicApiBase || "").replace(/\/+$/, "")}${s.startsWith("/") ? s : `/${s}`}`;
 }
 
 export function parseDisplayNameMap(text: unknown): Record<string, { en: string; bn: string }> {
@@ -186,6 +269,9 @@ export function mirrorValueError(key: string, value: unknown): string | null {
     return null;
   }
   if (key === "mirror_display_name_map") return displayNameMapError(value);
+  if (/_details_path$/.test(key)) return mirrorDetailPathError(value);
+  if (["mirror_about_path", "mirror_terms_path", "mirror_policies_path",
+    "mirror_faq_path"].includes(key)) return mirrorPagePathError(value);
   if (/_path$/.test(key)) return mirrorPathError(value);
   return null;
 }

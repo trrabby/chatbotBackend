@@ -17,7 +17,7 @@ export const CORE_SYNONYMS: Record<string, string> = {
   kinchi: "buy", nite: "take", nibo: "take", chai: "want", lagbe: "need",
   ache: "available", achhe: "available", ase: "available", nai: "not available",
   jonno: "for", kichu: "something", kisu: "something", dekhan: "show",
-  dekhao: "show", dekhte: "see", bolen: "tell", bolun: "tell",
+  dekhao: "show", dekhte: "see", bolen: "tell", bolun: "tell", bolo: "tell", somporke: "about", somporkey: "about", apnader: "your", amader: "our", bistarito: "details",
   jante: "know", janaben: "tell", kivabe: "how", kibhabe: "how",
   kothay: "where", kothai: "where", char: "discount", chhar: "discount",
   offerer: "offer", masik: "monthly", mashik: "monthly", ekkalin: "one-time",

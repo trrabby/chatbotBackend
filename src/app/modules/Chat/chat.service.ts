@@ -23,7 +23,7 @@ import { ContactService } from "../Contact/contact.service";
 import { contactFacts, formatContactReply, hasAnyContact, SupportContacts } from "../Contact/contact.service";
 import { GiftService } from "../Gift/gift.service";
 import { LeadsService } from "../Leads/leads.service";
-import { isLeadDecline, parseLeadDetails } from "../Leads/leads";
+import { hasLeadNameLabel, isLeadDecline, parseLeadDetails } from "../Leads/leads";
 import { MenuAction, menuFor } from "../Menu/menu";
 import { ReviewsService } from "../Reviews/reviews.service";
 import { SettingsService } from "../Settings/settings.service";
@@ -445,6 +445,10 @@ export const ChatService = {
     const plausibleNameOnly = (msg: string): boolean => {
       const d = parseLeadDetails(msg);
       if (!d.name || d.phone || d.email) return false;
+      if (hasLeadNameLabel(msg)) return true;
+      // A clear request ("পণ্য দেখান", browse/search/offers…) is never a name.
+      if (!["unknown", "buy", "human"].includes(intent)) return false;
+      if (/পণ্য|সেবা|দেখান|দাম|প্যাকেজ|অফার|কী|কি|চাই|আছে/.test(d.name)) return false;
       const words = d.name.trim().split(/\s+/);
       return words.length <= 3
         && !/(ki|koto|ache|chai|ponno|product|package|price|dam|offer|what|show|tell|school|chatbot|elite|webcraft|domain|number|correct|more|about|jonno|kichu)/i.test(d.name);
@@ -453,6 +457,7 @@ export const ChatService = {
         && !parseLeadDetails(input.message).phone
         && !parseLeadDetails(input.message).email
         && !plausibleNameOnly(input.message)
+        && !hasLeadNameLabel(input.message)
         && !/my name|i am|i'm|call me|naam|নাম/i.test(input.message)) {
       LeadsService.clearPendingLeadAsk(sessionKey);
     }
@@ -462,7 +467,46 @@ export const ChatService = {
       || /(leave your name|custom quote|shall i|want me to|contact you|নাম ও ফোন|কাস্টম কোট)/i.test(lastAssistant);
     if (nonShop && leadCaptureEnabled && !dir?.pure && !input.action?.type
         && !GiftService.hasFlow(sessionKey) && !ReturnsService.hasFlow(sessionKey)) {
-      if (isYes && offerWasAsked) {
+      const leadDetails = parseLeadDetails(input.message);
+      const leadContext = pendingAskNow || mem.pendingLeadOffer;
+      if (leadContext && (leadDetails.phone || leadDetails.email) && !isLeadDecline(input.message)) {
+        // Name/phone after support/yes/take-it/offer — one message
+        // ("Towfiq, 01681164841") or the phone half of separate messages
+        // ("Name: Towfiq" then "Mobile; 016…"): capture + persist + confirm,
+        // never generic help. Name may already be in session memory.
+        const interest = pendingAskNow?.productInterest || mem.pendingLeadOffer?.interest || mem.lastEntity?.name;
+        const name = leadDetails.name || mem.customer?.name;
+        const lead = await LeadsService.upsertLead(clientKey, {
+          name, phone: leadDetails.phone, email: leadDetails.email, channel,
+          source: pendingAskNow?.source || mem.pendingLeadOffer?.source || "offer_followup",
+          productInterest: interest, optIn: true });
+        LeadsService.clearPendingLeadAsk(sessionKey);
+        mem.pendingLeadOffer = undefined;
+        if (lead) mem.customer = { name, phone: leadDetails.phone || mem.customer?.phone,
+          email: leadDetails.email || mem.customer?.email };
+        const contactShown = leadDetails.phone || leadDetails.email || "";
+        reply = lead
+          ? txt3(script,
+            `Thank you${name ? `, ${name}` : ""} — saved (${contactShown}). The team will contact you${interest ? ` about ${interest}` : ""}. Anything else I can help with?`,
+            `ধন্যবাদ${name ? `, ${name}` : ""} — সেভ করা হয়েছে (${contactShown})। টিম যোগাযোগ করবে${interest ? ` (${interest} সম্পর্কে)` : ""}। আর কিছু জানতে চান?`,
+            `Dhonnobad${name ? `, ${name}` : ""} — save kora hoyeche (${contactShown}). Team jogajog korbe${interest ? ` (${interest} somporke)` : ""}. Ar kichu jante chan?`)
+          : txt3(script, "I couldn't save those details — please check the phone number or email and try again, or just keep chatting.",
+            "তথ্যগুলো সেভ করতে পারিনি — ফোন নম্বর বা ইমেইল মিলিয়ে আবার চেষ্টা করুন, অথবা শুধু কথা চালিয়ে যান।",
+            "Totthogulo save korte parini — phone number ba email miliye abar chesta korun, othoba shudhu kotha chaliye jan.");
+        handledByFlow = true; replyIntent = "lead_capture";
+      } else if (mem.pendingLeadOffer && !pendingAskNow && plausibleNameOnly(input.message)) {
+        // Name half first after an offer/support answer: keep it, ask phone.
+        const interest = mem.pendingLeadOffer.interest || mem.lastEntity?.name;
+        if (leadDetails.name) mem.customer = { ...mem.customer, name: leadDetails.name };
+        LeadsService.setPendingLeadAsk(sessionKey, {
+          productInterest: interest, channel, source: mem.pendingLeadOffer.source });
+        mem.pendingLeadOffer = undefined;
+        reply = txt3(script,
+          `Thank you${leadDetails.name ? `, ${leadDetails.name}` : ""}. Please share your phone number (or email) so the team can contact you${interest ? ` about ${interest}` : ""}. It's completely optional — you can also keep chatting.`,
+          `ধন্যবাদ${leadDetails.name ? `, ${leadDetails.name}` : ""}। টিম যাতে যোগাযোগ করতে পারে${interest ? ` (${interest} সম্পর্কে)` : ""}, আপনার ফোন নম্বর (অথবা ইমেইল) দিন। এটি সম্পূর্ণ ঐচ্ছিক — চাইলে কথা চালিয়ে যেতে পারেন।`,
+          `Dhonnobad${leadDetails.name ? `, ${leadDetails.name}` : ""}. Team jate jogajog korte pare${interest ? ` (${interest} somporke)` : ""}, apnar phone number (othoba email) din. Eta sompurno oichhik — chaile kotha chaliye jete paren.`);
+        handledByFlow = true; replyIntent = "lead_capture";
+      } else if (isYes && offerWasAsked) {
         const interest = mem.pendingLeadOffer?.interest || pendingAskNow?.productInterest || mem.lastEntity?.name;
         LeadsService.setPendingLeadAsk(sessionKey, {
           productInterest: interest, channel,
@@ -490,9 +534,9 @@ export const ChatService = {
             phone: details.phone || mem.customer?.phone, email: details.email || mem.customer?.email };
           reply = lead
             ? txt3(script,
-              `Thank you${details.name ? `, ${details.name}` : ""} — saved. The team will contact you${interest ? ` about ${interest}` : ""} to confirm the package and next steps. Anything else I can help with?`,
-              `ধন্যবাদ${details.name ? `, ${details.name}` : ""} — সেভ করা হয়েছে। টিম যোগাযোগ করে প্যাকেজ ও পরের ধাপ নিশ্চিত করবে${interest ? ` (${interest})` : ""}। আর কিছু জানতে চান?`,
-              `Dhonnobad${details.name ? `, ${details.name}` : ""} — save kora hoyeche. Team jogajog kore package o porer dhap nishchit korbe${interest ? ` (${interest})` : ""}. Ar kichu jante chan?`)
+              `Thank you${details.name || mem.customer?.name ? `, ${details.name || mem.customer?.name}` : ""} — saved (${details.phone || details.email}). The team will contact you${interest ? ` about ${interest}` : ""} to confirm the package and next steps. Anything else I can help with?`,
+              `ধন্যবাদ${details.name || mem.customer?.name ? `, ${details.name || mem.customer?.name}` : ""} — সেভ করা হয়েছে (${details.phone || details.email})। টিম যোগাযোগ করে প্যাকেজ ও পরের ধাপ নিশ্চিত করবে${interest ? ` (${interest})` : ""}। আর কিছু জানতে চান?`,
+              `Dhonnobad${details.name || mem.customer?.name ? `, ${details.name || mem.customer?.name}` : ""} — save kora hoyeche (${details.phone || details.email}). Team jogajog kore package o porer dhap nishchit korbe${interest ? ` (${interest})` : ""}. Ar kichu jante chan?`)
             : txt3(script, "I couldn't save those details — please check the phone number or email and try again, or just keep chatting.",
               "তথ্যগুলো সেভ করতে পারিনি — ফোন নম্বর বা ইমেইল মিলিয়ে আবার চেষ্টা করুন, অথবা শুধু কথা চালিয়ে যান।",
               "Totthogulo save korte parini — phone number ba email miliye abar chesta korun, othoba shudhu kotha chaliye jan.");
@@ -530,7 +574,8 @@ export const ChatService = {
           const shopFail = /(catalogue|catalog) (is )?(unreachable|unavailable)|couldn'?t load the catalogue|trouble reaching the shop|flash sale|coupon code|add to (your )?cart|out of stock|ক্যাটালগ.*(পারছি না|লোড)|ফ্ল্যাশ সেল|কুপন/i.test(reply);
           const wrongScript = (script === "en" && /[\u0980-\u09FF]/.test(reply.replace(/\u09f3[\u09e6-\u09ef,]+/g, "")))
             || (script === "banglish" && /[\u0980-\u09FF]{4,}/.test(reply.replace(/\u09f3[\u09e6-\u09ef,]+/g, "")));
-          if (shopFail || wrongScript || !reply.trim()) reply = mirror.fallback;
+          const englishList = script === "banglish" && /^Here (is|are)\b/m.test(reply);
+          if (shopFail || wrongScript || englishList || !reply.trim()) reply = mirror.fallback;
         }
         products = []; // structured mirror cards replace shop product cards
         cards = sanitiseCards(mirror.cards);
@@ -541,9 +586,18 @@ export const ChatService = {
         if (mirror.entity) mem.lastEntity = { ...mirror.entity, topic: mirror.topic };
         mem.lastTopic = mirror.topic;
         if (mirror.leadOffer && leadCaptureEnabled) {
-          // Offer only — a bare "yes." converts it to an ask above;
-          // setting the ask here would trap the next real question.
-          mem.pendingLeadOffer = mirror.leadOffer;
+          if (mirror.topic === "contact") {
+            // Support: the reply already asks for name/phone, so the ask
+            // is live — separate "Name: …" / "Mobile; …" messages capture.
+            // A clear new question still clears it (early guard above).
+            LeadsService.setPendingLeadAsk(sessionKey, {
+              productInterest: mirror.leadOffer.interest, channel, source: "support" });
+            mem.pendingLeadOffer = mirror.leadOffer;
+          } else {
+            // Offer only — a bare "yes." converts it to an ask above;
+            // setting the ask here would trap the next real question.
+            mem.pendingLeadOffer = mirror.leadOffer;
+          }
         }
         handledByFlow = true; replyIntent = `mirror_${mirror.topic}`;
       }
@@ -556,7 +610,7 @@ export const ChatService = {
         && !GiftService.hasFlow(sessionKey) && !ReturnsService.hasFlow(sessionKey)
         && !pendingBuy.has(sessionKey) && !pendingNumberAsk.has(sessionKey)
         && !LeadsService.getPendingLeadAsk(sessionKey)
-        && !["greeting", "smalltalk", "language"].includes(intent)) {
+        && !["greeting", "smalltalk", "language", "human"].includes(intent)) {
       const knowledgeFirst = ["unknown", "about", "solution", "product_search",
         "product_details", "usefulness", "human", "menu", "browse", "offers",
         "recommend", "reviews"].includes(intent) || Boolean(input.action?.type);
@@ -820,15 +874,17 @@ export const ChatService = {
             // bot never asks for them twice (SOP §5).
             if (lead) mem.customer = { name: details.name || mem.customer?.name, phone: details.phone || mem.customer?.phone, email: details.email || mem.customer?.email };
             reply = lead ? txt3(script,
-              `Thank you${details.name ? `, ${details.name}` : ""} — saved. The team will contact you${ask.productInterest ? ` about "${ask.productInterest}"` : ""}. Anything else I can help with?`,
-              `ধন্যবাদ${details.name ? `, ${details.name}` : ""} — সেভ করা হয়েছে। টিম যোগাযোগ করবে${ask.productInterest ? ` ("${ask.productInterest}" সম্পর্কে)` : ""}। আর কিছু জানতে চান?`,
-              `Dhonnobad${details.name ? `, ${details.name}` : ""} — save kora hoyeche. Team jogajog korbe${ask.productInterest ? ` ("${ask.productInterest}" somporke)` : ""}. Ar kichu jante chan?`)
+              `Thank you${details.name || mem.customer?.name ? `, ${details.name || mem.customer?.name}` : ""} — saved (${details.phone || details.email}). The team will contact you${ask.productInterest ? ` about "${ask.productInterest}"` : ""}. Anything else I can help with?`,
+              `ধন্যবাদ${details.name || mem.customer?.name ? `, ${details.name || mem.customer?.name}` : ""} — সেভ করা হয়েছে (${details.phone || details.email})। টিম যোগাযোগ করবে${ask.productInterest ? ` ("${ask.productInterest}" সম্পর্কে)` : ""}। আর কিছু জানতে চান?`,
+              `Dhonnobad${details.name || mem.customer?.name ? `, ${details.name || mem.customer?.name}` : ""} — save kora hoyeche (${details.phone || details.email}). Team jogajog korbe${ask.productInterest ? ` ("${ask.productInterest}" somporke)` : ""}. Ar kichu jante chan?`)
               : txt(lang, "I couldn't save those details — please check the phone number or email and try again, or just keep chatting.", "তথ্যগুলো সেভ করতে পারিনি — ফোন নম্বর বা ইমেইল মিলিয়ে আবার চেষ্টা করুন, অথবা শুধু কথা চালিয়ে যান।");
             handledByFlow = true; replyIntent = "lead_capture";
           } else if (isYes || (details.name && (
-            /my name|i am|i'm|call me|naam|নাম/i.test(input.message)
+            hasLeadNameLabel(input.message)
+            || /my name|i am|i'm|call me|naam|নাম/i.test(input.message)
+            || plausibleNameOnly(input.message)
             || /^[A-Z][a-z]+( [A-Z][a-z]+){0,2}[.!]?$/.test(input.message.trim())
-            || ["buy_intent", "offer_followup", "custom_quote", "domain_question", "nonshop_guard"].includes(ask.source || "")))) {
+            || ["buy_intent", "offer_followup", "custom_quote", "domain_question", "nonshop_guard", "support"].includes(ask.source || "")))) {
             // Name-only (or "yes") answer: capture the name, keep the ask
             // open for the optional phone/email — never drop it, never
             // route the name as a product search.
@@ -896,6 +952,16 @@ export const ChatService = {
         const res = await pipelineAnswer({ extraFacts: contactFacts(contacts), fallbackReply: formatContactReply(contacts, lang) });
         if (!res || res.kind === "none")
           reply = await aiCompose(lang, input.message, contactFacts(contacts), formatContactReply(contacts, lang), aiCtx);
+        if (nonShop && leadCaptureEnabled) {
+          // Agency/support: optional lead ask stays live for the next
+          // name/phone messages (separate messages included).
+          LeadsService.setPendingLeadAsk(sessionKey, { productInterest: mem.lastEntity?.name, channel, source: "support" });
+          mem.pendingLeadOffer = { interest: mem.lastEntity?.name, source: "support" };
+          reply += `\n\n${txt3(script,
+            "Or leave your name and phone number (or email) here and the team will contact you. It's completely optional — you can also keep chatting.",
+            "অথবা আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) এখানে দিন, টিম যোগাযোগ করবে। এটি সম্পূর্ণ ঐচ্ছিক — চাইলে কথা চালিয়ে যেতে পারেন।",
+            "Othoba apnar naam o phone number (othoba email) ekhane din, team jogajog korbe. Eta sompurno oichhik — chaile kotha chaliye jete paren.")}`;
+        }
       } else if (leadCaptureEnabled) {
         LeadsService.setPendingLeadAsk(sessionKey, { productInterest: undefined, channel, source: "support" });
         reply = txt(lang,

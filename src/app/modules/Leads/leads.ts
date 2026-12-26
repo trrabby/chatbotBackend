@@ -29,15 +29,19 @@ export function parseLeadDetails(text: string): LeadDetails {
   if (phone) { out.phone = phone[0].replace(/[^\d+]/g, ""); rest = rest.replace(phone[0], " "); }
   // "my name it Towfiq" (typo for "is") and "i want to take it. my name is X"
   // must yield just the name — never the whole sentence as a "name".
+  // Labelled forms from the owner transcript: "Name: Towfiq", "naam - Towfiq",
+  // "Mobile; 016…" (label only, no name — the label must never become a name).
   const named = rest.match(/\bmy name (?:is|it|iz)\s+([A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*(?:\s+[A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*){0,3})/i)
+    || rest.match(/(?:^|[.;\n])\s*(?:name|naam|নাম)\s*[:\-–]\s*([A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*(?:\s+[A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*){0,3})/i)
+    || rest.match(/\b(?:amar naam|amar nam|my naam)\s+(?:holo\s+)?([A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*(?:\s+[A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*){0,3})/i)
     || rest.match(/\b(?:i am|i'm|this is|call me)\s+([A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*(?:\s+[A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*){0,3})/i);
   if (named) {
-    const cand = named[1].replace(/\b(and|phone|number|email|please)\b.*$/i, "").trim();
+    const cand = named[1].replace(/\b(and|phone|mobile|number|email|whatsapp|contact|please)\b.*$/i, "").trim();
     if (cand && !/^(interested|looking|here|from|the|a)$/i.test(cand)) out.name = cand;
     return out;
   }
   const name = rest
-    .replace(/\b(i want to (take|buy|get|order) (it|this|that)|want to (take|buy) it|kinte chai|nite chai|my name is|my name it|i am|i'm|this is|name|phone|number|email|mail|call me)\b/gi, " ")
+    .replace(/\b(i want to (take|buy|get|order) (it|this|that)|want to (take|buy) it|kinte chai|nite chai|my name is|my name it|i am|i'm|this is|call me|mobile number|phone number|whatsapp number|contact number|name|naam|mobile|phone|whatsapp|contact|number|email|mail)\b/gi, " ")
     .replace(/[,:;]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -63,3 +67,7 @@ export function mergeLeadFields<T extends Record<string, any>>(existing: T, inco
   }
   return out as T;
 }
+/** The message explicitly labels a name ("Name: Towfiq", "my name is …",
+ *  "amar naam …") — a lead answer even when no ask source is recognised. */
+export const hasLeadNameLabel = (text: string): boolean =>
+  /(?:^|[.;\n])\s*(?:name|naam|নাম)\s*[:\-–]|\bmy name (?:is|it|iz)\b|\bamar naam\b|\bcall me\b/i.test(String(text || ""));
