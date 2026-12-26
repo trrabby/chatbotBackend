@@ -211,19 +211,21 @@ const ROUTE_FACT_KEYS: { key: RouteKey; match: RegExp; label: string }[] = [
   // Project presets first (specific), generic pages after. Personal
   // routes (duesList/maintenanceList) are deliberately absent — resident
   // data must never become a public live fact.
-  // School: botPublicAll is the only verified school backend route —
-  // one live call covers admission/classes/notices/fees/routine/transport.
-  { key: "botPublicAll" as RouteKey, match: /admission|tuition|school fee|routine|timetable|transport|school bus|notice|\bclass|school|ভর্তি|বেতন|রুটিন|পরিবহন|নোটিশ|শ্রেণি/i, label: "School information" },
+  // Unified bot route (preferred, every project preset): one live call
+  // covers the project's public information (Elite store/catalogue/
+  // delivery, School admission/classes/notices/fees, Apartment
+  // apartments/pricing/contact, WebCraft products/packages/services).
+  { key: "botPublicAll" as RouteKey, match: /admission|tuition|school fee|notice|\bclass|school|deliver|shipping|charge|package|pricing|service|portfolio|apartment|flat|rent|ভর্তি|বেতন|নোটিশ|শ্রেণি|ডেলিভারি|প্যাকেজ|সেবা|ফ্ল্যাট|ভাড়া/i, label: "Public information" },
   { key: "propertyList" as RouteKey, match: /propert|plot|জমি|প্রপার্টি/i, label: "Properties" },
   { key: "areaList" as RouteKey, match: /\barea|এলাকা/i, label: "Areas" },
   { key: "admissionInfo" as RouteKey, match: /admission|ভর্তি/i, label: "Admission" },
   { key: "feeStructure" as RouteKey, match: /tuition|school fee|বেতন/i, label: "Fees" },
   { key: "classRoutine" as RouteKey, match: /routine|timetable|রুটিন/i, label: "Class routine" },
   { key: "transportInfo" as RouteKey, match: /transport|school bus|পরিবহন/i, label: "Transport" },
-  { key: "noticeList" as RouteKey, match: /notice|নোটিশ/i, label: "Notices" },
+  { key: "schoolNoticeList" as RouteKey, match: /notice|নোটিশ/i, label: "Notices" },
   { key: "classList" as RouteKey, match: /\bclass|শ্রেণি/i, label: "Classes" },
-  { key: "buildingList" as RouteKey, match: /building|বিল্ডিং/i, label: "Buildings" },
-  { key: "flatList" as RouteKey, match: /\bflat|ফ্ল্যাট/i, label: "Flats" },
+  { key: "publicApartmentList" as RouteKey, match: /apartment|building|বিল্ডিং/i, label: "Apartments" },
+  { key: "publicFlatMap" as RouteKey, match: /\bflat|ফ্ল্যাট/i, label: "Flats" },
   { key: "serviceList" as RouteKey, match: /service|সেবা/i, label: "Services" },
   { key: "packageList" as RouteKey, match: /package|pricing|প্যাকেজ/i, label: "Packages" },
   { key: "portfolioList" as RouteKey, match: /portfolio|পোর্টফোলিও/i, label: "Portfolio" },
@@ -237,7 +239,7 @@ const ROUTE_FACT_KEYS: { key: RouteKey; match: RegExp; label: string }[] = [
   { key: "about" as RouteKey, match: /about|who are|সম্পর্কে/i, label: "About" },
   { key: "contact" as RouteKey, match: /contact|phone|email|whatsapp|যোগাযোগ|ফোন/i, label: "Contact" },
   { key: "flashSaleActive" as RouteKey, match: /flash|sale|offer|discount|coupon|অফার|ছাড়/i, label: "Current offers" },
-  { key: "categoryList" as RouteKey, match: /categor|ক্যাটাগরি/i, label: "Categories" },
+  { key: "categoryTree" as RouteKey, match: /categor|ক্যাটাগরি/i, label: "Categories" },
 ];
 function flattenFacts(json: unknown, depth = 0): string {
   if (json === null || json === undefined || depth > 3) return "";

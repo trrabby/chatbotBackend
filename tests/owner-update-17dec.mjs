@@ -269,7 +269,8 @@ r = await call("POST", "/api/connector/test-route", { headers: T, body: { client
   connector: { preset: "elite", type: "webcraft-app", baseUrl: MOCK, routes: { categories: { method: "GET", path: "/api/groups" } },
     endpoints: { products: "/api/items" }, fieldMap: { id: "id", name: "title" }, listPath: "data.items" },
   query: "", sampleId: "1" } });
-ok(r.s === 200 && r.j.data.ok === true && r.j.data.count === 1, "test-route exact contract {route,connector,query,sampleId}: " + JSON.stringify(r.j.data));
+ok(r.s === 200 && r.j.data.ok === true && r.j.data.routeKey === "categoryList" && r.j.data.dryRun === true,
+  "test-route exact contract; admin categoryList disabled by default dry-runs: " + JSON.stringify(r.j.data));
 r = await call("GET", "/api/portal/settings", { headers: P1 });
 ok(r.s === 200 && Array.isArray(r.j.data.catalog) && r.j.data.catalog.length > 0, "portal settings includes catalog");
 r = await call("POST", "/api/dev/login", { body: { username: "dev", password: "devpass123" } });

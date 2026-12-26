@@ -50,6 +50,7 @@ import { decryptSecret, encryptSecret } from "../Platform/platform.crypto";
 import {
   APARTMENT_FIELD_MAPPING, CONNECTOR_CATALOG, CONNECTOR_PRESETS, CONNECTOR_PRESET_ALIASES,
   DISABLED_MODULES, ELITE_CATALOG, ELITE_FIELD_MAPPING, REAL_ESTATE_FIELD_MAPPING,
+  BOT_CLIENT_SECRET_HEADER, BOT_PRESETS, OPTIONAL_ROUTE_REASON,
   SCHOOL_CLIENT_SECRET_HEADER, SCHOOL_FIELD_MAPPING, UNVERIFIED_ROUTE_REASON,
   WEBCRAFT_FIELD_MAPPING, WEBSITE_PAGE_KEYS, catalogByKey, catalogForPreset,
   normaliseConnectorPreset, routeVarDefaults,
@@ -69,8 +70,9 @@ export type {
   CustomRouteQueryParam, CustomRouteVariable,
 } from "./connector.custom-routes";
 export {
-  CONNECTOR_CATALOG, CONNECTOR_PRESETS, CONNECTOR_PRESET_ALIASES, DISABLED_MODULES,
-  ELITE_CATALOG, PAGE_PATTERNS_ENTRY, PROJECT_CATALOG, SCHOOL_CLIENT_SECRET_HEADER,
+  BOT_CLIENT_SECRET_HEADER, BOT_PRESETS, CONNECTOR_CATALOG, CONNECTOR_PRESETS,
+  CONNECTOR_PRESET_ALIASES, DISABLED_MODULES, ELITE_CATALOG, OPTIONAL_ROUTE_REASON,
+  PAGE_PATTERNS_ENTRY, PROJECT_CATALOG, SCHOOL_CLIENT_SECRET_HEADER,
   WEBSITE_PAGE_KEYS, catalogForPreset, normaliseConnectorPreset,
 } from "./connector.catalog";
 export type { ConnectorPreset } from "./connector.catalog";
@@ -121,8 +123,14 @@ export const ROUTE_KEY_ALIASES: Record<string, string> = {
   notice: "noticeList", notices: "noticeList",
   fee: "feeStructure", fees: "feeStructure",
   routine: "classRoutine", transport: "transportInfo",
-  building: "buildingList", buildings: "buildingList",
-  flat: "flatList", flats: "flatList",
+  building: "publicApartmentList", buildings: "publicApartmentList",
+  buildingList: "publicApartmentList",
+  flat: "publicFlatMap", flats: "publicFlatMap", flatList: "publicFlatMap",
+  apartmentList: "publicApartmentList", apartmentDetail: "publicApartmentDetail",
+  flatMap: "publicFlatMap", waitingList: "waitingListSignup",
+  bills: "duesList", schoolNotices: "schoolNoticeList",
+  achievements: "achievementList", quickMessages: "botQuickMessages",
+  schoolInfo: "botSchoolInfo", bot: "botPublicAll",
   dues: "duesList", maintenance: "maintenanceList",
   service: "serviceList", services: "serviceList",
   package: "packageList", packages: "packageList",
@@ -186,11 +194,15 @@ export function presetRoutes(presetIn: ConnectorPreset | string): Pick<Connector
   if (preset === "knowledge-only" || preset === "custom")
     return { routes: {}, pagePatterns: [], fieldMapping: { listPath: "data", itemPath: "data", fields: { ...DEFAULT_FIELDS } } };
   if (preset === "elite-store")
-    // Exact Elite Store catalog: backendBaseUrl is the ORIGIN and every
-    // backend path already carries /api. Admin/secret/callback routes
-    // and website pages are present but enabled:false (catalog default).
+    // Preferred unified bot pull first (verified in the Elite backend,
+    // client-secret header), then the exact Elite Store catalog:
+    // backendBaseUrl is the ORIGIN and every backend path already
+    // carries /api. Admin/secret/callback routes and website pages are
+    // present but enabled:false (catalog default).
     return {
-      routes: Object.fromEntries(ELITE_CATALOG.map((c) => [c.key, route(c.path, c.method, c.enabled)])),
+      routes: Object.fromEntries(
+        catalogForPreset(preset).filter((c) => c.key !== "pagePatterns")
+          .map((c) => [c.key, route(c.path, c.method, c.enabled)])),
       pagePatterns: ["/product/{slug}", "/category/{slug}", "/shop", "/pages/{slug}"],
       fieldMapping: fm(ELITE_FIELD_MAPPING),
     };
@@ -211,15 +223,15 @@ export function presetRoutes(presetIn: ConnectorPreset | string): Pick<Connector
       fieldMapping: { listPath: "data", itemPath: "data", fields: { ...DEFAULT_FIELDS } },
     };
   // Project presets (school / apartment / webcraft / real-estate): the
-  // route map is exactly this preset's catalog entries. School therefore
-  // gets botPublicAll as its only enabled backend route (the guessed
-  // /api/classes, /api/notices, … entries are NOT in the preset map at
-  // all); apartment/real-estate guesses are present but disabled;
-  // webcraft verified CMS routes are enabled. Website pages ride along
-  // disabled, as website kind.
-  const SCHOOL_GUESSES = ["admissionInfo", "classList", "noticeList", "feeStructure", "classRoutine", "transportInfo"];
+  // route map is exactly this preset's catalog entries, botPublicAll
+  // first + enabled (preferred). Individual verified routes are present
+  // but disabled (optional — the unified pull covers them); school's
+  // unverified classRoutine/transportInfo (no such backend route) are
+  // NOT in the preset map at all; real-estate guesses are present but
+  // disabled. Website pages ride along disabled, as website kind.
+  const SCHOOL_UNVERIFIED = ["classRoutine", "transportInfo"];
   const entries = catalogForPreset(preset).filter((c) =>
-    c.key !== "pagePatterns" && !(preset === "school" && SCHOOL_GUESSES.includes(c.key)));
+    c.key !== "pagePatterns" && !(preset === "school" && SCHOOL_UNVERIFIED.includes(c.key)));
   const routes = Object.fromEntries(entries.map((c) => [c.key, route(c.path, c.method, c.enabled)]));
   if (preset === "school")
     return { routes, pagePatterns: ["/admission", "/notices/{slug}", "/classes/{slug}", "/pages/{slug}"],
@@ -309,27 +321,34 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
       const path = String(v || "").trim();
       if (path && /^[a-zA-Z0-9_.$-]+$/.test(path)) fields[String(k).slice(0, 40)] = path.slice(0, 120);
     }
-  if (preset === "school") {
-    // School self-heal: the only verified school backend route is
-    // botPublicAll. Guessed school paths saved by an older preset (exact
-    // catalog guess path, never owner-customised) are dropped so memory
-    // fetch stops calling routes that do not exist; a path the owner
-    // actually edited is kept. botPublicAll is ensured present, and the
-    // auth header name is ensured to be the client-secret header the
-    // school backend expects (existing secret/env mechanism unchanged).
-    for (const key of ["admissionInfo", "classList", "noticeList", "feeStructure",
-      "classRoutine", "transportInfo", "publicSettings"] as const) {
-      const guess = catalogByKey.get(key);
-      if (guess && routes[key]?.path === guess.path) delete routes[key];
-    }
+  if (BOT_PRESETS.includes(preset)) {
+    // Bot-preset self-heal (elite/school/apartment/webcraft): the
+    // unified botPublicAll pull is ensured present (preferred route;
+    // a saved enabled:false toggle is preserved). Paths saved by an
+    // older preset that were guesses and do not exist on the real
+    // backend are dropped when they still carry the exact guessed
+    // path (never owner-customised), so memory fetch stops calling
+    // routes that do not exist; a path the owner edited is kept.
+    const GUESSED_PATHS: Record<string, string> = {
+      admissionInfo: "/api/admissions", classList: "/api/classes",
+      feeStructure: "/api/fees", classRoutine: "/api/class-routines",
+      transportInfo: "/api/transport",
+      publicApartmentList: "/api/buildings", publicFlatMap: "/api/flats",
+      duesList: "/api/dues", maintenanceList: "/api/maintenance-requests",
+      maintenanceRequest: "/api/maintenance-requests",
+    };
+    for (const [key, guessed] of Object.entries(GUESSED_PATHS))
+      if (routes[key as RouteKey]?.path === guessed) delete routes[key as RouteKey];
+    if (preset === "school" && routes.noticeList?.path === "/api/notices")
+      delete routes.noticeList; // school notices live on /api/bot/public/notices
     if (!routes.botPublicAll)
       routes.botPublicAll = { path: catalogByKey.get("botPublicAll")!.path, method: "GET",
         enabled: existing?.routes.botPublicAll?.enabled ?? true };
   }
   const authRaw = raw.auth && typeof raw.auth === "object" ? raw.auth : {};
   let headerName = String(authRaw.headerName || raw.authHeaderName || raw.authHeader || existing?.auth.headerName || "Authorization").trim();
-  if (preset === "school" && headerName.toLowerCase() === "authorization")
-    headerName = SCHOOL_CLIENT_SECRET_HEADER;
+  if (BOT_PRESETS.includes(preset) && headerName.toLowerCase() === "authorization")
+    headerName = BOT_CLIENT_SECRET_HEADER;
   const envNameRaw = String(authRaw.envName || raw.authEnv || existing?.auth.envName || "").trim();
   const envName = /^[A-Z][A-Z0-9_]*$/.test(envNameRaw) ? envNameRaw : undefined;
   if (!/^[A-Za-z0-9-]+$/.test(headerName))
@@ -552,8 +571,10 @@ export async function applyConnectorPreset(clientKey: string, presetRaw: string,
     routes: p.routes, pagePatterns: p.pagePatterns, fieldMapping: p.fieldMapping,
     // Preset applies replace catalog routes only — custom routes survive.
     customRoutes: existing?.customRoutes || [],
-    // School preset ensures the client-secret header name (secret kept).
-    auth: { headerName: preset === "school" ? SCHOOL_CLIENT_SECRET_HEADER
+    // Bot presets ensure the client-secret header name (secret kept):
+    // every project backend expects x-chatbot-client-secret on
+    // GET /api/bot/public/all.
+    auth: { headerName: BOT_PRESETS.includes(preset) ? BOT_CLIENT_SECRET_HEADER
       : existing?.auth.headerName || "Authorization" },
     timeoutMs: existing?.timeoutMs,
   }, { confirmOverwrite: urls.confirmReplace === true });
@@ -572,12 +593,17 @@ const connectorSecret = (cfg: ConnectorRoutesConfig): string => {
 export const authHeadersFor = (cfg: ConnectorRoutesConfig): Record<string, string> => {
   const secret = connectorSecret(cfg);
   if (!secret) return {};
-  const value = cfg.auth.headerName.toLowerCase() === "authorization" && !/^(bearer|basic)\s/i.test(secret)
-    ? `Bearer ${secret}` : secret;
+  // Elite Store auth middleware verifies the Authorization header as a
+  // RAW JWT (no Bearer prefix — a prefix fails verification). Other
+  // backends keep the Bearer convention for Authorization.
+  const isAuthz = cfg.auth.headerName.toLowerCase() === "authorization";
+  const value = !isAuthz ? secret
+    : cfg.preset === "elite-store" ? secret.replace(/^Bearer\s+/i, "")
+    : /^(bearer|basic)\s/i.test(secret) ? secret : `Bearer ${secret}`;
   return { [cfg.auth.headerName]: value };
 };
 /** Auth headers for one catalog route: a route with a fixed
- *  authHeaderName (school botPublicAll → x-chatbot-client-secret) always
+ *  authHeaderName (botPublicAll / school sections → x-chatbot-client-secret) always
  *  sends the connector secret under THAT header name, whatever the
  *  client's general header name is set to. */
 export const authHeadersForRoute = (
@@ -709,17 +735,29 @@ export async function testConnectorRoute(
       const title = text.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1]?.trim() || null;
       return { ...base, ok: true, status: res.status, ms, contentType, count: null, sampleKeys: [], sample: { title, bytes: text.length } };
     }
-    const list = getPathValue(json, fieldMapping.listPath) ?? json?.data ?? json;
-    const arr = Array.isArray(list) ? list : Array.isArray(list?.items) ? list.items : null;
+    const list = (entry?.listPath ? getPathValue(json, entry.listPath) : undefined)
+      ?? getPathValue(json, fieldMapping.listPath) ?? json?.data ?? json;
+    const arr = Array.isArray(list) ? list
+      : Array.isArray(list?.items) ? list.items
+      : list && typeof list === "object"
+        ? (Object.values(list).find((v) => Array.isArray(v)) as unknown[] | undefined) ?? null
+        : null;
     const first = arr?.[0] ?? getPathValue(json, fieldMapping.itemPath)
       ?? (list && typeof list === "object" ? list : json);
     const sampleKeys = first && typeof first === "object" && !Array.isArray(first) ? Object.keys(first).slice(0, 30) : [];
     const mappedSample: Record<string, unknown> = {};
-    if (first && typeof first === "object")
-      for (const [field, path] of Object.entries(fieldMapping.fields)) {
+    if (first && typeof first === "object") {
+      // Catalog hints are the exact defaults; a saved non-identity
+      // mapping (owner-customised) wins over them.
+      const mappingFields = { ...(entry?.fieldMappingHints || {}),
+        ...Object.fromEntries(Object.entries(fieldMapping.fields)
+          .filter(([k, v]) => v && v !== k)) };
+      for (const [field, path] of Object.entries(
+        Object.keys(mappingFields).length ? mappingFields : fieldMapping.fields)) {
         const v = getPathValue(first, path);
         if (v !== undefined && (typeof v !== "object" || v === null)) mappedSample[field] = v;
       }
+    }
     return { ...base, ok: true, status: res.status, ms, contentType,
       count: arr ? arr.length : null, sampleKeys, sample: mappedSample };
   } catch (e: any) {

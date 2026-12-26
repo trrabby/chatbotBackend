@@ -227,7 +227,12 @@ function normaliseFieldMapping(raw: any, label: string): CustomRouteFieldMapping
   for (const [field, p] of [["listPath", listPath], ["itemPath", itemPath]] as const)
     if (p && !FIELD_PATH.test(p)) throw invalid(`${label} fieldMapping.${field} is not a valid field path: ${p}`);
   const fields: Record<string, string> = { ...CUSTOM_ROUTE_DEFAULT_FIELDS };
-  if (fm.fields && typeof fm.fields === "object") {
+  // Tolerate the editor's flat field record (no fields wrapper).
+  const flatFields = !fm.fields && Object.keys(fm).some((k) => k !== "listPath" && k !== "itemPath")
+    ? Object.fromEntries(Object.entries(fm).filter(([k]) => k !== "listPath" && k !== "itemPath"))
+    : null;
+  if (flatFields || (fm.fields && typeof fm.fields === "object")) {
+    fm.fields = fm.fields || flatFields;
     const entries = Object.entries(fm.fields);
     if (entries.length > 50) throw invalid(`${label} fieldMapping.fields has too many entries (max 50).`);
     for (const [k, v] of entries) {
@@ -270,13 +275,16 @@ export function normaliseCustomRoute(raw: any, index = 0): CustomConnectorRoute 
       const qName = String(q?.name || "").trim();
       if (!/^[A-Za-z0-9_.-]+$/.test(qName)) throw invalid(`${label}: invalid query param name "${qName}".`);
       if (queryParams.some((x) => x.name === qName)) continue;
-      const placeholderIn = q?.placeholder;
+      // Tolerate editor shape {example, variable} as well as canonical
+      // {value, placeholder}.
+      const placeholderIn = q?.placeholder
+        ?? (q?.variable ? `{${q.variable}}` : undefined);
       const placeholder = placeholderIn === "" || placeholderIn === null || placeholderIn === false
         ? "" // fixed param: value is sent as-is
         : String(placeholderIn || `{${VAR_NAME.test(qName) ? qName : slugifyRouteKey(qName).replace(/-/g, "_")}}`);
       if (placeholder && !/^\{[A-Za-z][A-Za-z0-9_]*\}$/.test(placeholder))
         throw invalid(`${label}: query param "${qName}" placeholder must look like {name} or be empty for a fixed value.`);
-      queryParams.push({ name: qName, value: String(q?.value ?? "").slice(0, 200), placeholder });
+      queryParams.push({ name: qName, value: String(q?.value ?? q?.example ?? "").slice(0, 200), placeholder });
     }
   } else {
     const pairs = split.query.length ? split.query : (fromTemplate?.query || []);

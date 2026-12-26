@@ -61,17 +61,20 @@ ok(cfg.normaliseConnectorPreset("bogus") === null && cfg.normaliseConnectorPrese
 
 /* route keys + catalog entries */
 const NEW_KEYS = ["propertyList", "propertyDetail", "propertySearch", "areaList", "visitBooking",
-  "botPublicAll", "admissionInfo", "classList", "noticeList", "feeStructure", "classRoutine", "transportInfo",
-  "buildingList", "flatList", "duesList", "maintenanceList", "maintenanceRequest",
-  "serviceList", "serviceDetail", "packageList", "packageDetail", "portfolioList",
+  "botPublicAll", "botSchoolInfo", "admissionInfo", "classList", "schoolNoticeList", "feeStructure",
+  "achievementList", "botQuickMessages", "classRoutine", "transportInfo",
+  "publicApartmentList", "publicApartmentDetail", "publicFlatMap", "waitingListSignup",
+  "apartmentPublicSettings", "noticeList", "duesList", "maintenanceList", "maintenanceRequest",
+  "serviceList", "serviceDetail", "packageList", "packageDetail", "portfolioList", "portfolioDetail",
   "testimonialList", "teamList", "publicSettings", "terms", "privacy"];
 ok(NEW_KEYS.every((k) => cfg.ROUTE_KEYS.includes(k)), "ROUTE_KEYS has every project key");
 const byKey = Object.fromEntries(cat.CONNECTOR_CATALOG.map((c) => [c.key, c]));
 ok(NEW_KEYS.every((k) => byKey[k]?.key && byKey[k]?.path && byKey[k]?.purpose),
   "catalog entry for every project key");
 ok(byKey.duesList.auth === "customer" && byKey.maintenanceList.auth === "customer"
-  && byKey.propertyList.auth === "public" && byKey.admissionInfo.auth === "public",
-  "personal routes customer-auth, public info public");
+  && byKey.propertyList.auth === "public" && byKey.admissionInfo.auth === "client-secret"
+  && byKey.publicApartmentList.auth === "public",
+  "personal routes customer-auth, school bot client-secret, apartment public public");
 ok(byKey.visitBooking.method === "POST" && byKey.visitBooking.destructive === true
   && byKey.maintenanceRequest.destructive === true, "booking/maintenance POSTs destructive (dry-run)");
 ok(byKey.serviceList.verified === true && byKey.packageList.path === "/api/cms/products/public"
@@ -93,11 +96,14 @@ ok(byKey.botPublicAll.kind === "backend" && byKey.botPublicAll.verified === true
   && byKey.botPublicAll.path === "/api/bot/public/all"
   && byKey.botPublicAll.auth === "client-secret"
   && byKey.botPublicAll.authHeaderName === "x-chatbot-client-secret"
-  && byKey.botPublicAll.presets.join(",") === "school",
-  "botPublicAll: only verified school backend route, client-secret header");
-ok(byKey.classList.verified === false && byKey.classList.enabled === false
-  && byKey.noticeList.presets.join(",") === "school,apartment",
-  "school guesses unverified+disabled in catalog");
+  && byKey.botPublicAll.presets.join(",") === "elite-store,school,apartment,webcraft",
+  "botPublicAll: verified unified route every project preset, client-secret header");
+ok(byKey.classList.verified === true && byKey.classList.enabled === false
+  && byKey.classList.path === "/api/bot/public/classes"
+  && byKey.schoolNoticeList.path === "/api/bot/public/notices"
+  && byKey.noticeList.presets.join(",") === "apartment"
+  && byKey.classRoutine.verified === false && byKey.transportInfo.verified === false,
+  "school exact bot sections optional/disabled; routine/transport unverified");
 
 /* preset route maps + field mappings */
 const re = cfg.presetRoutes("real-estate");
@@ -113,23 +119,27 @@ for (const f of ["title", "price", "location", "area", "bedrooms", "bathrooms", 
 ok(re.fieldMapping.fields.name === "title", "real-estate name mirrors title");
 const school = cfg.presetRoutes("school");
 ok(school.routes.botPublicAll.path === "/api/bot/public/all" && school.routes.botPublicAll.enabled === true
-  && !school.routes.admissionInfo && !school.routes.classList && !school.routes.noticeList
-  && !school.routes.feeStructure && !school.routes.classRoutine && !school.routes.transportInfo
-  && !school.routes.publicSettings
-  && school.fieldMapping.fields.fee === "amount",
-  "school preset: ONLY verified backend route botPublicAll, guesses absent");
+  && school.routes.admissionInfo.path === "/api/bot/public/admissions" && school.routes.admissionInfo.enabled === false
+  && school.routes.classList.path === "/api/bot/public/classes"
+  && school.routes.schoolNoticeList.path === "/api/bot/public/notices"
+  && school.routes.feeStructure.path === "/api/bot/public/fees"
+  && !school.routes.noticeList && !school.routes.publicSettings
+  && school.fieldMapping.fields.amount === "amount",
+  "school preset: botPublicAll preferred, exact sections optional/disabled");
 ok(Object.entries(school.routes).filter(([, d]) => d.enabled).map(([k]) => k).join(",") === "botPublicAll"
   && school.routes.terms.enabled === false && school.routes.sitemap.path === "/sitemap.xml",
   "school preset: botPublicAll only enabled; website pages present disabled");
 const apt = cfg.presetRoutes("apartment");
-ok(apt.routes.buildingList.path === "/api/buildings" && apt.routes.flatList.path === "/api/flats"
-  && apt.routes.duesList.path === "/api/dues"
-  && apt.routes.maintenanceList.path === "/api/maintenance-requests"
+ok(apt.routes.botPublicAll.enabled === true
+  && apt.routes.publicApartmentList.path === "/api/public/apartments" && apt.routes.publicApartmentList.enabled === false
+  && apt.routes.publicFlatMap.path === "/api/public/apartments/{slug}/flat-map"
+  && apt.routes.duesList.path === "/api/bills"
+  && apt.routes.maintenanceList.path === "/api/maintenance"
   && apt.routes.maintenanceRequest.method === "POST"
   && !apt.routes.publicSettings
-  && Object.values(apt.routes).every((d) => d.enabled === false)
-  && apt.fieldMapping.fields.flat === "flatNumber",
-  "apartment preset: unverified guesses present but ALL disabled, no webcraft publicSettings");
+  && Object.entries(apt.routes).filter(([,d]) => d.enabled).map(([k]) => k).join(",") === "botPublicAll"
+  && apt.fieldMapping.fields.monthlyRent === "monthlyRent",
+  "apartment preset: botPublicAll only enabled, exact routes optional/disabled");
 const wc = cfg.presetRoutes("webcraft");
 ok(wc.routes.serviceList.path === "/api/cms/services/public"
   && wc.routes.packageList.path === "/api/cms/products/public"
@@ -141,9 +151,11 @@ ok(wc.routes.serviceList.path === "/api/cms/services/public"
   "webcraft preset paths");
 ok(Object.values(re.routes).every((d) => d.enabled === false) && !re.routes.publicSettings,
   "real-estate preset: unverified guesses ALL disabled");
-ok(wc.routes.serviceList.enabled === true && wc.routes.packageList.enabled === true
-  && wc.routes.publicSettings.enabled === true && wc.routes.terms.enabled === false,
-  "webcraft preset: verified CMS enabled, website pages disabled");
+ok(wc.routes.botPublicAll.enabled === true && wc.routes.serviceList.enabled === false
+  && wc.routes.packageList.enabled === false && wc.routes.publicSettings.enabled === false
+  && wc.routes.terms.enabled === false
+  && wc.fieldMapping.fields.price === "packages.0.price",
+  "webcraft preset: botPublicAll only enabled, CMS optional, nested package price");
 ok(Object.values(cfg.presetRoutes("generic-rest").routes).every((d) => d.enabled === false),
   "generic-rest preset: every guessed route disabled by default");
 ok(JSON.stringify(cfg.presetRoutes("ecommerce").routes) === JSON.stringify(cfg.presetRoutes("elite-store").routes)
@@ -208,16 +220,16 @@ ok(applied.preset === "elite-store" && applied.routes.productList.path === "/api
 applied = await cfg.applyConnectorPreset("school1", "school",
   { backendBaseUrl: ORIGIN, websiteUrl: ORIGIN });
 ok(applied.routes.botPublicAll.path === "/api/bot/public/all" && applied.routes.botPublicAll.enabled === true
-  && !applied.routes.feeStructure && !applied.routes.classList
+  && applied.routes.feeStructure.enabled === false && applied.routes.classList.enabled === false
   && applied.auth.headerName === "x-chatbot-client-secret"
   && cfg.connectorRoutesView(applied).recommendedPreset === "school",
-  "school applied: botPublicAll only + client-secret header name ensured");
+  "school applied: botPublicAll enabled, sections optional + client-secret header ensured");
 ok(cfg.connectorRoutesView(applied).catalog.every((c) => c.presets.includes("school"))
   && !cfg.connectorRoutesView(applied).catalog.some((c) => c.key === "productList"),
   "school view catalog has no elite entries");
 applied = await cfg.applyConnectorPreset("apt1", "apartment",
   { backendBaseUrl: ORIGIN, websiteUrl: ORIGIN });
-ok(applied.routes.duesList.path === "/api/dues"
+ok(applied.routes.duesList.path === "/api/bills"
   && cfg.connectorRoutesView(applied).businessType === "apartment", "apartment applied");
 applied = await cfg.applyConnectorPreset("wc1", "webcraft-agency",
   { backendBaseUrl: ORIGIN + "/api", websiteUrl: ORIGIN });
@@ -234,8 +246,8 @@ ok(threw, "preset replace over saved routes still needs confirmReplace");
 const saved = await cfg.saveConnectorRoutes("school1", { preset: "school", backendBaseUrl: ORIGIN,
   routes: { admission: "/api/admissions", fees: "/api/fees", routine: "/api/class-routines",
     notice: "/api/notices", transport: "/api/transport", class: "/api/classes" } });
-ok(!saved.routes.admissionInfo && !saved.routes.feeStructure && !saved.routes.classRoutine
-  && !saved.routes.noticeList && !saved.routes.transportInfo && !saved.routes.classList
+ok(!saved.routes.admissionInfo && !saved.routes.feeStructure && !saved.routes.classList
+  && !saved.routes.noticeList
   && saved.routes.botPublicAll.path === "/api/bot/public/all"
   && saved.auth.headerName === "x-chatbot-client-secret"
   && !("admission" in saved.routes),

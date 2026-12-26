@@ -345,12 +345,21 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   `knowledge`→knowledge-only, `realestate|property`→real-estate,
   `webcraft-agency`→webcraft; a preset name may also ride as connector
   `type`, and a preset named without routes seeds its route map).
-  Project route keys: `propertyList|propertyDetail|propertySearch|
-  areaList|visitBooking`, `admissionInfo|classList|noticeList|
-  feeStructure|classRoutine|transportInfo`, `buildingList|flatList|
+  Unified preferred route for every project preset
+  (elite-store|school|apartment|webcraft, source-verified 27 Dec 2026):
+  `botPublicAll` = `GET /api/bot/public/all`, header
+  `x-chatbot-client-secret`, first + enabled; individual verified
+  routes optional/disabled by default, website pages unverified/
+  disabled, guesses never enabled. Project route keys:
+  `propertyList|propertyDetail|propertySearch|areaList|visitBooking`,
+  `botSchoolInfo|admissionInfo|classList|schoolNoticeList|
+  feeStructure|achievementList|botQuickMessages|classRoutine|
+  transportInfo`, `publicApartmentList|publicApartmentDetail|
+  publicFlatMap|waitingListSignup|apartmentPublicSettings|noticeList|
   duesList|maintenanceList|maintenanceRequest`, `serviceList|
   serviceDetail|packageList|packageDetail|portfolioList|
-  testimonialList|teamList|publicSettings`, page `terms|privacy`
+  portfolioDetail|testimonialList|teamList|publicSettings`, page
+  `terms|privacy`
   (shorthand aliases `admission|fees|routine|dues|maintenance|
   properties|areas|service|package|portfolio|team|…` accepted on
   save/test, stored canonical). Real-estate field mapping:

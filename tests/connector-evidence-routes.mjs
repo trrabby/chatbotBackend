@@ -193,15 +193,18 @@ applied = await cfg.applyConnectorPreset("apt-evidence", "apartment",
 await cfg.saveConnectorRoutes("apt-evidence", { preset: "apartment",
   backendBaseUrl: "https://api.apt.example.com", websiteUrl: "https://apt.example.com",
   routes: { ...applied.routes,
-    buildingList: { path: "/api/buildings", method: "GET", enabled: true },
-    flatList: { path: "/api/flats", method: "GET", enabled: true } },
+    publicApartmentList: { path: "/api/public/apartments", method: "GET", enabled: true },
+    publicFlatMap: { path: "/api/public/apartments/{slug}/flat-map", method: "GET", enabled: true } },
   pagePatterns: [], fieldMapping: applied.fieldMapping });
 const aptFetcher = async (url) => {
   const u = new URL(url);
-  if (u.pathname === "/api/buildings")
+  if (u.pathname === "/api/bot/public/all")
+    return { status: 200, contentType: "application/json", finalUrl: url,
+      body: JSON.stringify({ data: { sections: { apartments: [{ name: "Lakeview", slug: "lakeview", address: "Dhaka" }] } } }) };
+  if (u.pathname === "/api/public/apartments")
     return { status: 404, contentType: "application/json", body: "{}", finalUrl: url };
-  if (u.pathname === "/api/flats")
-    throw new Error(`Connector route flatList failed: Fetch failed for ${url}: ECONNREFUSED`);
+  if (u.pathname.includes("flat-map"))
+    throw new Error(`Connector route publicFlatMap failed: Fetch failed for ${url}: ECONNREFUSED`);
   if (u.pathname === "/")
     return { status: 200, contentType: "text/html", finalUrl: url,
       body: `<html><head><title>Apartment</title></head><body><main><p>Residents portal for the apartment building society office.</p></main></body></html>` };
@@ -210,14 +213,14 @@ const aptFetcher = async (url) => {
 out = await crawl.runWebsiteImport("apt-evidence", {},
   { fetcher: aptFetcher, resolver: publicResolver });
 ok(out.run.errors.length === 2, "exactly one error per failing route: " + JSON.stringify(out.run.errors));
-const bErr = out.run.errors.find((e) => e.routeKey === "buildingList");
-const fErr = out.run.errors.find((e) => e.routeKey === "flatList");
+const bErr = out.run.errors.find((e) => e.routeKey === "publicApartmentList");
+const fErr = out.run.errors.find((e) => e.routeKey === "publicFlatMap");
 ok(bErr?.code === "ROUTE_NOT_FOUND" && bErr.kind === "backend" && bErr.status === 404
-  && (bErr.error.match(/buildingList/g) || []).length === 1,
-  "buildingList classified ROUTE_NOT_FOUND, route named once");
+  && (bErr.error.match(/publicApartmentList/g) || []).length === 1,
+  "publicApartmentList classified ROUTE_NOT_FOUND, route named once");
 ok(fErr?.code === "ROUTE_UNREACHABLE" && !/Connector route|Fetch failed/.test(fErr.error)
-  && (fErr.error.match(/flatList/g) || []).length === 1,
-  "flatList classified ROUTE_UNREACHABLE, no garbled duplicate prefix: " + fErr?.error);
+  && (fErr.error.match(/publicFlatMap/g) || []).length === 1,
+  "publicFlatMap classified ROUTE_UNREACHABLE, no garbled duplicate prefix: " + fErr?.error);
 
 /* ── school auth failure names the header ── */
 await cfg.applyConnectorPreset("school-auth-fail", "school",

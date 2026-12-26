@@ -751,38 +751,75 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
     // never fetched; a failing enabled route yields exactly ONE
     // classified error naming that route.
     const API_LIST_LABELS = {
-      botPublicAll: "School information",
-      productList: "Product", categoryList: "Category",
+      botPublicAll: "Bot public information",
+      productList: "Product", categoryTree: "Category",
       propertyList: "Property", areaList: "Area",
-      admissionInfo: "Admission", classList: "Class", noticeList: "Notice",
-      feeStructure: "Fee", classRoutine: "Class routine", transportInfo: "Transport",
-      buildingList: "Building", flatList: "Flat",
-      serviceList: "Service", packageList: "Package",
+      botSchoolInfo: "School", admissionInfo: "Admission circular",
+      classList: "Class", schoolNoticeList: "Notice",
+      feeStructure: "Fee", achievementList: "Achievement",
+      publicApartmentList: "Apartment", publicFlatMap: "Building",
+      serviceList: "Service", packageList: "Product package",
       portfolioList: "Portfolio", testimonialList: "Testimonial", teamList: "Team member",
     } as const;
-    // Items from one backend response. List routes return an array;
-    // botPublicAll returns ONE object whose sections (classes, notices,
-    // fees, contact, …) each become items labelled by section, with
-    // top-level scalars kept as a school-information item.
+    // Items from one backend response. List routes return an array (or
+    // an object wrapping one: data.circulars / data.structures /
+    // data.classes / data.buildings). botPublicAll returns ONE object
+    // whose sections each become items labelled by section, in every
+    // project shape (verified 27 Dec 2026):
+    //   Elite/Apartment: data.sections.{store,catalogue{products,…},
+    //     delivery,faq,policies,about / apartments,pricing,contact,…}
+    //   School: data.{school,circulars,notices,fees{structures},
+    //     classes{classes},achievements,quickMessages,memoryText}
+    //   WebCraft: data.{site,products,packages,services,contact,about,
+    //     policies,portfolio,testimonials,faq}
+    // Containers (sections/catalogue/policies/fees/classes) are walked
+    // through; array entries and scalar-bearing section objects become
+    // items; memoryText (Elite/School) is kept as one searchable item.
+    const BOT_CONTAINERS = new Set(["sections", "catalogue", "policies", "fees", "classes"]);
     const apiItems = (key: string, json: any): { item: any; section?: string }[] => {
-      const list = getPathValue(json, routesCfg!.fieldMapping.listPath) ?? json?.data ?? json;
+      const entryList = catalogByKey.get(key)?.listPath;
+      const list = (entryList ? getPathValue(json, entryList) : undefined)
+        ?? getPathValue(json, routesCfg!.fieldMapping.listPath) ?? json?.data ?? json;
       if (Array.isArray(list)) return list.map((item) => ({ item }));
       if (Array.isArray(list?.items)) return list.items.map((item: any) => ({ item }));
       if (!list || typeof list !== "object") return [];
-      if (key !== "botPublicAll") return [{ item: list }];
+      if (key !== "botPublicAll") {
+        // Individual section routes wrap their list (circulars,
+        // structures, classes, buildings, notices, achievements…).
+        for (const v of Object.values(list))
+          if (Array.isArray(v) && v.some((x) => x && typeof x === "object"))
+            return v.filter((x) => x && typeof x === "object").map((item: any) => ({ item }));
+        return [{ item: list }];
+      }
       const out: { item: any; section?: string }[] = [];
       const scalars: Record<string, unknown> = {};
-      for (const [section, value] of Object.entries(list)) {
-        if (Array.isArray(value)) {
-          for (const item of value)
-            if (item && typeof item === "object") out.push({ item, section });
-            else if (item !== null && item !== undefined && item !== "")
-              out.push({ item: { name: section, description: String(item) }, section });
-        } else if (value && typeof value === "object") out.push({ item: value, section });
-        else if (value !== null && value !== undefined && value !== "") scalars[section] = value;
-      }
+      const walk = (obj: Record<string, unknown>, section: string, depth: number) => {
+        if (depth > 4 || out.length >= 500) return;
+        const ownScalars = Object.entries(obj).filter(([k, v]) =>
+          k !== "memoryText" && v !== null && v !== undefined && v !== ""
+          && typeof v !== "object");
+        if (depth > 0 && ownScalars.length && !BOT_CONTAINERS.has(section))
+          out.push({ item: obj, section });
+        for (const [k, v] of Object.entries(obj)) {
+          if (k === "generatedAt" || k === "source" || k === "businessType") continue;
+          if (k === "memoryText" && typeof v === "string" && v.trim()) {
+            out.push({ item: { name: "Bot public information", description: v }, section: "memoryText" });
+          } else if (Array.isArray(v)) {
+            for (const item of v) {
+              if (item && typeof item === "object") out.push({ item, section: k });
+              else if (item !== null && item !== undefined && item !== "")
+                out.push({ item: { name: k, description: String(item) }, section: k });
+            }
+          } else if (v && typeof v === "object") {
+            walk(v as Record<string, unknown>, k, depth + 1);
+          } else if (depth === 0 && v !== null && v !== undefined && v !== "") {
+            scalars[k] = v;
+          }
+        }
+      };
+      walk(list, "", 0);
       if (Object.keys(scalars).length)
-        out.unshift({ item: { name: "School information", ...scalars } });
+        out.unshift({ item: { name: "Bot public information", ...scalars } });
       return out.length ? out : [{ item: list }];
     };
     if (routesCfg && routesCfg.preset !== "knowledge-only") {
@@ -821,8 +858,15 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
               ? section.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[-_]+/g, " ")
                   .replace(/^./, (ch) => ch.toUpperCase())
               : "";
-            const name = String(f("name") ?? item?.name ?? item?.title ?? item?.author
-              ?? sectionName ?? "").trim();
+            // Exact headline fields per backend: product/service/
+            // portfolio title, testimonial clientName, team
+            // firstName+lastName, flat label, vendor storeName,
+            // FAQ question, policy heading, fee feeHead.
+            const personName = [item?.firstName, item?.lastName].filter(Boolean).join(" ").trim();
+            const name = String(f("name") ?? item?.name ?? item?.title ?? item?.titleEn
+              ?? item?.clientName ?? (personName || undefined) ?? item?.label
+              ?? item?.storeName ?? item?.question ?? item?.heading ?? item?.feeHead
+              ?? item?.author ?? sectionName ?? "").trim();
             if (!name) continue;
             const itemId = String(f("id") ?? item?.slug ?? name);
             const canonicalUrl = `${routeUrl.split("?")[0]}#${key}:${section ? `${section}:` : ""}${itemId}`;
@@ -830,11 +874,16 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
             const lines = [`${API_LIST_LABELS[key]}: ${name}`];
             if (sectionName && sectionName.toLowerCase() !== name.toLowerCase())
               lines.push(`Section: ${sectionName}`);
-            const desc = String(f("description") ?? "").trim(); if (desc) lines.push(`Description: ${desc}`);
+            const desc = String(f("description") ?? item?.description ?? item?.body
+              ?? item?.summary ?? item?.tagline ?? item?.answer ?? item?.text ?? "").trim();
+            if (desc && desc !== name) lines.push(`Description: ${desc}`);
             // Mapped scalar facts (property location/bedrooms/size/status,
             // fee amount, flat building, …) — price/stock stay snapshot-only.
-            for (const field of ["location", "area", "bedrooms", "bathrooms", "size", "status",
-              "className", "amount", "date", "building", "flat", "author", "rating"]) {
+            for (const field of ["location", "area", "bedrooms", "bathrooms", "size", "sizeSqft",
+              "status", "stockStatus", "className", "feeHead", "amount", "monthlyRent",
+              "applicationFee", "date", "building", "flat", "label", "author", "clientName",
+              "company", "rating", "phone", "email", "whatsapp", "address", "tagline",
+              "category", "kind", "type", "floor", "session", "frequency"]) {
               const v = f(field);
               if (v !== undefined && v !== null && v !== "" && typeof v !== "object")
                 lines.push(`${field}: ${v}`);
@@ -850,6 +899,14 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
                 if (typeof v !== "object") { if (!lines.some((l) => l === `${k}: ${v}`)) lines.push(`${k}: ${v}`); }
                 else if (Array.isArray(v) && v.every((x) => typeof x !== "object"))
                   lines.push(`${k}: ${v.join(", ")}`);
+                else if (Array.isArray(v) && k === "packages")
+                  // WebCraft product packages: nested pricing is the
+                  // answerable fact (name/plan/price/features).
+                  for (const pkg of v as Record<string, unknown>[])
+                    lines.push(`package: ${pkg.name ?? ""}${pkg.planType ? ` (${pkg.planType})` : ""}`
+                      + `${pkg.price !== undefined ? ` — ${pkg.price} ${pkg.currency ?? ""}`.trimEnd() : ""}`
+                      + `${pkg.comparePrice ? ` (compare ${pkg.comparePrice})` : ""}`
+                      + `${Array.isArray(pkg.features) && pkg.features.length ? `; features: ${(pkg.features as unknown[]).join(", ")}` : ""}`);
                 else if (!Array.isArray(v))
                   for (const [k2, v2] of Object.entries(v as Record<string, unknown>))
                     if (v2 !== null && v2 !== undefined && v2 !== "" && typeof v2 !== "object"
@@ -857,7 +914,7 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
               }
             }
             const cat = f("category"); const catName = typeof cat === "object" ? cat?.name : cat;
-            if (catName && key === "productList") lines.push(`Category: ${catName}`);
+            if (catName && !lines.some((l) => l === `category: ${catName}`)) lines.push(`Category: ${catName}`);
             const brand = f("brand"); const brandName = typeof brand === "object" ? brand?.name : brand;
             if (brandName) lines.push(`Brand: ${brandName}`);
             if (f("sku")) lines.push(`SKU: ${f("sku")}`);
@@ -866,7 +923,7 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
             const websiteHash = contentHashOf(`${name}\n${body.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, "<fetched-at>")}`);
             const metadata: Record<string, unknown> = {
               sourceUrl: routeUrl, canonicalUrl, sourceDomain: domain,
-              routeType: key === "productList" ? "product" : key === "categoryList" ? "category"
+              routeType: key === "productList" ? "product" : key === "categoryTree" ? "category"
                 : API_LIST_LABELS[key].toLowerCase().replace(/\s+/g, "-"), connectorRoute: key,
               ...(section ? { section } : {}),
               fetchedAt, slug: String(item?.slug || itemId), websiteHash,

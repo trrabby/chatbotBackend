@@ -51,7 +51,7 @@ const exact = {
   productByPublicId: "GET /api/products/publicId/{id}", productOptionsById: "GET /api/products/{id}/options",
   categoryTree: "GET /api/categories/tree", brandFeatured: "GET /api/brands/featured",
   vendorBySlug: "GET /api/vendors/{slug}", flashSaleActive: "GET /api/flash-sales/active",
-  productSearch: "GET /api/search?q={query}", searchTrending: "GET /api/search-insights/trending",
+  productSearch: "GET /api/search?q={query}&log=0", searchTrending: "GET /api/search-insights/trending",
   couponEligibility: "GET /api/coupons/coupon-eligibility/{couponCode}",
   couponGuestEligibility: "POST /api/coupons/guest/coupon-eligibility/{couponCode}",
   cartAddItems: "POST /api/cart/addItems", cartUpdateItem: "PATCH /api/cart/items/{variantId}",
@@ -81,10 +81,10 @@ ok(applied.backendBaseUrl === ORIGIN, "elite backendBaseUrl is origin (/api stri
 ok(applied.routes.productList.path === "/api/products" && applied.routes.cartClear.method === "DELETE" && applied.routes.orderCancel.method === "PATCH", "preset exact routes incl PATCH/DELETE");
 ok(applied.fieldMapping.fields.price === "variants.0.price" && applied.fieldMapping.fields.stock === "variants.0.stock" && applied.fieldMapping.fields.id === "publicId", "Elite variant field mapping");
 const view = cfg.connectorRoutesView(applied);
-ok(Array.isArray(view.catalog) && view.catalog.length === ELITE_CATALOG.length + 1
+ok(Array.isArray(view.catalog) && view.catalog.length === ELITE_CATALOG.length + 2
   && view.catalog.every((c) => c.presets.includes("elite-store"))
-  && !view.catalog.some((c) => ["botPublicAll", "propertyList", "classList", "serviceList"].includes(c.key))
-  && view.disabledModules.length === 16, "elite view catalog = elite entries + pagePatterns only (no project catalog)");
+  && view.catalog[0].key === "botPublicAll" && !view.catalog.some((c) => ["propertyList", "classList", "serviceList"].includes(c.key))
+  && view.disabledModules.length === 16, "elite view catalog = botPublicAll first + elite entries + pagePatterns (no project catalog)");
 ok(view.backendCatalog.every((c) => c.kind === "backend") && view.websiteCatalog.every((c) => c.kind === "website")
   && view.websiteCatalog.map((c) => c.key).join(",") === "delivery,policy,faq,about,contact,terms,privacy,sitemap,pagePatterns",
   "view splits backendCatalog/websiteCatalog; pages+pagePatterns are website kind");
