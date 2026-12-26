@@ -36,8 +36,9 @@ import { ShopConnectorService } from "../ShopConnector/shopconnector.service";
 import type { ShopProduct, SourceLink } from "../ShopConnector/shopconnector.types";
 import { ConnectorService } from "../Connector/connector.service";
 import {
-  authHeadersFor, loadConnectorRoutes, resolveRouteUrl, type RouteKey,
+  authHeadersForRoute, loadConnectorRoutes, resolveRouteUrl, type RouteKey,
 } from "../Connector/connector.routes-config";
+import { catalogByKey } from "../Connector/connector.catalog";
 import { getAnsweringSettings, type AnsweringSettings } from "./answering.settings";
 import {
   FaqStore, SynonymStore, applySynonyms, coreTokens, detectLiveFacts, faqStaleReason, matchFaq,
@@ -210,6 +211,9 @@ const ROUTE_FACT_KEYS: { key: RouteKey; match: RegExp; label: string }[] = [
   // Project presets first (specific), generic pages after. Personal
   // routes (duesList/maintenanceList) are deliberately absent — resident
   // data must never become a public live fact.
+  // School: botPublicAll is the only verified school backend route —
+  // one live call covers admission/classes/notices/fees/routine/transport.
+  { key: "botPublicAll" as RouteKey, match: /admission|tuition|school fee|routine|timetable|transport|school bus|notice|\bclass|school|ভর্তি|বেতন|রুটিন|পরিবহন|নোটিশ|শ্রেণি/i, label: "School information" },
   { key: "propertyList" as RouteKey, match: /propert|plot|জমি|প্রপার্টি/i, label: "Properties" },
   { key: "areaList" as RouteKey, match: /\barea|এলাকা/i, label: "Areas" },
   { key: "admissionInfo" as RouteKey, match: /admission|ভর্তি/i, label: "Admission" },
@@ -268,7 +272,7 @@ export async function fetchRouteFacts(clientKey: string, message: string, extrac
       const timer = setTimeout(() => ctrl.abort(), Math.min(cfg.timeoutMs || 8000, 10000));
       try {
         const res = await fetch(url, { method: "GET", redirect: "manual", signal: ctrl.signal,
-          headers: { accept: "application/json,text/html;q=0.8", ...authHeadersFor(cfg) } });
+          headers: { accept: "application/json,text/html;q=0.8", ...authHeadersForRoute(cfg, catalogByKey.get(r.key)) } });
         if (!res.ok) return;
         const text = (await res.text()).slice(0, 200_000);
         let facts = "";

@@ -56,7 +56,8 @@
     "test:connector-presets": "node tests/connector-presets.mjs",
     "test:connector-custom-routes": "node tests/connector-custom-routes.mjs",
     "test:parent-licence": "node tests/parent-licence-status.mjs",
-    "test:widget-theme": "node tests/widget-theme.mjs"
+    "test:widget-theme": "node tests/widget-theme.mjs",
+    "test:connector-evidence": "node tests/connector-evidence-routes.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",

@@ -50,8 +50,10 @@ import { decryptSecret, encryptSecret } from "../Platform/platform.crypto";
 import {
   APARTMENT_FIELD_MAPPING, CONNECTOR_CATALOG, CONNECTOR_PRESETS, CONNECTOR_PRESET_ALIASES,
   DISABLED_MODULES, ELITE_CATALOG, ELITE_FIELD_MAPPING, REAL_ESTATE_FIELD_MAPPING,
-  SCHOOL_FIELD_MAPPING, WEBCRAFT_FIELD_MAPPING, catalogByKey, normaliseConnectorPreset,
-  routeVarDefaults, type ConnectorPreset, type RouteMethod,
+  SCHOOL_CLIENT_SECRET_HEADER, SCHOOL_FIELD_MAPPING, UNVERIFIED_ROUTE_REASON,
+  WEBCRAFT_FIELD_MAPPING, WEBSITE_PAGE_KEYS, catalogByKey, catalogForPreset,
+  normaliseConnectorPreset, routeVarDefaults,
+  type CatalogEntry, type ConnectorPreset, type RouteMethod,
 } from "./connector.catalog";
 import { normaliseBusinessType, type PresetBusinessType } from "../Presets/preset-lines";
 import {
@@ -68,7 +70,8 @@ export type {
 } from "./connector.custom-routes";
 export {
   CONNECTOR_CATALOG, CONNECTOR_PRESETS, CONNECTOR_PRESET_ALIASES, DISABLED_MODULES,
-  ELITE_CATALOG, PROJECT_CATALOG, normaliseConnectorPreset,
+  ELITE_CATALOG, PAGE_PATTERNS_ENTRY, PROJECT_CATALOG, SCHOOL_CLIENT_SECRET_HEADER,
+  WEBSITE_PAGE_KEYS, catalogForPreset, normaliseConnectorPreset,
 } from "./connector.catalog";
 export type { ConnectorPreset } from "./connector.catalog";
 
@@ -171,98 +174,64 @@ export interface ConnectorRoutesConfig {
 const route = (path: string, method: RouteMethod = "GET", enabled = true): RouteDef => ({ path, method, enabled });
 const DEFAULT_FIELDS: Record<string, string> = { ...CUSTOM_ROUTE_DEFAULT_FIELDS };
 
-/** Preset route maps — starting points the owner edits per client. */
+/** Preset route maps. Enabled flags come straight from the catalog:
+ *  only verified routes start enabled; unverified guesses and website
+ *  pages are present (so the owner sees the full map) but disabled with
+ *  a reason in the catalog view. Backend routes resolve on
+ *  backendBaseUrl, website pages on websiteUrl — never crossed. */
 export function presetRoutes(presetIn: ConnectorPreset | string): Pick<ConnectorRoutesConfig, "routes" | "pagePatterns" | "fieldMapping"> {
   const preset = normaliseConnectorPreset(presetIn) ?? "custom";
-  if (preset === "knowledge-only")
+  const fm = (m: { listPath: string; itemPath: string; fields: Record<string, string> }) =>
+    ({ listPath: m.listPath, itemPath: m.itemPath, fields: { ...m.fields } });
+  if (preset === "knowledge-only" || preset === "custom")
     return { routes: {}, pagePatterns: [], fieldMapping: { listPath: "data", itemPath: "data", fields: { ...DEFAULT_FIELDS } } };
   if (preset === "elite-store")
     // Exact Elite Store catalog: backendBaseUrl is the ORIGIN and every
-    // path already carries /api. Admin/secret/callback routes are present
-    // but enabled:false (catalog default) so the owner sees the full map.
+    // backend path already carries /api. Admin/secret/callback routes
+    // and website pages are present but enabled:false (catalog default).
     return {
       routes: Object.fromEntries(ELITE_CATALOG.map((c) => [c.key, route(c.path, c.method, c.enabled)])),
       pagePatterns: ["/product/{slug}", "/category/{slug}", "/shop", "/pages/{slug}"],
-      fieldMapping: { listPath: ELITE_FIELD_MAPPING.listPath, itemPath: ELITE_FIELD_MAPPING.itemPath,
-        fields: { ...ELITE_FIELD_MAPPING.fields } },
-    };
-  // Project presets: paths carry /api, backendBaseUrl is the ORIGIN
-  // (same convention as elite-store); page routes resolve on websiteUrl.
-  const pages = {
-    faq: route("/faq"), about: route("/about"), contact: route("/contact"),
-    terms: route("/terms"), privacy: route("/privacy"), sitemap: route("/sitemap.xml"),
-  };
-  if (preset === "school")
-    return {
-      routes: {
-        admissionInfo: route("/api/admissions"), classList: route("/api/classes"),
-        noticeList: route("/api/notices"), feeStructure: route("/api/fees"),
-        classRoutine: route("/api/class-routines"), transportInfo: route("/api/transport"),
-        publicSettings: route("/api/site-settings/public"), ...pages,
-      },
-      pagePatterns: ["/admission", "/notices/{slug}", "/classes/{slug}", "/pages/{slug}"],
-      fieldMapping: { listPath: SCHOOL_FIELD_MAPPING.listPath, itemPath: SCHOOL_FIELD_MAPPING.itemPath,
-        fields: { ...SCHOOL_FIELD_MAPPING.fields } },
-    };
-  if (preset === "apartment")
-    return {
-      routes: {
-        buildingList: route("/api/buildings"), flatList: route("/api/flats"),
-        duesList: route("/api/dues"), maintenanceList: route("/api/maintenance-requests"),
-        maintenanceRequest: route("/api/maintenance-requests", "POST"),
-        noticeList: route("/api/notices"),
-        publicSettings: route("/api/site-settings/public"), ...pages,
-      },
-      pagePatterns: ["/buildings/{slug}", "/flats/{slug}", "/notices/{slug}", "/pages/{slug}"],
-      fieldMapping: { listPath: APARTMENT_FIELD_MAPPING.listPath, itemPath: APARTMENT_FIELD_MAPPING.itemPath,
-        fields: { ...APARTMENT_FIELD_MAPPING.fields } },
-    };
-  if (preset === "webcraft")
-    // Public CMS paths = verified mirror defaults (hang off /api).
-    return {
-      routes: {
-        serviceList: route("/api/cms/services/public"),
-        serviceDetail: route("/api/cms/services/public/{slug}"),
-        packageList: route("/api/cms/products/public"),
-        packageDetail: route("/api/cms/products/public/{slug}"),
-        portfolioList: route("/api/cms/portfolio/public"),
-        testimonialList: route("/api/cms/testimonials/public"),
-        teamList: route("/api/team/public"),
-        publicSettings: route("/api/site-settings/public"), ...pages,
-      },
-      pagePatterns: ["/services/{slug}", "/packages/{slug}", "/portfolio/{slug}", "/pages/{slug}"],
-      fieldMapping: { listPath: WEBCRAFT_FIELD_MAPPING.listPath, itemPath: WEBCRAFT_FIELD_MAPPING.itemPath,
-        fields: { ...WEBCRAFT_FIELD_MAPPING.fields } },
-    };
-  if (preset === "real-estate")
-    return {
-      routes: {
-        propertyList: route("/api/properties"),
-        propertyDetail: route("/api/properties/{slug}"),
-        propertySearch: route("/api/properties?search={query}"),
-        areaList: route("/api/areas"),
-        visitBooking: route("/api/properties/{id}/visit-booking", "POST"),
-        publicSettings: route("/api/site-settings/public"), ...pages,
-      },
-      pagePatterns: ["/properties/{slug}", "/areas/{slug}", "/pages/{slug}"],
-      fieldMapping: { listPath: REAL_ESTATE_FIELD_MAPPING.listPath, itemPath: REAL_ESTATE_FIELD_MAPPING.itemPath,
-        fields: { ...REAL_ESTATE_FIELD_MAPPING.fields } },
+      fieldMapping: fm(ELITE_FIELD_MAPPING),
     };
   if (preset === "generic-rest")
+    // Generic paths are guesses about an unknown backend: every route
+    // (backend + website) starts disabled until the owner confirms it.
     return {
       routes: {
-        productList: route("/products"), productDetail: route("/products/{id}"),
-        productSearch: route("/products?search={query}"), categoryList: route("/categories"),
-        orderTrack: route("/orders/{orderId}"),
-        delivery: route("/delivery"), policy: route("/policy"),
-        faq: route("/faq"), about: route("/about"), contact: route("/contact"),
-        terms: route("/terms"), privacy: route("/privacy"),
-        sitemap: route("/sitemap.xml"),
+        productList: route("/products", "GET", false), productDetail: route("/products/{id}", "GET", false),
+        productSearch: route("/products?search={query}", "GET", false), categoryList: route("/categories", "GET", false),
+        orderTrack: route("/orders/{orderId}", "GET", false),
+        delivery: route("/delivery", "GET", false), policy: route("/policy", "GET", false),
+        faq: route("/faq", "GET", false), about: route("/about", "GET", false),
+        contact: route("/contact", "GET", false), terms: route("/terms", "GET", false),
+        privacy: route("/privacy", "GET", false), sitemap: route("/sitemap.xml", "GET", false),
       },
       pagePatterns: ["/products/{slug}", "/categories/{slug}"],
       fieldMapping: { listPath: "data", itemPath: "data", fields: { ...DEFAULT_FIELDS } },
     };
-  return { routes: {}, pagePatterns: [], fieldMapping: { listPath: "data", itemPath: "data", fields: { ...DEFAULT_FIELDS } } };
+  // Project presets (school / apartment / webcraft / real-estate): the
+  // route map is exactly this preset's catalog entries. School therefore
+  // gets botPublicAll as its only enabled backend route (the guessed
+  // /api/classes, /api/notices, … entries are NOT in the preset map at
+  // all); apartment/real-estate guesses are present but disabled;
+  // webcraft verified CMS routes are enabled. Website pages ride along
+  // disabled, as website kind.
+  const SCHOOL_GUESSES = ["admissionInfo", "classList", "noticeList", "feeStructure", "classRoutine", "transportInfo"];
+  const entries = catalogForPreset(preset).filter((c) =>
+    c.key !== "pagePatterns" && !(preset === "school" && SCHOOL_GUESSES.includes(c.key)));
+  const routes = Object.fromEntries(entries.map((c) => [c.key, route(c.path, c.method, c.enabled)]));
+  if (preset === "school")
+    return { routes, pagePatterns: ["/admission", "/notices/{slug}", "/classes/{slug}", "/pages/{slug}"],
+      fieldMapping: fm(SCHOOL_FIELD_MAPPING) };
+  if (preset === "apartment")
+    return { routes, pagePatterns: ["/buildings/{slug}", "/flats/{slug}", "/notices/{slug}", "/pages/{slug}"],
+      fieldMapping: fm(APARTMENT_FIELD_MAPPING) };
+  if (preset === "webcraft")
+    return { routes, pagePatterns: ["/services/{slug}", "/packages/{slug}", "/portfolio/{slug}", "/pages/{slug}"],
+      fieldMapping: fm(WEBCRAFT_FIELD_MAPPING) };
+  return { routes, pagePatterns: ["/properties/{slug}", "/areas/{slug}", "/pages/{slug}"],
+    fieldMapping: fm(REAL_ESTATE_FIELD_MAPPING) };
 }
 
 const cleanUrl = (v: unknown, label: string): string => {
@@ -340,8 +309,27 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
       const path = String(v || "").trim();
       if (path && /^[a-zA-Z0-9_.$-]+$/.test(path)) fields[String(k).slice(0, 40)] = path.slice(0, 120);
     }
+  if (preset === "school") {
+    // School self-heal: the only verified school backend route is
+    // botPublicAll. Guessed school paths saved by an older preset (exact
+    // catalog guess path, never owner-customised) are dropped so memory
+    // fetch stops calling routes that do not exist; a path the owner
+    // actually edited is kept. botPublicAll is ensured present, and the
+    // auth header name is ensured to be the client-secret header the
+    // school backend expects (existing secret/env mechanism unchanged).
+    for (const key of ["admissionInfo", "classList", "noticeList", "feeStructure",
+      "classRoutine", "transportInfo", "publicSettings"] as const) {
+      const guess = catalogByKey.get(key);
+      if (guess && routes[key]?.path === guess.path) delete routes[key];
+    }
+    if (!routes.botPublicAll)
+      routes.botPublicAll = { path: catalogByKey.get("botPublicAll")!.path, method: "GET",
+        enabled: existing?.routes.botPublicAll?.enabled ?? true };
+  }
   const authRaw = raw.auth && typeof raw.auth === "object" ? raw.auth : {};
-  const headerName = String(authRaw.headerName || raw.authHeaderName || raw.authHeader || existing?.auth.headerName || "Authorization").trim();
+  let headerName = String(authRaw.headerName || raw.authHeaderName || raw.authHeader || existing?.auth.headerName || "Authorization").trim();
+  if (preset === "school" && headerName.toLowerCase() === "authorization")
+    headerName = SCHOOL_CLIENT_SECRET_HEADER;
   const envNameRaw = String(authRaw.envName || raw.authEnv || existing?.auth.envName || "").trim();
   const envName = /^[A-Z][A-Z0-9_]*$/.test(envNameRaw) ? envNameRaw : undefined;
   if (!/^[A-Za-z0-9-]+$/.test(headerName))
@@ -397,12 +385,28 @@ const viewRoutes = (cfg: ConnectorRoutesConfig): Record<string, RouteDef> => {
   }
   const out = { ...cfg.routes, ...aliases } as Record<string, RouteDef>;
   if (cfg.pagePatterns.length)
-    out.pagePatterns = { path: cfg.pagePatterns[0], method: "GET", enabled: true };
+    out.pagePatterns = { path: cfg.pagePatterns[0], method: "GET", enabled: false }; // website-kind hint, unverified
   // Re-asserting via spread would keep the original key position; delete +
   // set moves productList after the legacy-mapped productSearch entry.
   if (cfg.routes.productList) { delete out.productList; out.productList = cfg.routes.productList; }
   return out;
 };
+
+/** Preset-filtered catalog entries with this client's defined
+ *  path/method/enabled overlaid. pagePatterns appears as its own
+ *  website-kind entry, defined when patterns are stored. */
+const catalogView = (cfg: ConnectorRoutesConfig) =>
+  catalogForPreset(cfg.preset).map((c) => {
+    const def = c.key === "pagePatterns"
+      ? (cfg.pagePatterns.length ? { path: cfg.pagePatterns[0], method: "GET" as RouteMethod, enabled: false } : undefined)
+      : cfg.routes[c.key as RouteKey];
+    const genericGuess = cfg.preset === "generic-rest" && c.kind === "backend";
+    return { ...c, presets: [...c.presets],
+      ...(genericGuess ? { verified: false, disabledReason: UNVERIFIED_ROUTE_REASON } : {}),
+      ...(def ? { path: def.path, method: def.method,
+        enabled: def.enabled ?? (genericGuess ? false : c.enabled), defined: true }
+        : { defined: false, ...(genericGuess ? { enabled: false } : {}) }) };
+  });
 
 /** Public view — the auth secret is NEVER included, only secretSet.
  *  `businessType` (optional override, e.g. the client row's current value)
@@ -427,10 +431,14 @@ export const connectorRoutesView = (
   auth: { headerName: cfg.auth.headerName, secretSet: !!cfg.auth.secretSet, envName: cfg.auth.envName || null },
   timeoutMs: cfg.timeoutMs, updatedAt: cfg.updatedAt || null,
   definedRoutes: ROUTE_KEYS.filter((k) => cfg.routes[k]?.path),
-  catalog: CONNECTOR_CATALOG.map((c) => ({ ...c,
-    ...(cfg.routes[c.key as RouteKey] ? { path: cfg.routes[c.key as RouteKey]!.path, method: cfg.routes[c.key as RouteKey]!.method,
-      enabled: cfg.routes[c.key as RouteKey]!.enabled ?? c.enabled, defined: true } : { defined: false }) })),
-  disabledModules: DISABLED_MODULES,
+  // Catalog filtered by THIS client's preset (kind/verified/presets on
+  // every entry): a non-elite client never receives the Elite catalog.
+  // Generic-rest shares a few elite keys, but its paths are guesses, so
+  // those entries are reported unverified+disabled for generic clients.
+  catalog: catalogView(cfg),
+  backendCatalog: catalogView(cfg).filter((c) => c.kind === "backend"),
+  websiteCatalog: catalogView(cfg).filter((c) => c.kind === "website"),
+  disabledModules: cfg.preset === "elite-store" ? DISABLED_MODULES : [],
   // Frontend (c799b4fe) connector shape mirrors:
   type: cfg.preset === "knowledge-only" ? "knowledge-only" : cfg.preset === "elite-store" ? "webcraft-app" : "generic-rest",
   baseUrl: cfg.backendBaseUrl, authHeader: cfg.auth.headerName, authEnv: cfg.auth.envName || "",
@@ -544,7 +552,9 @@ export async function applyConnectorPreset(clientKey: string, presetRaw: string,
     routes: p.routes, pagePatterns: p.pagePatterns, fieldMapping: p.fieldMapping,
     // Preset applies replace catalog routes only — custom routes survive.
     customRoutes: existing?.customRoutes || [],
-    auth: { headerName: existing?.auth.headerName || "Authorization" },
+    // School preset ensures the client-secret header name (secret kept).
+    auth: { headerName: preset === "school" ? SCHOOL_CLIENT_SECRET_HEADER
+      : existing?.auth.headerName || "Authorization" },
     timeoutMs: existing?.timeoutMs,
   }, { confirmOverwrite: urls.confirmReplace === true });
 }
@@ -553,16 +563,36 @@ export const getPathValue = (obj: any, path?: string): any => {
   if (!path) return obj;
   return String(path).split(".").reduce((acc, k) => (acc == null ? undefined : acc[k]), obj);
 };
+/** The connector auth secret (encrypted at rest, or env-named), decrypted
+ *  only at call time and never returned in any view. */
+const connectorSecret = (cfg: ConnectorRoutesConfig): string => {
+  if (cfg.auth.secretEncrypted) { try { return decryptSecret(cfg.auth.secretEncrypted); } catch { return ""; } }
+  return cfg.auth.envName ? process.env[cfg.auth.envName] || "" : "";
+};
 export const authHeadersFor = (cfg: ConnectorRoutesConfig): Record<string, string> => {
-  let secret = "";
-  if (cfg.auth.secretEncrypted) { try { secret = decryptSecret(cfg.auth.secretEncrypted); } catch { secret = ""; } }
-  if (!secret && cfg.auth.envName) secret = process.env[cfg.auth.envName] || "";
+  const secret = connectorSecret(cfg);
   if (!secret) return {};
   const value = cfg.auth.headerName.toLowerCase() === "authorization" && !/^(bearer|basic)\s/i.test(secret)
     ? `Bearer ${secret}` : secret;
   return { [cfg.auth.headerName]: value };
 };
-const PAGE_ROUTE_KEYS: RouteKey[] = ["delivery", "policy", "faq", "about", "contact", "terms", "privacy", "sitemap"];
+/** Auth headers for one catalog route: a route with a fixed
+ *  authHeaderName (school botPublicAll → x-chatbot-client-secret) always
+ *  sends the connector secret under THAT header name, whatever the
+ *  client's general header name is set to. */
+export const authHeadersForRoute = (
+  cfg: ConnectorRoutesConfig, entry?: CatalogEntry | null,
+): Record<string, string> => {
+  if (entry?.authHeaderName) {
+    const secret = connectorSecret(cfg);
+    return secret ? { [entry.authHeaderName]: secret } : {};
+  }
+  return authHeadersFor(cfg);
+};
+/** Route kind for a key: website pages vs backend API routes. */
+export const routeKindOf = (key: string): "backend" | "website" =>
+  (WEBSITE_PAGE_KEYS as readonly string[]).includes(key) || key === "pagePatterns"
+    ? "website" : catalogByKey.get(key)?.kind || "backend";
 export const resolveRouteUrl = (cfg: ConnectorRoutesConfig, key: RouteKey, vars: Record<string, string> = {}): string | null => {
   const def = cfg.routes[key];
   if (!def?.path) return null;
@@ -570,7 +600,10 @@ export const resolveRouteUrl = (cfg: ConnectorRoutesConfig, key: RouteKey, vars:
   for (const [k, v] of Object.entries(vars)) path = path.replaceAll(`{${k}}`, encodeURIComponent(v));
   path = path.replace(/\{[a-zA-Z]+\}/g, ""); // unfilled template vars drop out for list/test calls
   if (/^https?:\/\//i.test(path)) return path;
-  const base = PAGE_ROUTE_KEYS.includes(key) && cfg.websiteUrl ? cfg.websiteUrl : cfg.backendBaseUrl || cfg.websiteUrl;
+  // Kind separation is strict: website pages resolve on websiteUrl
+  // only, backend routes on backendBaseUrl only — a missing base is a
+  // configuration gap to report, never a reason to call the other host.
+  const base = routeKindOf(key) === "website" ? cfg.websiteUrl : cfg.backendBaseUrl;
   if (!base) return null;
   return `${base.replace(/\/+$/, "")}${path.startsWith("/") ? path : `/${path}`}`;
 };
@@ -582,6 +615,8 @@ export interface RouteTestResult {
   dryRun?: boolean; executed?: boolean; note?: string;
   /** True when routeKey named an owner-defined custom route. */
   custom?: boolean; name?: string;
+  /** Catalog classification of the tested route, when it is one. */
+  kind?: "backend" | "website"; verified?: boolean; presets?: ConnectorPreset[];
   error: { code: string; message: string; messageBn: string } | null;
 }
 /** Probe one defined route: SSRF guard + timeout + honest sample/count. */
@@ -623,19 +658,26 @@ export async function testConnectorRoute(
     def = catalogDef;
     vars = { ...routeVarDefaults(def.path), ...(input.vars || {}) };
     url = resolveRouteUrl(cfg, routeKey, vars);
-    if (!url) return fail("CONNECTOR_ROUTES_INVALID", `Route "${routeKey}" has a path but no backendBaseUrl/websiteUrl to resolve it against.`);
+    if (!url) return fail("CONNECTOR_ROUTES_INVALID",
+      routeKindOf(routeKey) === "website"
+        ? `Route "${routeKey}" is a website page but no websiteUrl is set to resolve it against (website pages never resolve on backendBaseUrl).`
+        : `Route "${routeKey}" is a backend route but no backendBaseUrl is set to resolve it against (backend routes never resolve on websiteUrl).`);
   }
   base.url = url; base.method = def.method;
   // Destructive or disabled routes are NEVER executed by a test: dry-run
   // resolves the URL with placeholder vars and reports what would be called.
   const entry = custom ? undefined : catalogByKey.get(routeKey);
+  if (entry) { base.kind = entry.kind; base.verified = entry.verified; base.presets = [...entry.presets]; }
   const disabled = def.enabled === false || (def.enabled === undefined && entry?.enabled === false);
   if (disabled || entry?.destructive || def.method !== "GET") {
     const why = disabled ? "route is disabled" : "route is destructive/mutating";
     return { ...base, ok: true, dryRun: true, executed: false,
       note: `Dry-run only (${why}): ${def.method} ${url} was NOT executed.`,
       sample: { dryRun: true, executed: false, method: def.method, url, vars,
-        auth: entry?.auth || null, usage: entry?.usage || null,
+        auth: entry?.auth || null, authHeaderName: entry?.authHeaderName || null,
+        kind: entry?.kind || null, verified: entry?.verified ?? null,
+        presets: entry?.presets || null, usage: entry?.usage || null,
+        ...(entry && !entry.verified && entry.disabledReason ? { disabledReason: entry.disabledReason } : {}),
         ...(custom ? { custom: true, name: custom.name, purpose: custom.purpose } : {}) } };
   }
   const started = Date.now();
@@ -651,7 +693,7 @@ export async function testConnectorRoute(
   try {
     const res = await (deps.fetcher || fetch)(url, {
       method: def.method, redirect: "manual", signal: ctrl.signal,
-      headers: { accept: "application/json,text/html;q=0.8", ...authHeadersFor(cfg) },
+      headers: { accept: "application/json,text/html;q=0.8", ...authHeadersForRoute(cfg, entry) },
     });
     const contentType = String(res.headers.get("content-type") || "").toLowerCase() || null;
     const text = (await res.text()).slice(0, 1_000_000);

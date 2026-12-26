@@ -43,11 +43,71 @@ import { prisma } from "../../../shared/prisma";
 import { normaliseDomain } from "../Platform/public.guard";
 import { contentHashOf, entryView, KbError, KnowledgeBaseService } from "./knowledgebase.service";
 import {
-  authHeadersFor, getPathValue, loadConnectorRoutes, resolveCustomRouteUrl, resolveRouteUrl,
+  authHeadersFor, authHeadersForRoute, getPathValue, loadConnectorRoutes,
+  resolveCustomRouteUrl, resolveRouteUrl,
   type ConnectorRoutesConfig,
 } from "../Connector/connector.routes-config";
+import { catalogByKey } from "../Connector/connector.catalog";
 
 const db = prisma as any;
+/* ── run errors: classified per route, deduped, clean message ─────────────
+ * One error per failing route (routeKey + code), never a repeated or
+ * garbled duplicate prefix ("Connector route X failed: Fetch failed for
+ * <url>: …" with the url/route named three times). Website pages that
+ * are simply missing/blocked/empty are skipped gracefully by the caller
+ * and never reach this list. */
+export interface MemoryRunError {
+  url: string; error: string; code: string;
+  routeKey?: string; kind?: "backend" | "website" | "custom" | "system"; status?: number;
+}
+/** Strip stacked prefixes a wrapped error may already carry, so the
+ *  final message names the route/url exactly once. */
+export function cleanRouteErrorMessage(raw: unknown, url?: string): string {
+  let m = String((raw as any)?.message || raw || "Unknown error").trim();
+  for (let i = 0; i < 4; i++) {
+    const before = m;
+    m = m.replace(/^(connector|custom) route\s+"?[^":]+?"?(\s+failed)?\s*:\s*/i, "");
+    m = m.replace(/^fetch failed for\s+\S+\s*:\s*/i, "");
+    m = m.replace(/^entry save\/index failed\s*:\s*/i, "");
+    if (url && m.startsWith(url)) m = m.slice(url.length).replace(/^\s*[:\-]\s*/, "");
+    if (m === before) break;
+  }
+  return (m || "Unknown error").slice(0, 300);
+}
+/** Classify an HTTP status for a backend/custom route into a stable code
+ *  + one clean, actionable message. */
+export function classifyRouteHttpError(
+  routeKey: string, status: number, opts: { authHeaderName?: string } = {},
+): { code: string; error: string } {
+  if (status === 401 || status === 403)
+    return { code: "ROUTE_AUTH_FAILED",
+      error: `${routeKey}: HTTP ${status} — backend refused the connector credentials; check the auth secret${opts.authHeaderName ? ` sent in the ${opts.authHeaderName} header` : ""}.` };
+  if (status === 404 || status === 410)
+    return { code: "ROUTE_NOT_FOUND",
+      error: `${routeKey}: HTTP ${status} — route not found on backendBaseUrl; check the route path or disable this route.` };
+  if (status === 429)
+    return { code: "ROUTE_RATE_LIMITED", error: `${routeKey}: HTTP 429 — backend rate-limited the connector; try again later.` };
+  if (status >= 500)
+    return { code: "ROUTE_BACKEND_ERROR", error: `${routeKey}: HTTP ${status} — backend error; check the client backend logs.` };
+  return { code: "ROUTE_HTTP_ERROR", error: `${routeKey}: HTTP ${status}.` };
+}
+/** Classify a thrown fetch/parse error for one route. */
+export function classifyRouteThrownError(
+  routeKey: string, e: any, url?: string,
+): { code: string; error: string } {
+  const raw = String(e?.message || e || "");
+  const clean = cleanRouteErrorMessage(e, url);
+  if (e?.status === 403 && /private|internal|different domain|refusing/i.test(raw))
+    return { code: "ROUTE_SSRF_BLOCKED", error: `${routeKey}: ${clean}` };
+  if (e?.status === 504 || /timed out|timeout|abort/i.test(raw))
+    return { code: "ROUTE_TIMEOUT", error: `${routeKey}: timed out waiting for the backend.` };
+  if (e instanceof SyntaxError || /unexpected token|not valid json|is not json/i.test(raw))
+    return { code: "ROUTE_INVALID_RESPONSE", error: `${routeKey}: response is not JSON, nothing memorised.` };
+  if (/could not resolve|no dns|enotfound|econnrefused|fetch failed|network/i.test(raw))
+    return { code: "ROUTE_UNREACHABLE", error: `${routeKey}: could not reach the backend (${clean}).` };
+  return { code: "ROUTE_FETCH_FAILED", error: `${routeKey}: ${clean}` };
+}
+
 
 /* ── env limits ─────────────────────────────────────────────────────────── */
 const envInt = (name: string, dflt: number, min: number, max: number): number => {
@@ -603,7 +663,15 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
   run = await patchRun(run, { status: "processing", startedAt: new Date() });
   const fetcher = deps.fetcher || defaultFetcher;
   const fetchOpts = { timeoutMs: limits.timeoutMs, maxBytes: limits.maxBytesPerPage, userAgent: limits.userAgent };
-  const errors: { url: string; error: string }[] = [];
+  const errors: MemoryRunError[] = [];
+  const seenErrors = new Set<string>();
+  /** Add one classified error; identical route+code+url repeats are
+   *  dropped so a failing route can never spam the run report. */
+  const pushError = (e: MemoryRunError): void => {
+    const key = `${e.routeKey || ""}|${e.code}|${e.url}|${e.error}`;
+    if (seenErrors.has(key)) return;
+    seenErrors.add(key); errors.push(e);
+  };
   let fetched = 0, skipped = 0, created = 0, updated = 0, unchanged = 0;
   const deadline = Date.now() + limits.maxRunMs;
   try {
@@ -613,7 +681,7 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
       const r = await fetcher(new URL("/robots.txt", start).toString(), fetchOpts);
       if (r.status >= 500) robots = { disallowAll: true, rules: [], sitemaps: [] };
       else if (r.status === 200) robots = parseRobots(r.body, limits.userAgent.split("/")[0]);
-    } catch (e: any) { errors.push({ url: "/robots.txt", error: `robots.txt check failed, proceeding cautiously: ${e?.message || e}` }); }
+    } catch { /* no robots.txt reachable = allow, silently (normal for many sites) */ }
 
     // discovery: start URL + sitemaps, then same-domain links (BFS)
     const queue: string[] = [startUrl];
@@ -626,7 +694,8 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
         if (!seen.has(c)) { seen.add(c); queue.push(c); }
       } catch { /* skip */ }
     };
-    const definedSitemap = routesCfg ? resolveRouteUrl(routesCfg, "sitemap") : null;
+    const definedSitemap = routesCfg && routesCfg.routes.sitemap?.enabled !== false
+      ? resolveRouteUrl(routesCfg, "sitemap") : null;
     const sitemapUrls = [...new Set([...robots.sitemaps, ...(definedSitemap ? [definedSitemap] : []), new URL("/sitemap.xml", start).toString()])]
       .filter((s) => { try { return sameSiteHost(domain, new URL(s).hostname); } catch { return false; } }).slice(0, 5);
     for (const sm of sitemapUrls) {
@@ -641,17 +710,25 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
           const cr = await fetcher(child, fetchOpts).catch(() => null);
           if (cr?.status === 200) parseSitemap(cr.body).urls.slice(0, limits.maxPages * 4).forEach(enqueue);
         }
-      } catch (e: any) { errors.push({ url: sm, error: String(e?.message || e).slice(0, 300) }); }
+      } catch { /* missing/unreachable sitemap is normal — skip silently */ }
     }
-    // Owner update: seed from defined page routes + concrete page patterns.
+    // Seed from ENABLED website page routes + concrete page patterns.
+    // These are website-kind pages on websiteUrl: optional by nature, so
+    // a missing/blocked one is skipped gracefully in the page loop below
+    // instead of becoming run-error spam. Disabled pages never seed.
+    const seededWebsitePages = new Set<string>();
     if (routesCfg) {
       for (const key of ["delivery", "policy", "faq", "about", "contact", "terms", "privacy"] as const) {
+        if (routesCfg.routes[key]?.enabled === false) continue;
         const u = resolveRouteUrl(routesCfg, key);
-        if (u) enqueue(u);
+        if (u) { seededWebsitePages.add(canonicalizeUrl(u)); enqueue(u); }
       }
       for (const pattern of routesCfg.pagePatterns) {
         if (pattern.includes("{")) continue; // template only: classify hint, not fetchable
-        try { enqueue(new URL(pattern, start).toString()); } catch { /* skip */ }
+        try {
+          const u = new URL(pattern, routesCfg.websiteUrl || start).toString();
+          seededWebsitePages.add(canonicalizeUrl(u)); enqueue(u);
+        } catch { /* skip */ }
       }
     }
     queue.sort((a, b) => ROUTE_PRIORITY[classifyRoute(a)] - ROUTE_PRIORITY[classifyRoute(b)]);
@@ -666,40 +743,93 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
       if (m.slug) bySlug.set(m.slug, r);
     }
 
-    // Owner update: API list routes become memory via the client's OWN
-    // field mapping. Price/stock: stale snapshot metadata only, never in
-    // the body (same rule as crawled product pages). Personal routes
-    // (duesList/maintenanceList) are deliberately absent.
+    // Backend API routes become memory via the client's OWN field
+    // mapping. Price/stock: stale snapshot metadata only, never in the
+    // body (same rule as crawled product pages). Personal routes
+    // (duesList/maintenanceList) are deliberately absent. Disabled
+    // routes (incl. every unverified guess a preset ships disabled) are
+    // never fetched; a failing enabled route yields exactly ONE
+    // classified error naming that route.
     const API_LIST_LABELS = {
+      botPublicAll: "School information",
       productList: "Product", categoryList: "Category",
       propertyList: "Property", areaList: "Area",
-      classList: "Class", noticeList: "Notice",
+      admissionInfo: "Admission", classList: "Class", noticeList: "Notice",
+      feeStructure: "Fee", classRoutine: "Class routine", transportInfo: "Transport",
       buildingList: "Building", flatList: "Flat",
       serviceList: "Service", packageList: "Package",
       portfolioList: "Portfolio", testimonialList: "Testimonial", teamList: "Team member",
     } as const;
+    // Items from one backend response. List routes return an array;
+    // botPublicAll returns ONE object whose sections (classes, notices,
+    // fees, contact, …) each become items labelled by section, with
+    // top-level scalars kept as a school-information item.
+    const apiItems = (key: string, json: any): { item: any; section?: string }[] => {
+      const list = getPathValue(json, routesCfg!.fieldMapping.listPath) ?? json?.data ?? json;
+      if (Array.isArray(list)) return list.map((item) => ({ item }));
+      if (Array.isArray(list?.items)) return list.items.map((item: any) => ({ item }));
+      if (!list || typeof list !== "object") return [];
+      if (key !== "botPublicAll") return [{ item: list }];
+      const out: { item: any; section?: string }[] = [];
+      const scalars: Record<string, unknown> = {};
+      for (const [section, value] of Object.entries(list)) {
+        if (Array.isArray(value)) {
+          for (const item of value)
+            if (item && typeof item === "object") out.push({ item, section });
+            else if (item !== null && item !== undefined && item !== "")
+              out.push({ item: { name: section, description: String(item) }, section });
+        } else if (value && typeof value === "object") out.push({ item: value, section });
+        else if (value !== null && value !== undefined && value !== "") scalars[section] = value;
+      }
+      if (Object.keys(scalars).length)
+        out.unshift({ item: { name: "School information", ...scalars } });
+      return out.length ? out : [{ item: list }];
+    };
     if (routesCfg && routesCfg.preset !== "knowledge-only") {
       for (const key of Object.keys(API_LIST_LABELS) as (keyof typeof API_LIST_LABELS)[]) {
-        if (routesCfg.routes[key]?.enabled === false) continue; // owner-disabled route
-        if (routesCfg.routes[key] && routesCfg.routes[key]!.method !== "GET") continue;
+        if (!routesCfg.routes[key]) continue; // not defined for this client
+        if (routesCfg.routes[key]!.enabled === false) continue; // disabled (incl. unverified guesses)
+        if (routesCfg.routes[key]!.method !== "GET") continue;
         const routeUrl = resolveRouteUrl(routesCfg, key, { query: "" });
-        if (!routeUrl) continue;
+        if (!routeUrl) {
+          pushError({ url: key, routeKey: key, kind: "backend", code: "ROUTE_BASE_URL_MISSING",
+            error: `${key}: backend route is enabled but no backendBaseUrl is set.` });
+          continue;
+        }
+        const entry = catalogByKey.get(key);
         try {
           await assertUrlSafe(routeUrl, { resolver: deps.resolver, allowPrivate: deps.allowPrivate });
-          const r = await fetcher(routeUrl, { ...fetchOpts, headers: authHeadersFor(routesCfg) });
-          if (r.status !== 200) { errors.push({ url: routeUrl, error: `Connector route ${key}: HTTP ${r.status}` }); continue; }
-          const json = JSON.parse(r.body);
-          const list = getPathValue(json, routesCfg.fieldMapping.listPath) ?? json?.data ?? json;
-          const arr = Array.isArray(list) ? list : Array.isArray(list?.items) ? list.items : [];
+          const r = await fetcher(routeUrl,
+            { ...fetchOpts, headers: authHeadersForRoute(routesCfg, entry) });
+          if (r.status !== 200) {
+            const c = classifyRouteHttpError(key, r.status, { authHeaderName: entry?.authHeaderName });
+            pushError({ url: routeUrl, routeKey: key, kind: "backend", status: r.status, ...c });
+            continue;
+          }
+          let json: any;
+          try { json = JSON.parse(r.body); }
+          catch (e: any) {
+            const c = classifyRouteThrownError(key, e, routeUrl);
+            pushError({ url: routeUrl, routeKey: key, kind: "backend", ...c });
+            continue;
+          }
           fetched++;
-          for (const item of arr.slice(0, 500)) {
+          for (const { item, section } of apiItems(key, json).slice(0, 500)) {
+            if (!item || typeof item !== "object") continue;
             const f = (field: string) => getPathValue(item, routesCfg.fieldMapping.fields[field] || field);
-            const name = String(f("name") ?? item?.name ?? item?.title ?? item?.author ?? "").trim();
+            const sectionName = section
+              ? section.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[-_]+/g, " ")
+                  .replace(/^./, (ch) => ch.toUpperCase())
+              : "";
+            const name = String(f("name") ?? item?.name ?? item?.title ?? item?.author
+              ?? sectionName ?? "").trim();
             if (!name) continue;
             const itemId = String(f("id") ?? item?.slug ?? name);
-            const canonicalUrl = `${routeUrl.split("?")[0]}#${key}:${itemId}`;
+            const canonicalUrl = `${routeUrl.split("?")[0]}#${key}:${section ? `${section}:` : ""}${itemId}`;
             const fetchedAt = nowIso();
             const lines = [`${API_LIST_LABELS[key]}: ${name}`];
+            if (sectionName && sectionName.toLowerCase() !== name.toLowerCase())
+              lines.push(`Section: ${sectionName}`);
             const desc = String(f("description") ?? "").trim(); if (desc) lines.push(`Description: ${desc}`);
             // Mapped scalar facts (property location/bedrooms/size/status,
             // fee amount, flat building, …) — price/stock stay snapshot-only.
@@ -708,6 +838,23 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
               const v = f(field);
               if (v !== undefined && v !== null && v !== "" && typeof v !== "object")
                 lines.push(`${field}: ${v}`);
+            }
+            if (key === "botPublicAll") {
+              // Unmapped scalars (phone, address, admission dates, …) and
+              // one level of nested scalars (contact.phone) are facts.
+              for (const [k, v] of Object.entries(item)) {
+                if (lines.length >= 40) break;
+                if (["name", "title", "description", "id", "slug", "url", "image"].includes(k)) continue;
+                if (/price|stock/i.test(k)) continue;
+                if (v === null || v === undefined || v === "") continue;
+                if (typeof v !== "object") { if (!lines.some((l) => l === `${k}: ${v}`)) lines.push(`${k}: ${v}`); }
+                else if (Array.isArray(v) && v.every((x) => typeof x !== "object"))
+                  lines.push(`${k}: ${v.join(", ")}`);
+                else if (!Array.isArray(v))
+                  for (const [k2, v2] of Object.entries(v as Record<string, unknown>))
+                    if (v2 !== null && v2 !== undefined && v2 !== "" && typeof v2 !== "object"
+                        && !/price|stock/i.test(k2)) lines.push(`${k}.${k2}: ${v2}`);
+              }
             }
             const cat = f("category"); const catName = typeof cat === "object" ? cat?.name : cat;
             if (catName && key === "productList") lines.push(`Category: ${catName}`);
@@ -721,6 +868,7 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
               sourceUrl: routeUrl, canonicalUrl, sourceDomain: domain,
               routeType: key === "productList" ? "product" : key === "categoryList" ? "category"
                 : API_LIST_LABELS[key].toLowerCase().replace(/\s+/g, "-"), connectorRoute: key,
+              ...(section ? { section } : {}),
               fetchedAt, slug: String(item?.slug || itemId), websiteHash,
               sourceId: String(source.id), runId: String(run.id),
               ...(f("price") !== undefined || f("stock") !== undefined ? {
@@ -744,10 +892,15 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
                 byCanonical.set(canonicalUrl, { id: out.entry.id, metadata: out.entry.metadata });
                 created++;
               }
-            } catch (e: any) { skipped++; errors.push({ url: canonicalUrl, error: `Entry save/index failed: ${String(e?.message || e).slice(0, 300)}` }); }
+            } catch (e: any) {
+              skipped++;
+              pushError({ url: canonicalUrl, routeKey: key, kind: "backend", code: "ENTRY_SAVE_FAILED",
+                error: `${key}: entry save/index failed (${cleanRouteErrorMessage(e, canonicalUrl)}).` });
+            }
           }
         } catch (e: any) {
-          errors.push({ url: routeUrl, error: `Connector route ${key} failed: ${String(e?.message || e).slice(0, 300)}` });
+          const c = classifyRouteThrownError(key, e, routeUrl);
+          pushError({ url: routeUrl, routeKey: key, kind: "backend", ...c });
         }
       }
     }
@@ -762,16 +915,25 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
         if (Date.now() > deadline) break;
         const routeUrl = resolveCustomRouteUrl(route, {}, routesCfg.backendBaseUrl || routesCfg.websiteUrl);
         if (!routeUrl) {
-          errors.push({ url: route.key, error: `Custom route "${route.key}" has no baseUrl to fetch from.` });
+          pushError({ url: route.key, routeKey: route.key, kind: "custom", code: "ROUTE_BASE_URL_MISSING",
+            error: `${route.key}: custom route has no baseUrl to fetch from.` });
           continue;
         }
         try {
           await assertUrlSafe(routeUrl, { resolver: deps.resolver, allowPrivate: deps.allowPrivate });
           const r = await fetcher(routeUrl, { ...fetchOpts, headers: authHeadersFor(routesCfg) });
-          if (r.status !== 200) { errors.push({ url: routeUrl, error: `Custom route ${route.key}: HTTP ${r.status}` }); continue; }
+          if (r.status !== 200) {
+            const c = classifyRouteHttpError(route.key, r.status);
+            pushError({ url: routeUrl, routeKey: route.key, kind: "custom", status: r.status, ...c });
+            continue;
+          }
           let json: any;
           try { json = JSON.parse(r.body); }
-          catch { errors.push({ url: routeUrl, error: `Custom route ${route.key}: response is not JSON, nothing memorised.` }); continue; }
+          catch (e: any) {
+            const c = classifyRouteThrownError(route.key, e, routeUrl);
+            pushError({ url: routeUrl, routeKey: route.key, kind: "custom", ...c });
+            continue;
+          }
           fetched++;
           const fm = route.fieldMapping;
           const list = getPathValue(json, fm.listPath) ?? json?.data ?? json;
@@ -780,7 +942,8 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
             ?? (list && typeof list === "object" ? list : null);
           const items = arr ?? (single && typeof single === "object" ? [single] : []);
           if (!items.length) {
-            errors.push({ url: routeUrl, error: `Custom route ${route.key}: no list or object found at listPath "${fm.listPath}" / itemPath "${fm.itemPath}".` });
+            pushError({ url: routeUrl, routeKey: route.key, kind: "custom", code: "ROUTE_INVALID_RESPONSE",
+              error: `${route.key}: no list or object found at listPath "${fm.listPath}" / itemPath "${fm.itemPath}".` });
             continue;
           }
           const routeHost = (() => { try { return new URL(routeUrl).hostname.toLowerCase(); } catch { return domain; } })();
@@ -846,29 +1009,64 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
                 byCanonical.set(canonicalUrl, { id: out.entry.id, metadata: out.entry.metadata });
                 created++;
               }
-            } catch (e: any) { skipped++; errors.push({ url: canonicalUrl, error: `Entry save/index failed: ${String(e?.message || e).slice(0, 300)}` }); }
+            } catch (e: any) {
+              skipped++;
+              pushError({ url: canonicalUrl, routeKey: route.key, kind: "custom", code: "ENTRY_SAVE_FAILED",
+                error: `${route.key}: entry save/index failed (${cleanRouteErrorMessage(e, canonicalUrl)}).` });
+            }
           }
         } catch (e: any) {
-          errors.push({ url: routeUrl, error: `Custom route ${route.key} failed: ${String(e?.message || e).slice(0, 300)}` });
+          const c = classifyRouteThrownError(route.key, e, routeUrl);
+          pushError({ url: routeUrl, routeKey: route.key, kind: "custom", ...c });
         }
       }
     }
 
     while (queue.length && fetched < maxPages) {
-      if (Date.now() > deadline) { errors.push({ url: startUrl, error: `Run time limit (${limits.maxRunMs}ms) reached; ${queue.length} discovered page(s) not fetched.` }); break; }
+      if (Date.now() > deadline) {
+        pushError({ url: startUrl, kind: "system", code: "RUN_TIME_LIMIT",
+          error: `Run time limit (${limits.maxRunMs}ms) reached; ${queue.length} discovered page(s) not fetched.` });
+        break;
+      }
       const pageUrl = queue.shift()!;
       const u = new URL(pageUrl);
-      if (!robotsAllows(robots, u.pathname)) { skipped++; errors.push({ url: pageUrl, error: "Skipped: disallowed by robots.txt." }); continue; }
+      // Robots-disallowed, missing, blocked or empty website pages are
+      // skipped gracefully (counted in `skipped`) — never error spam.
+      // Only the start page failing, or a server/auth error on a
+      // discovered page, is a classified run error.
+      const isSeededWebsitePage = seededWebsitePages.has(canonicalizeUrl(pageUrl));
+      const isStartPage = canonicalizeUrl(pageUrl) === startUrl;
+      if (!robotsAllows(robots, u.pathname)) { skipped++; continue; }
       let res: FetchResult;
       try {
         await assertUrlSafe(pageUrl, { resolver: deps.resolver, allowPrivate: deps.allowPrivate });
         res = await fetcher(pageUrl, fetchOpts);
-      } catch (e: any) { skipped++; errors.push({ url: pageUrl, error: String(e?.message || e).slice(0, 300) }); continue; }
-      if (res.status !== 200) { skipped++; errors.push({ url: pageUrl, error: `HTTP ${res.status}` }); continue; }
+      } catch (e: any) {
+        skipped++;
+        if (!isSeededWebsitePage) {
+          const c = classifyRouteThrownError(u.pathname, e, pageUrl);
+          pushError({ url: pageUrl, kind: "website", ...c,
+            error: isStartPage ? `Start page: ${cleanRouteErrorMessage(e, pageUrl)}` : c.error });
+        }
+        continue;
+      }
+      if (res.status !== 200) {
+        skipped++;
+        const missing = res.status === 404 || res.status === 410;
+        if (!isSeededWebsitePage && (isStartPage || !missing)) {
+          const c = classifyRouteHttpError(u.pathname, res.status);
+          pushError({ url: pageUrl, kind: "website", status: res.status, ...c,
+            code: missing ? "PAGE_NOT_FOUND" : c.code.replace(/^ROUTE_/, "PAGE_"),
+            error: isStartPage
+              ? `Start page: HTTP ${res.status} — check the website URL.`
+              : `${u.pathname}: HTTP ${res.status}.` });
+        }
+        continue;
+      }
       fetched++;
       const page = extractPage(res.body, res.finalUrl || pageUrl);
       page.links.forEach(enqueue);
-      if (page.text.length < 40 && !page.product?.description) { skipped++; errors.push({ url: pageUrl, error: "Skipped: no readable text extracted." }); continue; }
+      if (page.text.length < 40 && !page.product?.description) { skipped++; continue; }
       const fetchedAt = nowIso();
       const body = buildEntryBody(page, fetchedAt);
       const title = (page.product?.name || page.title || slugOf(page.canonicalUrl)).slice(0, 200);
@@ -909,7 +1107,9 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
           created++;
         }
       } catch (e: any) {
-        skipped++; errors.push({ url: pageUrl, error: `Entry save/index failed: ${String(e?.message || e).slice(0, 300)}` });
+        skipped++;
+        pushError({ url: pageUrl, kind: "website", code: "ENTRY_SAVE_FAILED",
+          error: `${u.pathname}: entry save/index failed (${cleanRouteErrorMessage(e, pageUrl)}).` });
       }
     }
     const failed = fetched === 0;
@@ -931,7 +1131,9 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
     run = await patchRun(run, {
       status: "failed", pagesFetched: fetched, skipped, createdCount: created,
       updatedCount: updated, unchangedCount: unchanged,
-      errors: [...errors, { url: startUrl, error: String(e?.message || e).slice(0, 500) }].slice(0, 100),
+      errors: [...errors, ...(errors.some((x) => x.error.includes(cleanRouteErrorMessage(e, startUrl)))
+        ? [] : [{ url: startUrl, kind: "system" as const, code: "RUN_FAILED",
+            error: cleanRouteErrorMessage(e, startUrl) }])].slice(0, 100),
       finishedAt: new Date(),
     }).catch(() => run);
     if (e instanceof KbError) throw e;

@@ -1,27 +1,81 @@
 /**
- * Elite Store connector catalog — verified 17 Dec 2026 against the exact
- * Elite Store backend source (store-build/backend/src/app/modules/*\/*.route.ts,
- * mounted under /api in src/app/routes/index.ts). Every entry below is a real
- * route: method + path (relative to the backend ORIGIN, so paths include
- * /api), the auth the source actually applies, and whether the chatbot may
- * use it live, for memory, or both. Admin/secret/callback routes ship
- * enabled:false — the owner may enable a route per client, but test-route
- * still dry-runs anything destructive or disabled (never executes it).
- * Modules the chatbot must never call are listed in DISABLED_MODULES with
- * the reason, instead of pretending they do not exist.
+ * Connector route catalog — one entry per route key the connector accepts.
+ *
+ * Every entry carries:
+ *  - kind: "backend" (JSON API route on backendBaseUrl) or "website"
+ *    (frontend page on websiteUrl — terms/privacy/faq/about/contact/
+ *    sitemap/pagePatterns; never a backend route, never resolved
+ *    against backendBaseUrl);
+ *  - verified: true only when the exact method+path was checked against
+ *    that project's real backend source. Unverified guessed routes ship
+ *    enabled:false with a disabledReason — the owner may enable one per
+ *    client after confirming it exists, but no preset enables a guess;
+ *  - presets: the connector presets this entry belongs to. The catalog
+ *    view is filtered by the client's preset, so e.g. the Elite Store
+ *    catalog is never returned for a school/apartment client.
+ *
+ * Elite Store backend entries were verified 17 Dec 2026 against the exact
+ * Elite Store backend source (mounted under /api; backendBaseUrl is the
+ * ORIGIN, so paths include /api). WebCraft public CMS paths mirror the
+ * verified mirror defaults. The school preset's only verified backend
+ * route is botPublicAll (GET /api/bot/public/all, client-secret header).
+ * Admin/secret/callback routes ship enabled:false; test-route dry-runs
+ * anything destructive or disabled (never executes it). Modules the
+ * chatbot must never call are listed in DISABLED_MODULES with the reason.
  */
-export type RouteAuth = "public" | "customer" | "admin" | "secret";
+export type RouteAuth = "public" | "customer" | "admin" | "secret" | "client-secret";
 export type RouteUsage = "live" | "memory" | "both";
 export type RouteMethod = "GET" | "POST" | "PATCH" | "DELETE";
+export type RouteKind = "backend" | "website";
+
+/** Connector preset names + accepted aliases. Canonical names are stored;
+ *  aliases (ecommerce/elite, generic, knowledge, …) normalise onto them
+ *  on save/apply/test so either spelling round-trips to one preset. */
+export const CONNECTOR_PRESETS = [
+  "elite-store", "school", "apartment", "webcraft", "real-estate",
+  "generic-rest", "knowledge-only", "custom",
+] as const;
+export type ConnectorPreset = (typeof CONNECTOR_PRESETS)[number];
+export const CONNECTOR_PRESET_ALIASES: Record<string, ConnectorPreset> = {
+  elite: "elite-store", ecommerce: "elite-store", "e-commerce": "elite-store",
+  generic: "generic-rest", knowledge: "knowledge-only",
+  realestate: "real-estate", property: "real-estate", properties: "real-estate",
+  "webcraft-agency": "webcraft", agency: "webcraft",
+  education: "school", housing: "apartment",
+};
+/** Canonical preset for a name/alias, or null when unknown. */
+export function normaliseConnectorPreset(raw: unknown): ConnectorPreset | null {
+  const t = String(raw || "").trim().toLowerCase().replace(/[\s_]+/g, "-");
+  if (!t) return null;
+  if ((CONNECTOR_PRESETS as readonly string[]).includes(t)) return t as ConnectorPreset;
+  return CONNECTOR_PRESET_ALIASES[t] || null;
+}
+
+export const UNVERIFIED_ROUTE_REASON =
+  "Unverified guessed route — disabled by default. Enable only after confirming this exact route exists on the client's backend.";
+export const UNVERIFIED_PAGE_REASON =
+  "Website page path not verified for this client — disabled by default. Enable after confirming the page exists on websiteUrl; a missing page is skipped, not an error.";
+/** Header the school backend expects the connector auth secret in. */
+export const SCHOOL_CLIENT_SECRET_HEADER = "x-chatbot-client-secret";
+/** Frontend page keys: website kind, resolved on websiteUrl only. */
+export const WEBSITE_PAGE_KEYS = [
+  "delivery", "policy", "faq", "about", "contact", "terms", "privacy", "sitemap",
+] as const;
 
 export interface CatalogEntry {
   key: string;
   module: string;
+  kind: RouteKind;
+  /** Presets this entry belongs to; the catalog view filters on this. */
+  presets: ConnectorPreset[];
   method: RouteMethod;
   path: string;
   auth: RouteAuth;
+  /** Exact header name for secret/client-secret auth, when fixed. */
+  authHeaderName?: string;
   usage: RouteUsage;
-  /** Default enabled flag for a fresh preset; per-client flag is preserved. */
+  /** Default enabled flag for a fresh preset; per-client flag is preserved.
+   *  Only verified routes are ever enabled by default. */
   enabled: boolean;
   purpose: string;
   fieldMappingHints: Record<string, string>;
@@ -41,7 +95,8 @@ const O = { id: "id", orderNumber: "orderNumber", status: "status", total: "tota
 type E = [key: string, module: string, method: RouteMethod, path: string, auth: RouteAuth,
   usage: RouteUsage, purpose: string, hints?: Record<string, string>, extra?: Partial<CatalogEntry>];
 const e = ([key, module, method, path, auth, usage, purpose, hints = {}, extra = {}]: E): CatalogEntry => ({
-  key, module, method, path, auth, usage, purpose, fieldMappingHints: hints,
+  key, module, kind: "backend", presets: ["elite-store"], method, path, auth, usage, purpose,
+  fieldMappingHints: hints,
   enabled: auth === "public" || auth === "customer",
   verified: true,
   ...(method !== "GET" ? { destructive: true } : {}),
@@ -50,8 +105,8 @@ const e = ([key, module, method, path, auth, usage, purpose, hints = {}, extra =
 
 export const ELITE_CATALOG: CatalogEntry[] = [
   /* products */
-  e(["productList", "products", "GET", "/api/products", "public", "both", "List/search products (live price/stock from variants)", P]),
-  e(["productDetail", "products", "GET", "/api/products/slug/{slug}", "public", "both", "Product detail by slug", P]),
+  e(["productList", "products", "GET", "/api/products", "public", "both", "List/search products (live price/stock from variants)", P, { presets: ["elite-store", "generic-rest"] }]),
+  e(["productDetail", "products", "GET", "/api/products/slug/{slug}", "public", "both", "Product detail by slug", P, { presets: ["elite-store", "generic-rest"] }]),
   e(["productByPublicId", "products", "GET", "/api/products/publicId/{id}", "public", "live", "Product detail by publicId", P]),
   e(["productById", "products", "GET", "/api/products/productId/{id}", "public", "live", "Product detail by numeric id", P]),
   e(["productOptions", "products", "GET", "/api/products/options", "public", "both", "All product options (size/colour axes)", N]),
@@ -60,7 +115,7 @@ export const ELITE_CATALOG: CatalogEntry[] = [
     { enabled: false, disabledReason: "Source requires vendor/admin auth; enable only with a suitable token." }]),
   /* categories / brands / vendors */
   e(["categoryTree", "categories", "GET", "/api/categories/tree", "public", "both", "Category tree", { ...N, children: "children" }]),
-  e(["categoryList", "categories", "GET", "/api/categories", "public", "both", "Category list", N]),
+  e(["categoryList", "categories", "GET", "/api/categories", "public", "both", "Category list", N, { presets: ["elite-store", "generic-rest"] }]),
   e(["categoryBySlug", "categories", "GET", "/api/categories/slug/{slug}", "public", "both", "Category by slug", N]),
   e(["categoryById", "categories", "GET", "/api/categories/categoryId/{id}", "public", "live", "Category by id", N]),
   e(["brandFeatured", "brands", "GET", "/api/brands/featured", "public", "both", "Featured brands", { ...N, logo: "logo" }]),
@@ -73,7 +128,7 @@ export const ELITE_CATALOG: CatalogEntry[] = [
   e(["flashSaleActive", "flash-sales", "GET", "/api/flash-sales/active", "public", "live", "Currently active flash sale (live prices)", { id: "publicId", name: "title", slug: "slug", endsAt: "endsAt" }]),
   e(["flashSaleList", "flash-sales", "GET", "/api/flash-sales", "public", "both", "Flash sale list", { id: "publicId", name: "title", slug: "slug" }]),
   e(["flashSaleBySlug", "flash-sales", "GET", "/api/flash-sales/{slug}", "public", "live", "Flash sale by slug", { id: "publicId", name: "title", slug: "slug" }]),
-  e(["productSearch", "search", "GET", "/api/search?q={query}", "public", "live", "Unified search (q, types, limit)", P]),
+  e(["productSearch", "search", "GET", "/api/search?q={query}", "public", "live", "Unified search (q, types, limit)", P, { presets: ["elite-store", "generic-rest"] }]),
   e(["searchTrending", "search-insights", "GET", "/api/search-insights/trending", "public", "both", "Trending search terms", { name: "term", count: "count" }]),
   /* coupons */
   e(["couponEligibility", "coupons", "GET", "/api/coupons/coupon-eligibility/{couponCode}", "customer", "live", "Check a coupon for the signed-in customer", { code: "code", discount: "discountValue" }]),
@@ -102,7 +157,7 @@ export const ELITE_CATALOG: CatalogEntry[] = [
     { enabled: false, disabledReason: "Admin-only manual order creation; never a chatbot default." }]),
   e(["myOrders", "orders", "GET", "/api/orders/my-orders", "customer", "live", "Customer order list", O]),
   e(["myOrderDetail", "orders", "GET", "/api/orders/my-orders/{id}", "customer", "live", "Customer order detail", O]),
-  e(["orderTrack", "orders", "GET", "/api/orders/my-orders/track/{orderNumber}", "customer", "live", "Track own order by order number", O]),
+  e(["orderTrack", "orders", "GET", "/api/orders/my-orders/track/{orderNumber}", "customer", "live", "Track own order by order number", O, { presets: ["elite-store", "generic-rest"] }]),
   e(["orderCancel", "orders", "PATCH", "/api/orders/my-orders/{id}/cancel", "customer", "live", "Cancel own order", O]),
   e(["orderPublicStats", "orders", "GET", "/api/orders/public-stats", "public", "both", "Public storefront aggregate stats", { orders: "totalOrders", customers: "totalCustomers" }]),
   e(["guestCheckout", "guest-checkout", "POST", "/api/guest-checkout/place", "public", "live", "Place a guest order (no account)", O]),
@@ -147,31 +202,50 @@ export const ELITE_CATALOG: CatalogEntry[] = [
   e(["siteBanners", "banners", "GET", "/api/site-banners", "public", "memory", "Public site banners", { title: "title", image: "imageUrl" }]),
   e(["designLayout", "designs", "GET", "/api/designs/layout", "public", "memory", "Public design layout for a zone", {}]),
   e(["designSite", "designs", "GET", "/api/designs/site", "public", "memory", "Site-wide card designs", {}]),
-  /* website pages (websiteUrl, not backend API — not source-verified) */
-  ...(["delivery", "policy", "faq", "about", "contact", "terms", "privacy", "sitemap"] as const).map((key): CatalogEntry => ({
-    key, module: "pages", method: "GET",
+  /* Website pages — kind "website", resolved on websiteUrl ONLY, never
+   * backend routes. Paths are conventions, not source-verified for any
+   * client, so they ship disabled; enabling one whose page is missing
+   * is a graceful skip during memory fetch, not an error. */
+  ...(WEBSITE_PAGE_KEYS).map((key): CatalogEntry => ({
+    key, module: "pages", kind: "website",
+    presets: key === "delivery" || key === "policy"
+      ? ["elite-store", "generic-rest"]
+      : ["elite-store", "school", "apartment", "webcraft", "real-estate", "generic-rest", "custom"],
+    method: "GET",
     path: key === "sitemap" ? "/sitemap.xml" : key === "policy" ? "/return-policy" : `/${key}`,
-    auth: "public", usage: "memory", enabled: true,
-    purpose: `Website ${key} page on websiteUrl (owner-editable path)`,
-    fieldMappingHints: {}, verified: false,
+    auth: "public", usage: "memory", enabled: false,
+    purpose: `Website ${key} page on websiteUrl (owner-editable path, not a backend route)`,
+    fieldMappingHints: {}, verified: false, disabledReason: UNVERIFIED_PAGE_REASON,
   })),
 ];
 
 /* ── project presets (school / apartment / webcraft / real-estate) ──────
- * Starting-point route maps the owner edits per client — NOT source-
- * verified against a specific client's backend (verified:false), except
- * the WebCraft public paths, which mirror the verified mirror defaults
- * (Mirror/mirror.settings MIRROR_DEFAULTS, hanging off /api). Paths carry
- * /api and backendBaseUrl is the ORIGIN, same convention as elite-store.
- * Personal routes (dues, maintenance) are customer-auth and are never
- * used as public live facts / memory sources. */
-const p = ([key, module, method, path, auth, usage, purpose, hints = {}, extra = {}]: E): CatalogEntry => ({
-  key, module, method, path, auth, usage, purpose, fieldMappingHints: hints,
-  enabled: auth === "public" || auth === "customer",
-  verified: false,
-  ...(method !== "GET" ? { destructive: true } : {}),
-  ...extra,
-});
+ * Only two project backend surfaces are source-verified: the WebCraft
+ * public CMS paths (verified mirror defaults, hanging off /api) and the
+ * school botPublicAll route. Every other project path below is a guess
+ * about a client's backend shape, so it ships verified:false +
+ * enabled:false with UNVERIFIED_ROUTE_REASON and no preset enables it —
+ * the owner enables a route per client only after confirming it exists.
+ * Paths carry /api and backendBaseUrl is the ORIGIN, same convention as
+ * elite-store. Personal routes (dues, maintenance) are customer-auth and
+ * are never used as public live facts / memory sources. */
+const MODULE_PRESETS: Record<string, ConnectorPreset[]> = {
+  "real-estate": ["real-estate"], school: ["school"], notices: ["school", "apartment"],
+  apartment: ["apartment"], webcraft: ["webcraft"], "site-settings": ["webcraft"],
+};
+const p = ([key, module, method, path, auth, usage, purpose, hints = {}, extra = {}]: E): CatalogEntry => {
+  const verified = extra.verified === true;
+  return {
+    key, module, kind: "backend", presets: MODULE_PRESETS[module] || [],
+    method, path, auth, usage, purpose, fieldMappingHints: hints,
+    // Verified-only-enabled: a guess never starts enabled, whatever its auth.
+    enabled: verified && (auth === "public" || auth === "customer" || auth === "client-secret"),
+    verified,
+    ...(verified ? {} : { disabledReason: UNVERIFIED_ROUTE_REASON }),
+    ...(method !== "GET" ? { destructive: true } : {}),
+    ...extra,
+  };
+};
 const PROP = { id: "id", title: "title", name: "title", slug: "slug", description: "description",
   price: "price", location: "location", area: "area", bedrooms: "bedrooms", bathrooms: "bathrooms",
   size: "size", status: "status", image: "image", url: "url" };
@@ -182,7 +256,14 @@ export const PROJECT_CATALOG: CatalogEntry[] = [
   p(["propertySearch", "real-estate", "GET", "/api/properties?search={query}", "public", "live", "Search properties by keyword/area", PROP]),
   p(["areaList", "real-estate", "GET", "/api/areas", "public", "both", "Areas/locations with properties", { id: "id", name: "name", slug: "slug", count: "propertyCount" }]),
   p(["visitBooking", "real-estate", "POST", "/api/properties/{id}/visit-booking", "public", "live", "Book a property visit (lead-confirmed; test-route dry-runs it)", { id: "id", status: "status" }]),
-  /* school */
+  /* school — botPublicAll is the ONLY verified school backend route;
+   * the guessed paths below stay in the catalog disabled/unverified so
+   * an owner who confirms one exists can enable it deliberately, but
+   * the school preset never includes or enables them. */
+  p(["botPublicAll", "school", "GET", "/api/bot/public/all", "client-secret", "both",
+    "All public school information for the chatbot (admission, classes, notices, fees, routine, transport, contact — as the school backend publishes it). Auth: connector auth secret in the x-chatbot-client-secret header.",
+    { id: "id", name: "name", title: "title", description: "description", className: "className", amount: "amount", date: "date", status: "status", url: "url", image: "image" },
+    { verified: true, authHeaderName: SCHOOL_CLIENT_SECRET_HEADER }]),
   p(["admissionInfo", "school", "GET", "/api/admissions", "public", "both", "Admission information, dates and requirements", { id: "id", title: "title", name: "title", description: "description", date: "date", status: "status" }]),
   p(["classList", "school", "GET", "/api/classes", "public", "both", "Classes/sections offered", { id: "id", name: "name", title: "name", className: "name", description: "description" }]),
   p(["noticeList", "notices", "GET", "/api/notices", "public", "both", "Latest notices (school / apartment)", { id: "id", title: "title", name: "title", description: "description", date: "date", url: "url" }]),
@@ -209,31 +290,30 @@ export const PROJECT_CATALOG: CatalogEntry[] = [
 export const CONNECTOR_CATALOG: CatalogEntry[] = [...ELITE_CATALOG, ...PROJECT_CATALOG];
 export const catalogByKey = new Map(CONNECTOR_CATALOG.map((c) => [c.key, c]));
 
-/** Connector preset names + accepted aliases. Canonical names are stored;
- *  aliases (ecommerce/elite, generic, knowledge, …) normalise onto them
- *  on save/apply/test so either spelling round-trips to one preset. */
-export const CONNECTOR_PRESETS = [
-  "elite-store", "school", "apartment", "webcraft", "real-estate",
-  "generic-rest", "knowledge-only", "custom",
-] as const;
-export type ConnectorPreset = (typeof CONNECTOR_PRESETS)[number];
-export const CONNECTOR_PRESET_ALIASES: Record<string, ConnectorPreset> = {
-  elite: "elite-store", ecommerce: "elite-store", "e-commerce": "elite-store",
-  generic: "generic-rest", knowledge: "knowledge-only",
-  realestate: "real-estate", property: "real-estate", properties: "real-estate",
-  "webcraft-agency": "webcraft", agency: "webcraft",
-  education: "school", housing: "apartment",
+/** pagePatterns is a website-kind hint list, not a backend route: it is
+ *  exposed in the catalog view as its own website entry (separate from
+ *  backend routes) but is not a ROUTE_KEY — patterns are stored in the
+ *  top-level pagePatterns array and only ever resolved on websiteUrl. */
+export const PAGE_PATTERNS_ENTRY: CatalogEntry = {
+  key: "pagePatterns", module: "pages", kind: "website",
+  presets: ["elite-store", "school", "apartment", "webcraft", "real-estate", "generic-rest", "custom"],
+  method: "GET", path: "/pages/{slug}", auth: "public", usage: "memory", enabled: false,
+  purpose: "Website page URL patterns on websiteUrl (classification/discovery hints, not a backend route; a missing concrete page is skipped, not an error)",
+  fieldMappingHints: {}, verified: false, disabledReason: UNVERIFIED_PAGE_REASON,
 };
-/** Canonical preset for a name/alias, or null when unknown. */
-export function normaliseConnectorPreset(raw: unknown): ConnectorPreset | null {
-  const t = String(raw || "").trim().toLowerCase().replace(/[\s_]+/g, "-");
-  if (!t) return null;
-  if ((CONNECTOR_PRESETS as readonly string[]).includes(t)) return t as ConnectorPreset;
-  return CONNECTOR_PRESET_ALIASES[t] || null;
+
+/** Catalog for one preset: only entries whose presets list includes it
+ *  (plus the website pagePatterns entry). A non-elite client therefore
+ *  never receives the Elite Store catalog, and vice versa. */
+export function catalogForPreset(presetIn: ConnectorPreset | string): CatalogEntry[] {
+  const preset = normaliseConnectorPreset(presetIn) ?? "custom";
+  const entries = CONNECTOR_CATALOG.filter((c) => c.presets.includes(preset));
+  if (PAGE_PATTERNS_ENTRY.presets.includes(preset)) entries.push(PAGE_PATTERNS_ENTRY);
+  return entries;
 }
 
 /** Modules present in Elite Store that the chatbot must never call. */
-export const DISABLED_MODULES: { module: string; enabled: false; verified: true; reason: string }[] = [
+export const DISABLED_MODULES: { module: string; kind: "backend"; presets: ConnectorPreset[]; enabled: false; verified: true; reason: string }[] = [
   ["auth", "Login/password/OAuth endpoints — customer identity is the store's, never handled by the chatbot."],
   ["users", "User administration and profiles — personal data, admin/customer-account surface."],
   ["vendors-admin", "Vendor verify/ban/commission admin actions."],
@@ -250,7 +330,7 @@ export const DISABLED_MODULES: { module: string; enabled: false; verified: true;
   ["homepage-admin", "Homepage builder admin — public sections read stays enabled."],
   ["banner-admin", "Banner admin — public banners read stays enabled."],
   ["payment-callbacks", "Gateway success/fail/IPN callbacks — gateway-to-store only, never chatbot-called."],
-].map(([module, reason]) => ({ module, enabled: false as const, verified: true as const, reason }));
+].map(([module, reason]) => ({ module, kind: "backend" as const, presets: ["elite-store"] as ConnectorPreset[], enabled: false as const, verified: true as const, reason }));
 
 /** Elite field mapping: price/stock live on the default variant, not the product. */
 export const ELITE_FIELD_MAPPING = {

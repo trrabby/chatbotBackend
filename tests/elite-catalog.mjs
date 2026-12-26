@@ -42,7 +42,10 @@ const byKey = Object.fromEntries(ELITE_CATALOG.map((c) => [c.key, c]));
 /* catalog shape + exact source paths */
 ok(ELITE_CATALOG.length >= 75, `catalog size ${ELITE_CATALOG.length}`);
 ok(ELITE_CATALOG.every((c) => c.key && c.module && c.method && c.path && c.auth && c.usage && c.purpose && c.fieldMappingHints && typeof c.enabled === "boolean"), "every entry has key/module/method/path/auth/usage/enabled/purpose/hints");
-ok(ELITE_CATALOG.filter((c) => c.module !== "pages").every((c) => c.verified === true && c.path.startsWith("/api/")), "API entries verified:true, paths include /api");
+ok(ELITE_CATALOG.filter((c) => c.kind === "backend").every((c) => c.verified === true && c.path.startsWith("/api/") && c.presets.includes("elite-store")), "backend entries verified:true, kind backend, presets include elite-store, paths include /api");
+ok(ELITE_CATALOG.filter((c) => c.kind === "website").every((c) => c.verified === false && c.enabled === false && c.disabledReason && !c.path.startsWith("/api/")), "website pages kind website, unverified+disabled with reason, never /api paths");
+ok(ELITE_CATALOG.every((c) => (c.kind === "backend" || c.kind === "website") && Array.isArray(c.presets) && c.presets.length && typeof c.verified === "boolean"), "every entry has kind + presets list + verified bool");
+ok(ELITE_CATALOG.filter((c) => !c.verified).every((c) => c.enabled === false && c.disabledReason), "unverified entries never enabled by default");
 const exact = {
   productList: "GET /api/products", productDetail: "GET /api/products/slug/{slug}",
   productByPublicId: "GET /api/products/publicId/{id}", productOptionsById: "GET /api/products/{id}/options",
@@ -78,7 +81,13 @@ ok(applied.backendBaseUrl === ORIGIN, "elite backendBaseUrl is origin (/api stri
 ok(applied.routes.productList.path === "/api/products" && applied.routes.cartClear.method === "DELETE" && applied.routes.orderCancel.method === "PATCH", "preset exact routes incl PATCH/DELETE");
 ok(applied.fieldMapping.fields.price === "variants.0.price" && applied.fieldMapping.fields.stock === "variants.0.stock" && applied.fieldMapping.fields.id === "publicId", "Elite variant field mapping");
 const view = cfg.connectorRoutesView(applied);
-ok(Array.isArray(view.catalog) && view.catalog.length === CONNECTOR_CATALOG.length && view.catalog.length > ELITE_CATALOG.length && view.disabledModules.length === 16, "view includes elite+project catalog + disabledModules");
+ok(Array.isArray(view.catalog) && view.catalog.length === ELITE_CATALOG.length + 1
+  && view.catalog.every((c) => c.presets.includes("elite-store"))
+  && !view.catalog.some((c) => ["botPublicAll", "propertyList", "classList", "serviceList"].includes(c.key))
+  && view.disabledModules.length === 16, "elite view catalog = elite entries + pagePatterns only (no project catalog)");
+ok(view.backendCatalog.every((c) => c.kind === "backend") && view.websiteCatalog.every((c) => c.kind === "website")
+  && view.websiteCatalog.map((c) => c.key).join(",") === "delivery,policy,faq,about,contact,terms,privacy,sitemap,pagePatterns",
+  "view splits backendCatalog/websiteCatalog; pages+pagePatterns are website kind");
 ok(view.catalog.find((c) => c.key === "productList").defined === true, "catalog view marks defined routes");
 
 /* enabled flag preserved across save without explicit flag */
