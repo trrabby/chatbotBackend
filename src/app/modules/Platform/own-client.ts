@@ -36,7 +36,7 @@ import { MIRROR_SETTING_DEFS } from "../Mirror/mirror.settings";
 
 const db = prisma as any;
 export const OWN_CLIENT_KEY = (): string =>
-  String(process.env.CHATBOT_OWN_CLIENT_KEY || "webcraft-chatbot").trim() || "webcraft-chatbot";
+  String(process.env.CHATBOT_OWN_CLIENT_KEY || process.env.OWN_CLIENT_KEY || "webcraft-chatbot").trim() || "webcraft-chatbot";
 export const OWN_CLIENT_DOMAINS = (): string[] => {
   const extra = String(process.env.CHATBOT_OWN_CLIENT_DOMAINS || "")
     .split(",").map(normaliseDomain).filter(Boolean);

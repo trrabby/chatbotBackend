@@ -14,7 +14,14 @@ const checkShown = async (res: Response): Promise<boolean> => {
 };
 const parse = (req: Request, res: Response) => {
   const v = sendMessageSchema.safeParse(req.body);
-  if (!v.success) { res.status(400).json({ success: false, message: v.error.issues[0]?.message || "Invalid body" }); return null; } return v.data;
+  if (!v.success) { res.status(400).json({ success: false, message: v.error.issues[0]?.message || "Invalid body" }); return null; }
+  // Lead-summary source page: explicit widget pageUrl wins; otherwise
+  // the Referer (the embedding page) or Origin header. Sanitised
+  // (query/hash stripped) where the summary is built.
+  const pageUrl = v.data.pageUrl
+    || String(req.headers.referer || req.headers.referrer || req.headers.origin || "").slice(0, 500)
+    || undefined;
+  return { ...v.data, pageUrl };
 };
 /** V5.4: the client's monthly message cap (licence feature `chatbotMonthlyMessages`, pushed by WebCraft). Over the cap the chat
  *  answers politely with a normal reply (HTTP 200) instead of an error, so the widget shows it like any other message. */

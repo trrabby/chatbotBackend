@@ -2,6 +2,10 @@ import { prisma } from "../../../shared/prisma";
 import { mergeLeadFields, normalisePhone } from "./leads";
 import { notifyLeadEmail } from "../Email/email.service";
 import { notifyLeadPush } from "../Push/push.sender";
+import {
+  attemptWebcraftLeadJob, buildWebcraftLeadSummary, enqueueWebcraftLeadForward,
+  isOwnClientKey, mergeLeadSummaryNote, type LeadForwardContext,
+} from "./webcraft-lead-forward";
 /**
  * V4 leads — permanent, per-shop (clientKey) records of customers who
  * chose to share their details after a value-first offer.
@@ -14,12 +18,16 @@ import { notifyLeadPush } from "../Push/push.sender";
 export interface Lead {
   id: string; clientKey: string; name: string; phone: string; email: string;
   address?: string; channel: "web" | "messenger" | "whatsapp"; source?: string; productInterest?: string;
-  optIn: boolean; status: string; linkedOrderRef?: string; createdAt: Date; updatedAt: Date;
+  optIn: boolean; status: string; linkedOrderRef?: string; note?: string;
+  createdAt: Date; updatedAt: Date;
 }
 export interface LeadInput {
   name?: string; phone?: string; email?: string; address?: string;
   channel: "web" | "messenger" | "whatsapp"; source?: string; productInterest?: string;
   optIn?: boolean; status?: string; linkedOrderRef?: string;
+  /** Conversation context for the lead summary (portal note; and, for
+   *  the platform's own client only, the WebCraft contact forward). */
+  context?: LeadForwardContext;
 }
 export const leadsMemory: Lead[] = [];
 let seq = 0;
@@ -34,11 +42,30 @@ const toLead = (r: any): Lead => ({
   id: String(r.id), clientKey: String(r.clientKey), name: String(r.name || ""), phone: String(r.phone || ""), email: String(r.email || ""),
   address: r.address || undefined, channel: r.channel === "messenger" ? "messenger" : r.channel === "whatsapp" ? "whatsapp" : "web", source: r.source || undefined,
   productInterest: r.productInterest || undefined, optIn: r.optIn !== false, status: String(r.status || "NEW"),
-  linkedOrderRef: r.linkedOrderRef || undefined, createdAt: new Date(r.createdAt), updatedAt: new Date(r.updatedAt || r.createdAt),
+  linkedOrderRef: r.linkedOrderRef || undefined, note: r.note || undefined,
+  createdAt: new Date(r.createdAt), updatedAt: new Date(r.updatedAt || r.createdAt),
 });
 /* ── pending value-first asks (per chat session) ─────────────────────── */
-export interface PendingLeadAsk { productInterest?: string; channel: "web" | "messenger"; source?: string }
+export interface PendingLeadAsk { productInterest?: string; channel: "web" | "messenger"; source?: string;
+  /** Contact already captured (phone-only save): a later email-only
+   *  message merges into the same lead instead of creating a second. */
+  name?: string; phone?: string; email?: string }
 const leadAsks = new Map<string, PendingLeadAsk>();
+
+/**
+ * After a lead row is saved: (1) own-client leads are enqueued for
+ * forwarding to the WebCraft contact endpoint (durable BackgroundJob,
+ * awaited — fast DB work) and the send attempt fires in the background
+ * so a slow endpoint never delays the chat reply; other clients are
+ * never forwarded. (2) The summary note was already merged into the
+ * lead row by upsertLead when context was supplied.
+ */
+async function forwardOwnLead(lead: Lead, context?: LeadForwardContext): Promise<void> {
+  if (!isOwnClientKey(lead.clientKey)) return;
+  const enqueued = await enqueueWebcraftLeadForward(lead, context || {}).catch(() => null);
+  if (enqueued?.status === "queued" && enqueued.jobId)
+    void attemptWebcraftLeadJob(enqueued.jobId).catch(() => null);
+}
 
 export const LeadsService = {
   setPendingLeadAsk(key: string, ask: PendingLeadAsk): void { leadAsks.set(key, ask); },
@@ -65,16 +92,34 @@ export const LeadsService = {
       ] } });
       if (existing && samePerson(existing, base)) {
         const merged = mergeLeadFields(toLead(existing), base);
+        // Portal note: refresh the [chatbot-summary] block (staff text
+        // outside the markers is preserved) when context was supplied.
+        const note = input.context
+          ? mergeLeadSummaryNote(existing.note, buildWebcraftLeadSummary(
+              { ...merged, id: String(existing.id) }, input.context))
+          : existing.note;
         const row = await (prisma as any).lead.update({ where: { id: existing.id }, data: {
           name: merged.name, phone: merged.phone, email: merged.email, address: merged.address, channel: merged.channel,
-          source: merged.source, productInterest: merged.productInterest, optIn: merged.optIn, status: merged.status, linkedOrderRef: merged.linkedOrderRef } });
-        return toLead(row);
+          source: merged.source, productInterest: merged.productInterest, optIn: merged.optIn, status: merged.status, linkedOrderRef: merged.linkedOrderRef,
+          ...(input.context ? { note } : {}) } });
+        const lead = toLead(row);
+        // Own client: a new email/name/phone unblocks or re-arms the
+        // durable forward job; unchanged contact never duplicates.
+        await forwardOwnLead(lead, input.context);
+        return lead;
       }
+      const note = input.context
+        ? mergeLeadSummaryNote(null, buildWebcraftLeadSummary(
+            { ...base, id: "" }, input.context))
+        : undefined;
       const row = await (prisma as any).lead.create({ data: { clientKey, name: base.name, phone: base.phone, email: base.email, address: base.address,
-        channel: base.channel, source: base.source, productInterest: base.productInterest, optIn: base.optIn, status: base.status, linkedOrderRef: base.linkedOrderRef } });
+        channel: base.channel, source: base.source, productInterest: base.productInterest, optIn: base.optIn, status: base.status, linkedOrderRef: base.linkedOrderRef,
+        ...(note ? { note } : {}) } });
       void notifyLeadEmail({ clientKey, lead: { ...base } }).catch(() => null); // new lead only
       void notifyLeadPush({ clientKey, leadId: String(row.id), name: base.name, phone: base.phone, productInterest: base.productInterest }).catch(() => null);
-      return toLead(row);
+      const lead = toLead(row);
+      await forwardOwnLead(lead, input.context);
+      return lead;
     } catch {
       if (memIdx < 0) {
         void notifyLeadEmail({ clientKey, lead: { ...base } }).catch(() => null);

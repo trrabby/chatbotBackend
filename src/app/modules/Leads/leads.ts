@@ -41,7 +41,7 @@ export function parseLeadDetails(text: string): LeadDetails {
     return out;
   }
   const name = rest
-    .replace(/\b(i want to (take|buy|get|order) (it|this|that)|want to (take|buy) it|kinte chai|nite chai|my name is|my name it|i am|i'm|this is|call me|mobile number|phone number|whatsapp number|contact number|name|naam|mobile|phone|whatsapp|contact|number|email|mail)\b/gi, " ")
+    .replace(/\b(i want to (take|buy|get|order) (it|this|that)|want to (take|buy) it|kinte chai|nite chai|my name is|my name it|my email is|my phone is|my number is|my whatsapp is|email is|phone is|number is|amar email|amar phone|amar number|here is|i am|i'm|this is|call me|mobile number|phone number|whatsapp number|contact number|name|naam|mobile|phone|whatsapp|contact|number|email|mail|is)\b/gi, " ")
     .replace(/[,:;]/g, " ")
     .replace(/\s+/g, " ")
     .trim();

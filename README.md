@@ -623,6 +623,31 @@ answering visitors about WebCraft — as an **admin-only** client with
   `<script src="https://chatbotapi.webcraft.com.bd/embed/widget.js" data-chatbot-key="webcraft-chatbot" data-api-url="https://chatbotapi.webcraft.com.bd/api" async></script>`
   (or `NEXT_PUBLIC_CHATBOT_KEY=webcraft-chatbot`).
 
+- **Own-client leads also forward to WebCraft** (26 Dec 2026, no licence
+  keys): a lead captured by `webcraft-chatbot` is saved in the portal
+  inbox as usual AND forwarded to `POST https://api.webcraft.com.bd/api/contact`
+  (`WEBCRAFT_LEAD_API_URL` overrides) as
+  `{name,email,phone,projectType,message,utmSource:"chatbot",landingPage}` —
+  `projectType` is the interest (product/package asked about) and
+  `message` is a proper summary: interest, contact name/phone/email,
+  language, source page/domain/channel, cautiously inferred intent +
+  urgency, and the recent sanitised conversation turns (phone/email/
+  secrets redacted inside turns). The same summary (short form) is stored
+  on the portal lead's note in a `[chatbot-summary]` block; staff note
+  text outside the block is preserved. The endpoint needs a valid email
+  + name ≥ 2 chars, so a phone-only lead is **never sent with an invented
+  email** — it waits in the durable `background_jobs` queue
+  (type `webcraft.lead.forward`, one job per lead, status/error in the
+  job payload) and sends when a later update brings email + name.
+  Failures retry with backoff (1m/5m/15m/1h/6h, max 5 attempts) via the
+  retry processor (`WEBCRAFT_LEAD_FORWARD_INTERVAL_SEC`, default 60);
+  success marks the job done, and a lead update re-forwards only when
+  the contact info changed — never a duplicate. **Other clients' leads
+  never forward.** Forwarding is on in production by default
+  (`WEBCRAFT_LEAD_FORWARD_ENABLED=true/false` forces it; setting
+  `WEBCRAFT_LEAD_API_URL` also enables it) and off in dev/tests so real
+  leads never post by accident.
+
 Every **other** client still requires a licence key at create — the wizard
 is unchanged; admin-only is not a wizard mode.
 
@@ -1815,6 +1840,10 @@ failures:
 | `CHATBOT_OWN_CLIENT_KEY` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `webcraft-chatbot` | Stable public clientID of the platform's own chatbot; change only before first seed. |
 | `CHATBOT_OWN_CLIENT_DOMAINS` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `(blank)` | Extra own-client domains; chatbot.webcraft.com.bd + localhost always included. |
 | `CHATBOT_OWN_CLIENT_SEED` | Optional | Chatbot server .env (fallback; Settings primary) | Operator | — | Public | `true` | false disables own-client startup seed (owner seed endpoint still works). |
+| `WEBCRAFT_LEAD_API_URL` | Optional | Chatbot server .env | Operator | — | Public | `(blank)` | Own-client lead forward target; blank = https://api.webcraft.com.bd/api/contact. Setting it also enables forwarding outside production. |
+| `WEBCRAFT_LEAD_FORWARD_ENABLED` | Optional | Chatbot server .env | Operator | — | Public | `(blank)` | true/false forces own-client lead forwarding; blank = on in production, off in dev/tests. |
+| `WEBCRAFT_LEAD_FORWARD_INTERVAL_SEC` | Optional | Chatbot server .env | Operator | — | Public | `60` | Retry-processor interval for queued lead forwards; 0 = off. |
+| `WEBCRAFT_LEAD_TIMEOUT_MS` | Optional | Chatbot server .env | Operator | — | Public | `10000` | Lead-forward request timeout. |
 
 ## Security rules
 

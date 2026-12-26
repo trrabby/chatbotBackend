@@ -37,8 +37,8 @@
  *   hasMore — sends the structured "see_more" action for the NEXT page
  *   of the same list. The server no longer attaches "You may also like"
  *   recommendations by default, so that block simply stops appearing.
- * - WhatsApp-style REPLY-TO (quote): hover a message (desktop) for its
- *   ↩ button, or swipe right / long-press it (mobile) to reply to that
+ * - WhatsApp-style REPLY-TO (quote): swipe right (mouse/touch/pen) or
+ *   long-press a message to reply to that
  *   exact message; the quote shows above the input (✕ cancels), rides
  *   with the send as `replyTo`, and renders inside the sent bubble — the
  *   server injects it into the AI's context for that turn.
@@ -451,9 +451,9 @@ const WIDGET_CSS = `
 .cb-scrollrow::-webkit-scrollbar { display: none; }
 .cb-body::-webkit-scrollbar { width: 5px; }
 .cb-body::-webkit-scrollbar-thumb { background: #d1d5db; border-radius: 99px; }
-/* V5.2: WhatsApp-style reply affordance — the ↩ button floats over the
-   message, visible on hover (desktop); on touch screens it stays faintly
-   visible (swipe-right / long-press on the message also starts a reply). */
+/* WhatsApp-style reply affordance — swipe-right / long-press only.
+   No visible reply button/icon sits on any answer (owner, 26 Dec);
+   the reply disc below reveals only while swiping. */
 .cb-msgwrap { position: relative; touch-action: pan-y; }
 .cb-swipebubble { position: relative; z-index: 1; will-change: transform; }
 .cb-swipebubble.dragging { transition: none !important; user-select: none; -webkit-user-select: none; }
@@ -466,9 +466,6 @@ const WIDGET_CSS = `
 .cb-swipeicon.armed { background: #dc0050; color: #fff; box-shadow: 0 6px 16px rgba(220,0,80,.38); }
 @keyframes cbQuoteIn { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .cb-quotebar { animation: cbQuoteIn .24s cubic-bezier(.2,1.25,.32,1); }
-.cb-replybtn { opacity: 0; transition: opacity .15s ease; }
-.cb-msgwrap:hover .cb-replybtn, .cb-replybtn:focus-visible { opacity: 1; }
-@media (hover: none) { .cb-replybtn { opacity: .5; } }
 /* Orbit/preset round — classy orbit launcher (WebCraft mobile orbit style):
    plum/pink core disc, tilted orbit ring, small scatter discs riding it.
    Fixed inside the viewport with safe-area insets so it never clips on
@@ -560,6 +557,19 @@ const WIDGET_CSS = `
   -webkit-text-fill-color: #6b7280; }
 .cb-input:focus { border-color: #dc0050 !important;
   box-shadow: 0 0 0 3px rgba(220,0,80,.16); }
+/* Composer scrollbar: NO bar while the textarea grows through its
+   first 5 lines. Only when content passes 5 lines and the box itself
+   starts scrolling (.composer-scrollable, set by the auto-height
+   effect) does a very thin 4px bar appear. overflow-y stays auto, so
+   wheel/touch scrolling works either way — only the bar is gated. */
+.cb-input { scrollbar-width: none; -ms-overflow-style: none; }
+.cb-input::-webkit-scrollbar { width: 0; height: 0; }
+.cb-input.composer-scrollable { scrollbar-width: thin;
+  scrollbar-color: rgba(220,0,80,.45) transparent; }
+.cb-input.composer-scrollable::-webkit-scrollbar { width: 4px; }
+.cb-input.composer-scrollable::-webkit-scrollbar-thumb {
+  background: rgba(220,0,80,.45); border-radius: 99px; }
+.cb-input.composer-scrollable::-webkit-scrollbar-track { background: transparent; }
 .cb-reference { font-size: 11.5px; color: #6b7280; margin: 6px 0 0 38px; line-height: 1.5; }
 .cb-reference a { color: #dc0050; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .cb-rich { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -572,6 +582,43 @@ const WIDGET_CSS = `
   align-items: center; justify-content: center; font-size: 12px; font-weight: 900; color: #fff;
   background: linear-gradient(140deg,#5c092f,#dc0050); box-shadow: 0 4px 12px rgba(92,9,47,.28); }
 .cb-turnavatar.user { background: linear-gradient(140deg,#374151,#111827); }
+button.cb-turnavatar { border: none; padding: 0; cursor: pointer; font-family: inherit; }
+button.cb-headavatar { border: none; padding: 0; cursor: pointer; }
+/* Avatar profile modal (bot summary / your name+bio, modal only). */
+.cb-profileoverlay { position: absolute; inset: 0; z-index: 20; display: flex;
+  align-items: center; justify-content: center; padding: 18px;
+  background: rgba(24,11,20,.45); backdrop-filter: blur(3px); }
+.cb-profilecard { position: relative; width: 100%; max-width: 300px; background: #fff;
+  border-radius: 18px; padding: 22px 18px 18px; text-align: center; color: #1f2937;
+  box-shadow: 0 24px 60px rgba(0,0,0,.35); animation: cbPanelIn .22s ease-out; }
+.cb-profileavatar { width: 64px; height: 64px; margin: 0 auto 10px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; font-size: 26px;
+  font-weight: 900; color: #fff; background: linear-gradient(140deg,#5c092f,#dc0050);
+  box-shadow: 0 10px 24px rgba(92,9,47,.35); }
+.cb-profileavatar.user { background: linear-gradient(140deg,#374151,#111827); }
+.cb-profilename { font-size: 17px; font-weight: 800; color: #111827; line-height: 1.3;
+  overflow-wrap: anywhere; }
+.cb-profilebio { font-size: 13px; line-height: 1.55; color: #4b5563; margin-top: 6px;
+  white-space: pre-wrap; overflow-wrap: anywhere; }
+.cb-profileclose { position: absolute; top: 8px; right: 8px; width: 28px; height: 28px;
+  border-radius: 50%; border: 1px solid #e5e7eb; background: #fff; color: #374151;
+  cursor: pointer; font-size: 14px; line-height: 1; padding: 0; }
+.cb-profilepen { position: absolute; top: 8px; left: 8px; width: 28px; height: 28px;
+  border-radius: 50%; border: 1px solid #f3c2d4; background: #fdf2f7; color: #dc0050;
+  cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
+.cb-profilefield { display: block; text-align: left; font-size: 11.5px; font-weight: 700;
+  color: #6b7280; margin-top: 10px; }
+.cb-profilefield input, .cb-profilefield textarea { width: 100%; box-sizing: border-box;
+  margin-top: 4px; border: 1px solid #d8dee7; border-radius: 10px; padding: 8px 10px;
+  font-size: 14px; background: #fff; color: #111; outline: none; resize: none; }
+.cb-profilefield input:focus, .cb-profilefield textarea:focus { border-color: #dc0050;
+  box-shadow: 0 0 0 3px rgba(220,0,80,.16); }
+.cb-profilemeta { font-size: 11px; color: #9ca3af; margin-top: 6px; text-align: right; }
+.cb-profileerr { font-size: 12px; color: #b91c1c; margin-top: 6px; }
+.cb-profilebtns { display: flex; gap: 8px; justify-content: center; margin-top: 14px; }
+.cb-profilebtns button { border-radius: 999px; padding: 7px 18px; font-size: 13px;
+  font-weight: 700; cursor: pointer; border: 1px solid #d8dee7; background: #fff; color: #374151; }
+.cb-profilebtns button.primary { border: none; color: #fff; background: #dc0050; }
 /* Header/footer keep the earlier Galada heading style; only the
    conversation body uses Nunito + Noto Sans Bengali. */
 .cb-chrome, .cb-chrome button, .cb-chrome a {
@@ -595,14 +642,14 @@ const s: Record<string, React.CSSProperties> = {
   // V5.2: taller window (660px desktop, was 560) — capped by the viewport
   // so small screens keep the full-screen-ish behaviour (panel bottom is
   // 88px, so 100dvh - 108px also leaves a 20px top margin).
-  panel: { position: "fixed", right: 20, bottom: 88, zIndex: 9999, width: 380, maxWidth: "calc(100vw - 32px)", height: 660, maxHeight: "calc(100dvh - 108px)", display: "flex", flexDirection: "column", background: "#fff", borderRadius: 20, boxShadow: "0 24px 60px rgba(0,0,0,.30), 0 4px 16px rgba(0,0,0,.12)", overflow: "hidden", fontFamily: "'Nunito', 'Noto Sans Bengali', system-ui, -apple-system, 'Segoe UI', sans-serif", lineHeight: 1.6, transformOrigin: "bottom right" },
+  panel: { position: "fixed", right: 20, bottom: 88, zIndex: 9999, width: 380, maxWidth: "calc(100vw - 32px)", height: 660, maxHeight: "calc(100dvh - 108px)", display: "flex", flexDirection: "column", background: "#fff", borderRadius: 20, boxShadow: "0 24px 60px rgba(0,0,0,.30), 0 4px 16px rgba(0,0,0,.12)", overflow: "hidden", overscrollBehavior: "contain", fontFamily: "'Nunito', 'Noto Sans Bengali', system-ui, -apple-system, 'Segoe UI', sans-serif", lineHeight: 1.6, transformOrigin: "bottom right" },
   header: { color: "#fff", padding: "14px 16px", display: "flex", alignItems: "center", gap: 10, fontFamily: "'Galada', 'Noto Sans Bengali', 'Nunito', sans-serif" },
   avatar: { width: 38, height: 38, borderRadius: "50%", background: "rgba(255,255,255,.18)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 19, flexShrink: 0 },
   headerTitle: { fontFamily: "'Galada', 'Noto Sans Bengali', 'Nunito', sans-serif", fontWeight: 400, fontSize: 19, lineHeight: 1.2 },
   headerSub: { fontFamily: "'Galada', 'Noto Sans Bengali', 'Nunito', sans-serif", fontSize: 13, opacity: 0.92, display: "flex", alignItems: "center", gap: 5, marginTop: 1 },
   dot: { width: 7, height: 7, borderRadius: "50%", background: "#4ade80", display: "inline-block" },
   closeBtn: { marginLeft: "auto", background: "rgba(255,255,255,.15)", border: "none", color: "#fff", width: 28, height: 28, borderRadius: "50%", cursor: "pointer", fontSize: 15, lineHeight: 1, flexShrink: 0 },
-  body: { flex: 1, overflowY: "auto", padding: "14px 12px", display: "flex", flexDirection: "column", gap: 10, background: "linear-gradient(180deg,#f8fafc,#f1f5f9)" },
+  body: { flex: 1, overflowY: "auto", overscrollBehavior: "contain", padding: "14px 12px", display: "flex", flexDirection: "column", gap: 10, background: "linear-gradient(180deg,#f8fafc,#f1f5f9)" },
   user: { alignSelf: "flex-end", color: "#fff", padding: "10px 14px", borderRadius: "18px 18px 4px 18px", maxWidth: "85%", whiteSpace: "pre-wrap", fontSize: 13.5, lineHeight: 1.45, boxShadow: "0 2px 8px rgba(0,0,0,.12)" },
   bot: { alignSelf: "flex-start", background: "#fff", border: "1px solid #e8edf2", padding: "10px 14px", borderRadius: "18px 18px 18px 4px", maxWidth: "88%", whiteSpace: "pre-wrap", fontSize: 13.5, lineHeight: 1.5, color: "#1f2937", boxShadow: "0 2px 8px rgba(0,0,0,.05)" },
   card: { display: "flex", gap: 10, background: "#fff", border: "1px solid #e8edf2", borderRadius: 14, padding: 10, marginTop: 6, alignItems: "center", boxShadow: "0 2px 8px rgba(0,0,0,.05)" },
@@ -610,8 +657,6 @@ const s: Record<string, React.CSSProperties> = {
   compare: { textDecoration: "line-through", color: "#9ca3af", fontWeight: 400, fontSize: 12, marginLeft: 6 },
   badgeIn: { fontSize: 10.5, fontWeight: 600, color: "#15803d", background: "#dcfce7", borderRadius: 999, padding: "1px 7px", marginLeft: 6 },
   badgeOut: { fontSize: 10.5, fontWeight: 600, color: "#b91c1c", background: "#fee2e2", borderRadius: 999, padding: "1px 7px", marginLeft: 6 },
-  // V5.2: the ↩ reply button floating over a message (hover on desktop).
-  replyBtn: { position: "absolute", top: -8, width: 24, height: 24, borderRadius: "50%", border: "1px solid #d8dee7", background: "#fff", color: "#4b5563", fontSize: 12, lineHeight: 1, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 2px 6px rgba(0,0,0,.15)", zIndex: 2, padding: 0 },
   // V5.2: the quoted snippet rendered inside a sent user bubble.
   quoteInBubble: { borderLeft: "3px solid rgba(255,255,255,.75)", background: "rgba(0,0,0,.14)", borderRadius: 6, padding: "5px 8px", marginBottom: 6, fontSize: 12, lineHeight: 1.35, opacity: 0.95, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "100%" },
   quoteInBubbleBot: { borderLeft: "3px solid #c3ccd8", background: "#f1f5f9", borderRadius: 6, padding: "5px 8px", marginBottom: 6, fontSize: 12, lineHeight: 1.35, color: "#4b5563", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "100%" },
@@ -638,7 +683,7 @@ const s: Record<string, React.CSSProperties> = {
   mirrorDemo: { display: "inline-block", marginTop: 8, border: "1px solid #d8dee7", background: "#fff", color: "#374151", borderRadius: 999, padding: "5px 12px", fontSize: 11.5, fontWeight: 600, textDecoration: "none" },
   checkout: { alignSelf: "flex-start", marginTop: 8, color: "#fff", borderRadius: 999, padding: "8px 16px", fontSize: 13, fontWeight: 600, textDecoration: "none", boxShadow: "0 4px 12px rgba(0,0,0,.18)" },
   inputRow: { display: "flex", gap: 6, padding: "8px 10px 10px", borderTop: "1px solid #edf0f4", background: "#fff", alignItems: "flex-end", flexShrink: 0 },
-  // Enter = line break (send is the button). Auto-height to 5 lines,
+  // Enter = send, Shift+Enter = line break. Auto-height to 5 lines,
   // then the textarea scrolls. 16px: iOS Safari zooms below that.
   input: { flex: "1 1 90px", border: "1px solid #d8dee7", borderRadius: 20, padding: "9px 14px", fontSize: 16, lineHeight: 1.4, outline: "none", minWidth: 0, background: "#fff", color: "#111", caretColor: "#111", colorScheme: "light", resize: "none", boxSizing: "border-box", maxHeight: 132, overflowY: "auto", fontFamily: "inherit" },
   iconBtn: { background: "#eef2f7", border: "1px solid #cfd6df", color: "#1f2937", width: 38, height: 38, borderRadius: "50%", cursor: "pointer", fontSize: 16, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: 0 },
@@ -741,6 +786,51 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   const [expandedCards, setExpandedCards] = useState<Record<number, boolean>>({});
   const [dismissedLead, setDismissedLead] = useState<Record<number, boolean>>({});
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const fabRef = useRef<HTMLButtonElement>(null);
+  /* True only once the composer content passes 5 lines and the box
+     scrolls — gates the very thin scrollbar (hidden before that). */
+  const [inputScrollable, setInputScrollable] = useState(false);
+  /* Avatar profile modal: bot avatar -> bot/WebCraft summary (this
+     client's title/greeting); user avatar -> your name+bio, edited
+     with the pen, kept in localStorage, shown ONLY in this modal. */
+  const [profileModal, setProfileModal] = useState<null | "bot" | "user">(null);
+  const [profile, setProfile] = useState<{ name: string; bio: string }>({ name: "", bio: "" });
+  const [profileEditing, setProfileEditing] = useState(false);
+  const [draftName, setDraftName] = useState("");
+  const [draftBio, setDraftBio] = useState("");
+  const [profileErr, setProfileErr] = useState("");
+  const profileKey = `chatbot_user_profile:${clientKey}`;
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(profileKey);
+      if (raw) { const j = JSON.parse(raw);
+        setProfile({ name: String(j?.name || ""), bio: String(j?.bio || "") }); }
+    } catch { /* storage unavailable: modal still works in memory */ }
+  }, [profileKey]);
+  const wordCount = (v: string) => (v.trim() ? v.trim().split(/\s+/).length : 0);
+  const openProfile = (who: "bot" | "user") => {
+    setProfileEditing(false); setProfileErr("");
+    setDraftName(profile.name); setDraftBio(profile.bio);
+    setProfileModal(who);
+  };
+  const saveProfile = () => {
+    const name = draftName.trim().slice(0, 60), bio = draftBio.trim();
+    if (wordCount(name) + wordCount(bio) > 20) {
+      setProfileErr(t3("Name + bio together can be at most 20 words.",
+        "নাম ও বায়ো মিলিয়ে সর্বোচ্চ ২০ শব্দ।",
+        "Naam o bio miliye sorbochcho 20 shobdo."));
+      return;
+    }
+    setProfile({ name, bio }); setProfileEditing(false); setProfileErr("");
+    try { localStorage.setItem(profileKey, JSON.stringify({ name, bio })); } catch { /* noop */ }
+  };
+  useEffect(() => {
+    if (!profileModal) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setProfileModal(null); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [profileModal]);
   // V5.3: the VISUAL viewport (shrinks when the on-screen keyboard opens). On phones the panel fills it, so the input
   // row — and the attach button in it — is always pinned above the keyboard instead of being squeezed out.
   const [vp, setVp] = useState({ w: 1024, h: 800, top: 0 });
@@ -850,11 +940,16 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   useEffect(() => { try { if (text) localStorage.setItem(draftKey, text); else localStorage.removeItem(draftKey); } catch { /* storage unavailable */ } }, [text, draftKey]);
   const clearDraft = () => { try { localStorage.removeItem(draftKey); } catch { /* ignore */ } };
   // Composer auto-height: grows with lines to 5, then scrolls inside.
+  // Height is border-box, so add the border back: scrollHeight alone
+  // left the box 2px short and it "scrolled" (bar showing) even on
+  // one line. The thin scrollbar appears only past the 5-line cap.
   useEffect(() => {
     const el = inputRef.current; if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
-  }, [text, renderPanel, listening]);
+    const needed = el.scrollHeight + (el.offsetHeight - el.clientHeight);
+    el.style.height = `${Math.min(needed, 132)}px`;
+    setInputScrollable(needed > 132.5);
+  }, [text, renderPanel, listening, vp.w]);
 
   // Orbit launcher unread: a reply that finishes while the panel is
   // closed badges the disc; opening clears it. Typing pulses via busy.
@@ -876,6 +971,38 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       setRenderPanel(true); setClosing(false); setOpen(true);
     }
   };
+
+  /* Open panel locks the HOST page: wheel/touch scroll the chat, never
+     the site behind it; a click/tap outside panel+launcher closes.
+     Previous html/body overflow (+ body padding compensating the
+     vanished host scrollbar, so the page does not jump sideways) is
+     restored exactly on close and on unmount. */
+  useEffect(() => {
+    if (!open) return;
+    const html = document.documentElement, body = document.body;
+    const prev = { htmlOverflow: html.style.overflow,
+      bodyOverflow: body.style.overflow, bodyPaddingRight: body.style.paddingRight };
+    const barWidth = window.innerWidth - html.clientWidth;
+    html.style.overflow = "hidden";
+    body.style.overflow = "hidden";
+    if (barWidth > 0) {
+      const cur = parseFloat(getComputedStyle(body).paddingRight) || 0;
+      body.style.paddingRight = `${cur + barWidth}px`;
+    }
+    const onPointerDown = (e: PointerEvent) => {
+      const t = e.target as Node | null;
+      if (!t || panelRef.current?.contains(t) || fabRef.current?.contains(t)) return;
+      togglePanel();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      html.style.overflow = prev.htmlOverflow;
+      body.style.overflow = prev.bodyOverflow;
+      body.style.paddingRight = prev.bodyPaddingRight;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   /* Correction round: every reply path (stream meta/done, fallback,
      shopping action, photo, history) runs the same display guards and
@@ -1118,7 +1245,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   // V5.2: reply-to gestures — swipe RIGHT on a message (mostly
   // horizontal, so vertical scrolling never triggers it) or LONG-PRESS
   // it (550ms without moving) starts a quoted reply, WhatsApp-style.
-  // Desktop uses the hover ↩ button rendered over each message.
+  // No per-answer reply button — swipe/long-press is the only path.
   const startReply = (quote: Quote) => {
     if (!quote.content) return;
     setReplyTo(quote);
@@ -1217,9 +1344,6 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
           <button type="button" onClick={() => notifyMe(p)} style={s.notify}>Notify me when back in stock</button>
         ) : null}
       </div>
-      <button type="button" className="cb-replybtn" style={{ ...s.replyBtn, right: -10 }}
-        aria-label={bnChrome ? "এই পণ্যের উত্তরে লিখুন" : "Reply about this product"}
-        title={bnChrome ? "উত্তর দিন" : "Reply"} onClick={() => startReply(quote)}>↩</button>
     </div>
     </div>
     );
@@ -1274,9 +1398,6 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
             rel="noopener noreferrer" style={s.mirrorDemo}>{bn ? "ডেমো দেখুন" : "View demo"}</a> : null}
         </div>
       </article>
-      <button type="button" className="cb-replybtn" style={{ ...s.replyBtn, right: -10 }}
-        aria-label={bn ? "এই প্যাকেজের উত্তরে লিখুন" : "Reply about this package"}
-        title={bn ? "উত্তর দিন" : "Reply"} onClick={() => startReply(quote)}>↩</button>
       </div>
     );
   };
@@ -1284,7 +1405,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   return (
     <>
       <style>{WIDGET_CSS}</style>
-      <button type="button" aria-label={open ? "Close chat" : "Open chat"} aria-expanded={open}
+      <button ref={fabRef} type="button" aria-label={open ? "Close chat" : "Open chat"} aria-expanded={open}
         hidden={isPhone && renderPanel && !closing}
         className={`cb-orbit${busy && !open ? " cb-orbit--typing" : ""}${unread > 0 && !open ? " cb-orbit--unread" : ""}`}
         onClick={togglePanel}>
@@ -1298,7 +1419,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
         {unread > 0 && !open ? <span className="cb-orbit-badge" aria-label={`${unread} unread`}>{unread}</span> : null}
       </button>
       {renderPanel && (
-        <div data-chatbot-widget={WIDGET_VERSION} style={{ ...s.panel, ...(isPhone ? {
+        <div ref={panelRef} data-chatbot-widget={WIDGET_VERSION} style={{ ...s.panel, ...(isPhone ? {
           // V5.5: as large as possible but NOT edge-to-edge — a 10px margin (more where the phone has a notch / home bar),
           // rounded corners and a soft shadow. Sized from the VISUAL viewport so the keyboard never covers the input.
           left: 10, right: 10, bottom: "auto", width: "auto", maxWidth: "none", maxHeight: "none", borderRadius: 18, boxShadow: "0 12px 40px rgba(15,23,42,.28)",
@@ -1306,7 +1427,8 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
           height: `calc(${vp.h}px - max(10px, env(safe-area-inset-top, 0px)) - max(10px, env(safe-area-inset-bottom, 0px)))`,
         } : {}), animation: closing ? "cbPanelOut .23s ease-in forwards" : "cbPanelIn .28s cubic-bezier(.21,1.02,.55,1.01)" }}>
           <div className="cb-chrome" style={{ ...s.header, background: `linear-gradient(135deg, ${effColor}, ${effColor}d9)` }}>
-            <div style={s.avatar}>💬</div>
+            <button type="button" className="cb-headavatar" style={s.avatar}
+              aria-label={effTitle} title={effTitle} onClick={() => openProfile("bot")}>💬</button>
             <div style={{ minWidth: 0 }}>
               <div style={s.headerTitle}>{effTitle}</div>
               <div style={s.headerSub}><span style={s.dot} />{bnChrome ? "অনলাইন · সাধারণত সঙ্গে সঙ্গে উত্তর দেয়" : "Online · typically replies instantly"}</div>
@@ -1318,9 +1440,12 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
             {msgs.map((msg, i) => (
               <div key={i} style={{ display: "flex", flexDirection: "column" }}>
                 <div className={`cb-msgrow ${msg.role}`}>
-                  <span className={`cb-turnavatar ${msg.role}`} aria-label={msg.role === "user" ? (bnChrome ? "আপনি" : "You") : effTitle} title={msg.role === "user" ? (bnChrome ? "আপনি" : "You") : effTitle}>
-                    {msg.role === "user" ? (bnChrome ? "আ" : "You".slice(0, 1)) : (effTitle.trim().slice(0, 1).toUpperCase() || "W")}
-                  </span>
+                  <button type="button" className={`cb-turnavatar ${msg.role}`}
+                    aria-label={msg.role === "user" ? (bnChrome ? "আপনি" : "You") : effTitle}
+                    title={msg.role === "user" ? (bnChrome ? "আপনি" : "You") : effTitle}
+                    onClick={() => openProfile(msg.role === "user" ? "user" : "bot")}>
+                    {msg.role === "user" ? (bnChrome ? "আ" : "Y") : (effTitle.trim().slice(0, 1).toUpperCase() || "W")}
+                  </button>
                 <div className="cb-msgwrap" style={{ maxWidth: "calc(100% - 38px)", minWidth: 0 }}
                   onPointerDown={onSwipePointerDown(msgQuote(msg), `m-${i}`)} onPointerMove={onSwipePointerMove(`m-${i}`)}
                   onPointerUp={() => endSwipe(msgQuote(msg), true)} onPointerCancel={() => endSwipe(msgQuote(msg), false)}>
@@ -1337,11 +1462,6 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                       </span>
                     ) : "…")}
                   </div>
-                  {msg.text ? (
-                    <button type="button" className="cb-replybtn" style={{ ...s.replyBtn, ...(msg.role === "user" ? { left: -10 } : { right: -10 }) }}
-                      aria-label={bnChrome ? "এই মেসেজের উত্তরে লিখুন" : "Reply to this message"} title={bnChrome ? "উত্তর দিন" : "Reply"}
-                      onClick={() => startReply(msgQuote(msg))}>↩</button>
-                  ) : null}
                 </div>
                 </div>
                 {msg.cards?.length ? (() => {
@@ -1470,8 +1590,21 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                 aria-label={t3("Stop and send voice message", "থামিয়ে ভয়েস মেসেজ পাঠান", "Thamiye voice message pathan")}
                 title={t3("Send", "পাঠান", "Pathan")} onClick={finishVoice}><IconSend /></button>
             </>) : (<>
-              <textarea ref={inputRef} className="cb-input" style={s.input} rows={1}
+              <textarea ref={inputRef} style={s.input} rows={1}
+                className={`cb-input${inputScrollable ? " composer-scrollable" : ""}`}
                 disabled={readOnly} value={text} onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  /* Enter sends (same path as the send button, via the
+                     form); Shift+Enter breaks the line. IME composition
+                     Enter (Bengali typing) never sends. */
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    e.currentTarget.form?.requestSubmit();
+                  }
+                }}
+                title={t3("Enter to send · Shift+Enter for a new line",
+                  "Enter চাপলে পাঠাবে · Shift+Enter নতুন লাইন",
+                  "Enter chaple pathabe · Shift+Enter notun line")}
                 aria-label={t3("Message", "বার্তা", "Message")}
                 placeholder={readOnly ? (bnChrome ? "শুধু দেখা যাবে" : "Read only") : t3("Type your message…", "আপনার মেসেজ লিখুন…", "Apnar message likhun…")} />
               <button style={s.iconBtn} type="button"
@@ -1499,6 +1632,62 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                 setVoiceLang(next === "bn" ? "bn-BD" : "en-US");
               }}>{bnChrome ? "EN" : "বাং"}</button>
           </div>
+          {profileModal && (
+            <div className="cb-profileoverlay" role="presentation"
+              onClick={(e) => { if (e.target === e.currentTarget) setProfileModal(null); }}>
+              <div className="cb-profilecard" role="dialog" aria-modal="true"
+                aria-label={profileModal === "bot" ? effTitle : (bnChrome ? "আপনি" : "You")}>
+                <button type="button" className="cb-profileclose"
+                  aria-label={t3("Close", "বন্ধ করুন", "Bondho korun")}
+                  onClick={() => setProfileModal(null)}>×</button>
+                {profileModal === "user" && !profileEditing && (
+                  <button type="button" className="cb-profilepen"
+                    aria-label={t3("Edit name and bio", "নাম ও বায়ো বদলান", "Naam o bio bodlan")}
+                    title={t3("Edit name and bio", "নাম ও বায়ো বদলান", "Naam o bio bodlan")}
+                    onClick={() => { setDraftName(profile.name); setDraftBio(profile.bio); setProfileErr(""); setProfileEditing(true); }}>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></svg>
+                  </button>
+                )}
+                {profileModal === "bot" ? (<>
+                  <div className="cb-profileavatar" style={{ background: `linear-gradient(140deg,#5c092f,${effColor})` }}>
+                    {effTitle.trim().slice(0, 1).toUpperCase() || "W"}</div>
+                  <div className="cb-profilename">{effTitle}</div>
+                  <div className="cb-profilebio">{effGreeting}</div>
+                  <div className="cb-profilebio">{t3(
+                    `I am the ${effTitle} assistant. Ask me about products, services, packages and pricing — I answer from ${effTitle}'s own information, day and night.`,
+                    `আমি ${effTitle}-এর সহকারী। পণ্য, সেবা, প্যাকেজ ও দাম সম্পর্কে জিজ্ঞেস করুন — ${effTitle}-এর নিজের তথ্য থেকে দিনরাত উত্তর দিই।`,
+                    `Ami ${effTitle}-er sohokari. Ponno, seba, package o daam somporke jigges korun — ${effTitle}-er nijer tottho theke dinraat uttor dii.`)}</div>
+                  <div className="cb-profilebio">{t3("Built by WebCraft", "WebCraft-এর তৈরি", "WebCraft-er toiri")} ·{" "}
+                    <a href="https://webcraft.com.bd" target="_blank" rel="noreferrer" style={{ color: "#dc0050", fontWeight: 700 }}>webcraft.com.bd</a></div>
+                </>) : profileEditing ? (<>
+                  <div className="cb-profileavatar user">{bnChrome ? "আ" : "Y"}</div>
+                  <label className="cb-profilefield">{t3("Your name", "আপনার নাম", "Apnar naam")}
+                    <input value={draftName} maxLength={60} autoFocus
+                      placeholder={bnChrome ? "আপনি" : "You"}
+                      onChange={(e) => setDraftName(e.target.value)} /></label>
+                  <label className="cb-profilefield">{t3("Bio", "বায়ো", "Bio")}
+                    <textarea value={draftBio} rows={3}
+                      placeholder={t3("A short line about you…", "নিজের সম্পর্কে ছোট্ট একটি লাইন…", "Nijer somporke chhotto ekti line…")}
+                      onChange={(e) => setDraftBio(e.target.value)} /></label>
+                  <div className="cb-profilemeta">{wordCount(draftName) + wordCount(draftBio)}/20 {t3("words (name + bio)", "শব্দ (নাম + বায়ো)", "shobdo (naam + bio)")}</div>
+                  {profileErr ? <div className="cb-profileerr" role="alert">{profileErr}</div> : null}
+                  <div className="cb-profilebtns">
+                    <button type="button" onClick={() => { setProfileEditing(false); setProfileErr(""); }}>
+                      {t3("Cancel", "বাতিল", "Batil")}</button>
+                    <button type="button" className="primary" onClick={saveProfile}>
+                      {t3("Save", "সংরক্ষণ করুন", "Songrokkhon korun")}</button>
+                  </div>
+                </>) : (<>
+                  <div className="cb-profileavatar user">{bnChrome ? "আ" : "Y"}</div>
+                  <div className="cb-profilename">{profile.name || (bnChrome ? "আপনি" : "You")}</div>
+                  <div className="cb-profilebio">{profile.bio || t3(
+                    "No bio yet — tap the pen to add your name and a short bio.",
+                    "এখনো বায়ো নেই — কলমে চেপে নাম ও ছোট্ট বায়ো যোগ করুন।",
+                    "Ekhono bio nei — kolome chepe naam o chhotto bio jog korun.")}</div>
+                </>)}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </>

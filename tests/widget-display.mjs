@@ -138,9 +138,8 @@ ok(bundle.includes("cb-swipeicon") && bundle.includes("cb-swipebubble")
 ok(src.includes(".cb-msgrow { display: flex; align-items: flex-start")
   && src.includes("margin-top: 2px"), "avatar aligned to message top");
 ok(["cb-cardswipe", "entity: { type: c.type", "productSlug: c.productSlug",
-  "entity: { type: \"product\"", "Reply about this package",
-  "Reply about this product"].every((t) => src.includes(t)),
-  "mirror + product cards swipe with entity quote");
+  "entity: { type: \"product\""].every((t) => src.includes(t)),
+  "mirror + product cards swipe with entity quote (no reply button)");
 ok(bundle.includes("cb-cardswipe"), "bundle carries card swipe");
 ok(!/completely optional|fully optional|সম্পূর্ণ ঐচ্ছিক|sompurno oichhik/i.test(src),
   "lead prompt has no optional wording");
@@ -148,5 +147,45 @@ ok(src.includes("<textarea ref={inputRef}") && src.includes("rows={1}")
   && src.includes("maxHeight: 132") && src.includes('resize: "none"')
   && src.includes("el.scrollHeight"), "composer textarea auto-height 5 lines");
 ok(bundle.includes("cb-input"), "bundle carries textarea composer");
+// composer scrollbar: hidden while growing to 5 lines, very thin past it
+ok(src.includes(".cb-input { scrollbar-width: none; -ms-overflow-style: none; }")
+  && src.includes(".cb-input::-webkit-scrollbar { width: 0; height: 0; }")
+  && src.includes(".cb-input.composer-scrollable { scrollbar-width: thin;")
+  && src.includes(".cb-input.composer-scrollable::-webkit-scrollbar { width: 4px; }")
+  && src.includes("setInputScrollable(needed > 132.5)")
+  && src.includes("el.scrollHeight + (el.offsetHeight - el.clientHeight)"),
+  "composer scrollbar hidden to 5 lines, 4px thin past it");
+ok(bundle.includes("composer-scrollable"), "bundle carries composer scrollbar gate");
+// Enter = send, Shift+Enter = line break (owner reversal, 26 Dec)
+ok(src.includes('e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing')
+  && src.includes("e.currentTarget.form?.requestSubmit()")
+  && src.includes("Enter to send · Shift+Enter for a new line")
+  && !src.includes("send is the button"),
+  "composer Enter sends, Shift+Enter newline, IME-safe");
+ok(bundle.includes("requestSubmit"), "bundle carries Enter-to-send");
+// no visible reply button/icon on any answer; swipe gesture/animation stays
+ok(!src.includes("cb-replybtn") && !src.includes("↩")
+  && src.includes("cb-swipeicon") && src.includes("onSwipePointerDown"),
+  "no per-answer reply button, swipe-to-reply remains");
+ok(!bundle.includes("cb-replybtn"), "bundle has no reply button");
+// open panel: host scroll locked, click outside closes, restored on close/unmount
+ok(src.includes('html.style.overflow = "hidden"')
+  && src.includes('body.style.overflow = "hidden"')
+  && src.includes("html.style.overflow = prev.htmlOverflow")
+  && src.includes("body.style.paddingRight = prev.bodyPaddingRight")
+  && src.includes('document.addEventListener("pointerdown", onPointerDown, true)')
+  && src.includes("panelRef.current?.contains(t) || fabRef.current?.contains(t)")
+  && src.includes('overscrollBehavior: "contain"'),
+  "host scroll lock + outside-click close + exact restore");
+ok(bundle.includes("pointerdown"), "bundle carries scroll lock/outside close");
+// avatar profile modal: bot summary client-aware; user name+bio pen/localStorage/20 words
+ok(src.includes("cb-profileoverlay") && src.includes("openProfile(msg.role")
+  && src.includes('openProfile("bot")')
+  && src.includes("chatbot_user_profile:${clientKey}")
+  && src.includes("wordCount(name) + wordCount(bio) > 20")
+  && src.includes("cb-profilepen") && src.includes("Built by WebCraft")
+  && src.includes('bnChrome ? "আপনি" : "You"'),
+  "avatar modal bot summary + user pen/name/bio/localStorage/20-word cap");
+ok(bundle.includes("cb-profileoverlay"), "bundle carries avatar modal");
 
 console.log(`widget-display: ${n} pass, 0 fail`);

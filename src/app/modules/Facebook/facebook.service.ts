@@ -401,6 +401,7 @@ export const FacebookService = {
         productInterest: flow.product?.name,
         ...(orderRef ? { linkedOrderRef: orderRef } : {}),
         optIn: true,
+        context: { interest: flow.product?.name, channel: "messenger", source: "messenger_order" },
       } as any);
     } catch { /* a lead-write failure must not lose the customer's answer */ }
 

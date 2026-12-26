@@ -363,6 +363,21 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   Also seeded idempotently at startup. Chat: `POST /api/chat/message` with
   `x-chatbot-client-key: webcraft-chatbot` from `chatbot.webcraft.com.bd`
   or localhost; other origins 403 `DOMAIN_NOT_ALLOWED`.
+- Own-client lead forwarding (26 Dec 2026, no licence keys, no new
+  route): leads captured for `webcraft-chatbot` only are also POSTed to
+  `https://api.webcraft.com.bd/api/contact` (`WEBCRAFT_LEAD_API_URL`
+  override) as `{name,email,phone,projectType,message,utmSource:"chatbot",landingPage}`
+  (projectType = interest; message = summary with interest, contact,
+  language, source page/domain/channel, inferred intent/urgency, recent
+  sanitised turns). Phone-only/no-valid-email/short-name leads wait in
+  `background_jobs` (type `webcraft.lead.forward`, dedupe per lead,
+  status/error in payload, never a fake email) and send on a later
+  email+name update; failures retry with backoff via the scheduler
+  (`WEBCRAFT_LEAD_FORWARD_INTERVAL_SEC`); done jobs re-forward only on
+  changed contact info. Other clients never forward. Portal lead `note`
+  carries the short summary in a `[chatbot-summary]` block (staff text
+  preserved). Chat input accepts optional `pageUrl` (≤500) as the lead
+  source page; otherwise Referer/Origin is used, query/hash stripped.
 
 ## Orbit launcher + preset lines (17 Dec 2026, no licence keys)
 - Widget 6.4.0 (Phase 7: duplicate script/mount guards, data-language/data-show attrs, language sent with chat/photo, history restore, photo-reply parity; 6.3.0 Phase 3: preset tap re-resolves urlTemplate against public-config clientUrls, scheme guard; 6.2.0 mirror cards[] rendering (safe URLs, React text) + orbit launcher (`cb-orbit` plum/pink disc, ring + scatter

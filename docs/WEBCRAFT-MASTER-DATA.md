@@ -249,9 +249,9 @@ A: Contact WebCraft at webcraft.com.bd/contact, or leave your name, phone and em
 
 `seedKey: contact-lead`
 
-Want Elite Store, School Management, Apartment Owner OS, the chatbot, or custom software for your business — or need a person from WebCraft? Contact WebCraft through the website: webcraft.com.bd/contact. Or leave your name, phone and email right here in the chat and the team will contact you. Leaving your details is completely optional and never blocks the chat — we can keep chatting either way.
+Want Elite Store, School Management, Apartment Owner OS, the chatbot, or custom software for your business — or need a person from WebCraft? Contact WebCraft through the website: webcraft.com.bd/contact. Or leave your name, phone and email right here in the chat and the team will contact you.
 
-বাংলা: আপনার ব্যবসার জন্য WebCraft-এর কোনো পণ্য চাইলে webcraft.com.bd/contact-এ যোগাযোগ করুন, অথবা এখানেই নাম, ফোন ও ইমেইল রেখে যান — টিম আপনার সঙ্গে যোগাযোগ করবে। তথ্য দেওয়া সম্পূর্ণ ঐচ্ছিক।
+বাংলা: আপনার ব্যবসার জন্য WebCraft-এর কোনো পণ্য চাইলে webcraft.com.bd/contact-এ যোগাযোগ করুন, অথবা এখানেই নাম, ফোন ও ইমেইল রেখে যান — টিম আপনার সঙ্গে যোগাযোগ করবে।
 
 ## Unknowns — owner to fill (not invented in the seed)
 

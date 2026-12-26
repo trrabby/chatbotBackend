@@ -23,11 +23,13 @@ with sync_playwright() as p:
         pg.add_init_script("window.webkitSpeechRecognition = function(){ this.start=()=>{}; };"); pg.route("http://chat.test/**", route)
         pg.set_content('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0"><div id="root"></div></body></html>')
         pg.add_script_tag(path="bundle.js"); pg.wait_for_selector("button[aria-label='Open chat']"); pg.click("button[aria-label='Open chat']"); pg.wait_for_timeout(450)
-        pg.fill("form input:not([type=file])", "hello"); pg.press("form input:not([type=file])", "Enter"); pg.wait_for_timeout(900)
-        # start a quoted reply (the bar that costs extra height)
-        pg.evaluate("(() => { const b = document.querySelector('.cb-replybtn'); if (b) b.click(); })()"); pg.wait_for_timeout(250)
+        pg.fill("form textarea", "hello"); pg.press("form textarea", "Enter"); pg.wait_for_timeout(900)
+        # start a quoted reply by swiping the answer right (no reply button exists)
+        box = pg.locator(".cb-msgwrap").last.bounding_box()
+        pg.mouse.move(box["x"] + 30, box["y"] + box["height"] / 2); pg.mouse.down()
+        pg.mouse.move(box["x"] + 110, box["y"] + box["height"] / 2, steps=12); pg.mouse.up(); pg.wait_for_timeout(350)
         info = pg.evaluate("""(() => { const vh = window.innerHeight; const f = document.querySelector('form'); const clip = document.querySelector('[aria-label=\"Search by picture\"]'); const r = clip ? clip.getBoundingClientRect() : null;
-          return { vh, vw: window.innerWidth, clip: r ? { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), w: Math.round(r.width), h: Math.round(r.height) } : null, formBottom: Math.round(f.getBoundingClientRect().bottom), inputW: Math.round(document.querySelector('form input:not([type=file])').getBoundingClientRect().width) }; })()""")
+          return { vh, vw: window.innerWidth, clip: r ? { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), w: Math.round(r.width), h: Math.round(r.height) } : null, formBottom: Math.round(f.getBoundingClientRect().bottom), inputW: Math.round(document.querySelector('form textarea').getBoundingClientRect().width) }; })()""")
         c = info["clip"]; ok = bool(c) and c["top"] >= 0 and c["bottom"] <= info["vh"] and c["left"] >= 0 and c["left"] + c["w"] <= info["vw"] and c["w"] >= 32
         out.append(f"{label:24s} {w}x{h}: attach {'VISIBLE' if ok else 'NOT VISIBLE'} {c} | form bottom {info['formBottom']} of {info['vh']} | input width {info['inputW']}px")
         pg.screenshot(path=f"sc_{tag}_{w}x{h}.png"); ctx.close()

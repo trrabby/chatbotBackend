@@ -113,6 +113,9 @@ async function confirmOrder(
       source: `${adapter.channel}_order`,
       ...(orderRef ? { linkedOrderRef: orderRef } : {}),
       optIn: true,
+      context: { interest: flow.product?.name,
+        channel: adapter.channel === "whatsapp" ? "whatsapp" : "messenger",
+        source: `${adapter.channel}_order` },
     } as any);
   } catch { /* a lead-write failure must not lose the customer's answer */ }
 

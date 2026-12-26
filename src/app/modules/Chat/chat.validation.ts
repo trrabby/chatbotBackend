@@ -12,6 +12,9 @@ export const sendMessageSchema = z.object({
   language: z.enum(["bn", "en"]).optional(),
   // V4: channel the message arrived on (website widget vs Messenger).
   channel: z.enum(["web", "messenger"]).optional(),
+  // Page the widget is embedded on (lead-summary source page; the
+  // server strips query/hash before storing/forwarding it).
+  pageUrl: z.string().max(500).optional(),
   // V4: structured actions from widget buttons (product-card "Add to cart",
   // coupon apply) — the message text still carries a human-readable label.
   // V4.5: built-in suggestion chips / menu items also send a ROUTE action

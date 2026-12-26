@@ -5,6 +5,7 @@ import { SetupService, formatSetupReport } from "./app/modules/Setup/setup.servi
 import { startMemoryScheduler } from "./app/modules/KnowledgeBase/website.crawl";
 import { ensureOwnClient } from "./app/modules/Platform/own-client";
 import { startMirrorScheduler } from "./app/modules/Mirror/mirror.service";
+import { startWebcraftLeadForwardScheduler } from "./app/modules/Leads/webcraft-lead-forward";
 import { startupSecurityWarnings } from "./shared/durable-state";
 import { refreshRevokedTokens } from "./app/modules/Developer/dev.auth";
 
@@ -28,6 +29,10 @@ app.listen(config.port, () => {
   // Phase 2 mirror poll: sync due mirror-enabled clients (per-client
   // interval; MIRROR_SCHEDULER_INTERVAL_MIN, 0 = off). Best-effort.
   try { startMirrorScheduler(); } catch { /* scheduler is best-effort */ }
+  // Own-client lead forwarding retry processor (durable BackgroundJob
+  // queue -> WebCraft contact endpoint; WEBCRAFT_LEAD_FORWARD_INTERVAL_SEC,
+  // 0 = off). Best-effort; jobs stay queued if a tick fails.
+  try { startWebcraftLeadForwardScheduler(); } catch { /* scheduler is best-effort */ }
   // Platform's own chatbot client (admin-only, no licence key): idempotent
   // seed so chatbot.webcraft.com.bd answers like any client. Best-effort —
   // a DB blip must never stop the server; POST /api/dev/own-client/seed retries.

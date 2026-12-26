@@ -48,6 +48,13 @@ exactly one widget. No service worker is registered on the client origin.
   service provider WebCraft" (webcraft.com.bd); READ_ONLY shows the panel
   with sending disabled; NOTICE_ONLY keeps chat working with a persistent
   notice. `chatbot_show=false` / `show={false}` renders nothing.
+- Composer: Enter sends, Shift+Enter breaks the line. The box grows
+  to 5 lines with no scrollbar; past 5 lines it scrolls inside and a
+  very thin scrollbar appears. Reply to a message by swiping it right
+  (or long-press) — there is no reply button on answers. While the
+  panel is open the host page does not scroll (wheel/touch scroll the
+  chat only); clicking outside the panel closes it and host scrolling
+  is restored exactly as it was.
 - Cards, picture search and history restore behave the same on every
   install path: a returning visitor sees their earlier conversation, and
   picture replies render cards/sources/actions like text replies.

@@ -249,8 +249,8 @@ ok(stores.lead.some((l) => l.clientKey === OWN && /01712345678/.test(l.phone || 
 const sTake = "corr-take";
 d = await chat("Tell me about the chatbot", sTake);
 d = await chat("i want to take it. my name it Towfiq", sTake);
-ok(/Towfiq/.test(d.reply) && /phone number/i.test(d.reply) && /optional/i.test(d.reply),
-  "take it + name captured, phone optional: " + d.reply.slice(0, 220));
+ok(/Towfiq/.test(d.reply) && /phone number/i.test(d.reply) && !/optional/i.test(d.reply),
+  "take it + name captured, phone ask has no optional wording: " + d.reply.slice(0, 220));
 english(d, "take it"); noShop(d, "take it");
 d = await chat("01798765432", sTake);
 ok(/saved/i.test(d.reply), "take-it lead saved on phone");
@@ -259,9 +259,14 @@ ok(stores.lead.some((l) => /01798765432/.test(l.phone || "") && /Towfiq/.test(l.
 const sKinte = "corr-kinte";
 d = await chat("kinte chai", sKinte);
 ok(d.replyScript === "banglish" && !BN_SCRIPT.test(d.reply), "kinte chai: Roman Bangla lead ask: " + d.reply.slice(0, 200));
-ok(/phone number/i.test(d.reply), "kinte chai asks phone optional"); noShop(d, "kinte chai");
+ok(/phone number/i.test(d.reply) && !/optional/i.test(d.reply), "kinte chai asks phone, no optional wording"); noShop(d, "kinte chai");
 d = await chat("amar naam Rahim, 01755555555", sKinte);
 ok(/save/i.test(d.reply), "kinte chai lead saved");
+d = await chat("my email is rahim2@example.com", sKinte);
+ok(/save/i.test(d.reply), "later email-only merges into phone lead: " + d.reply.slice(0, 160));
+ok(stores.lead.filter((l) => /01755555555/.test(l.phone || "")).length === 1
+  && stores.lead.some((l) => /01755555555/.test(l.phone || "") && l.email === "rahim2@example.com" && /Rahim/.test(l.name || "")),
+  "one lead row, phone + later email");
 
 /* 8/9 — sources dedupe/cap, card title/subtitle dedupe */
 d = await chat("What is the pricing of your packages?");

@@ -59,7 +59,7 @@ assert.ok(!widget.includes("menuOpen") && !widget.includes("menuBtn"), "widget: 
 assert.ok(widget.includes("lastActions.length ? lastActions : menuItems"), "widget: options live in the one inline row");
 assert.ok(widget.includes('"see_more"') && widget.includes("See more"), "widget: See more button wired to the structured action");
 assert.ok(widget.includes("hasMore"), "widget: hasMore drives the See more button");
-assert.ok(widget.includes("cb-replybtn"), "widget: hover reply button present");
+assert.ok(!widget.includes("cb-replybtn") && !widget.includes("↩"), "widget: no per-answer reply button/icon (swipe only)");
 assert.ok(widget.includes("onTouchStart") && widget.includes("startReply"), "widget: swipe/long-press reply present");
 assert.ok(widget.includes("replyTo") && widget.includes("Replying to"), "widget: quote bar + replyTo payload present");
 

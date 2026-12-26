@@ -50,7 +50,8 @@
     "test:correction": "node tests/correction-mirror.mjs",
     "test:unanswered-learn": "node tests/unanswered-learn.mjs",
     "test:widget-display": "node tests/widget-display.mjs",
-    "test:correction2": "node tests/correction-round2.mjs"
+    "test:correction2": "node tests/correction-round2.mjs",
+    "test:webcraft-lead-forward": "node tests/webcraft-lead-forward.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",

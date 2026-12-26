@@ -55,7 +55,10 @@ export interface ReplyEntity { type?: string; id?: string | number; slug?: strin
 export interface ReplyQuote { role: "user" | "assistant"; content: string;
   entity?: ReplyEntity }
 export interface ChatInput { sessionId?: string; visitorId?: string; message: string; area?: "inside" | "outside"; subtotal?: number; shopJwt?: string; phone?: string; orderNumber?: string; language?: Lang;
-  /** V4 */ channel?: "web" | "messenger"; action?: { type: "add_to_cart" | "apply_coupon" | "product_details" | "see_more" | "track_shipment" | "track_order" | "offers" | "shipping" | "gift" | "support" | "browse" | "menu" | "about" | "lead"; productId?: string; variantId?: number; quantity?: number; code?: string; presetId?: string;
+  /** V4 */ channel?: "web" | "messenger";
+  /** Page the widget is embedded on (lead-summary source page). */
+  pageUrl?: string;
+  action?: { type: "add_to_cart" | "apply_coupon" | "product_details" | "see_more" | "track_shipment" | "track_order" | "offers" | "shipping" | "gift" | "support" | "browse" | "menu" | "about" | "lead"; productId?: string; variantId?: number; quantity?: number; code?: string; presetId?: string;
   /** V4.3: guest cart items for coupon eligibility (guests have no shop cart). */
   cartItems?: { productId: number; variantId: number; quantity: number }[] };
   /** V5.2: WhatsApp-style quoted reply — the earlier message (the
@@ -417,6 +420,15 @@ export const ChatService = {
       ownerInstructions: resolved?.aiInstructions || "",
       replyTo,
     };
+    // Lead summary context (portal note + own-client WebCraft forward):
+    // recent turns incl. this message, language/script, channel, source
+    // page and the entity in focus. Sanitised/capped in the Leads module.
+    const leadContextFor = (interest?: string, source?: string) => ({
+      interest, source, channel, language: script, intent: String(intent),
+      landingPage: input.pageUrl,
+      conversation: [...mem.history.slice(-7),
+        { role: "user" as const, content: input.message }],
+    });
     // ── ANSWERING PROCESS (owner-locked): informational / problem /
     // product questions run problem → AI core words+queries → saved
     // quick index (memory+product+FAQ) → ALL matched data → AI unified
@@ -505,11 +517,23 @@ export const ChatService = {
         // never generic help. Name may already be in session memory.
         const interest = pendingAskNow?.productInterest || mem.pendingLeadOffer?.interest || mem.lastEntity?.name;
         const name = leadDetails.name || mem.customer?.name;
+        const leadSource = pendingAskNow?.source || mem.pendingLeadOffer?.source || "offer_followup";
         const lead = await LeadsService.upsertLead(clientKey, {
-          name, phone: leadDetails.phone, email: leadDetails.email, channel,
-          source: pendingAskNow?.source || mem.pendingLeadOffer?.source || "offer_followup",
-          productInterest: interest, optIn: true });
-        LeadsService.clearPendingLeadAsk(sessionKey);
+          name: pendingAskNow?.phone && pendingAskNow?.name ? pendingAskNow.name : (name || pendingAskNow?.name),
+          phone: leadDetails.phone || pendingAskNow?.phone,
+          email: leadDetails.email || pendingAskNow?.email, channel,
+          source: leadSource,
+          productInterest: interest, optIn: true,
+          context: leadContextFor(interest, leadSource) });
+        // Phone-only save: keep the ask open (carrying name+phone) so a
+        // later email-only message merges into this lead — the WebCraft
+        // forward stays queued until then. A clear new question still
+        // clears the ask above, so chat is never trapped.
+        if (lead && !lead.email && lead.phone)
+          LeadsService.setPendingLeadAsk(sessionKey, {
+            productInterest: interest, channel, source: leadSource,
+            name: lead.name || name, phone: lead.phone });
+        else LeadsService.clearPendingLeadAsk(sessionKey);
         mem.pendingLeadOffer = undefined;
         if (lead) mem.customer = { name, phone: leadDetails.phone || mem.customer?.phone,
           email: leadDetails.email || mem.customer?.email };
@@ -558,9 +582,14 @@ export const ChatService = {
         if (details.phone || details.email) {
           const lead = await LeadsService.upsertLead(clientKey, {
             name: details.name || mem.customer?.name, phone: details.phone, email: details.email,
-            channel, source: "buy_intent", productInterest: interest, optIn: true });
+            channel, source: "buy_intent", productInterest: interest, optIn: true,
+            context: leadContextFor(interest, "buy_intent") });
           mem.customer = { name: details.name || mem.customer?.name,
             phone: details.phone || mem.customer?.phone, email: details.email || mem.customer?.email };
+          if (lead && !lead.email && lead.phone)
+            LeadsService.setPendingLeadAsk(sessionKey, {
+              productInterest: interest, channel, source: "buy_intent",
+              name: lead.name || details.name, phone: lead.phone });
           reply = lead
             ? txt3(script,
               `Thank you${details.name || mem.customer?.name ? `, ${details.name || mem.customer?.name}` : ""} — saved (${details.phone || details.email}). The team will contact you${interest ? ` about ${interest}` : ""} to confirm the package and next steps. Anything else I can help with?`,
@@ -893,7 +922,11 @@ export const ChatService = {
         } else {
           const details = parseLeadDetails(input.message);
           if (details.phone || details.email) {
-            const lead = await LeadsService.upsertLead(clientKey, { name: details.name || mem.customer?.name, phone: details.phone, email: details.email, channel: ask.channel, source: ask.source, productInterest: ask.productInterest, optIn: true });
+            const lead = await LeadsService.upsertLead(clientKey, { name: ask.phone && ask.name ? ask.name : (details.name || ask.name || mem.customer?.name), phone: details.phone || ask.phone, email: details.email || ask.email, channel: ask.channel, source: ask.source, productInterest: ask.productInterest, optIn: true,
+              context: leadContextFor(ask.productInterest, ask.source) });
+            if (lead && !lead.email && lead.phone)
+              LeadsService.setPendingLeadAsk(sessionKey, { ...ask, name: lead.name, phone: lead.phone });
+            else if (lead) LeadsService.clearPendingLeadAsk(sessionKey);
             LeadsService.clearPendingLeadAsk(sessionKey);
             // V4.8: "I'll let you know the moment it's back" must actually be TRUE — V4.7 only saved a lead for the
             // out-of-stock offer, so no alert ever fired. Subscribe the real stock alert with the same contact.
@@ -1102,7 +1135,8 @@ export const ChatService = {
         const sub = await StockAlertsService.subscribe(clientKey, { productRef: term, productName: term, contact, sessionId: input.sessionId });
         // V4: a stock-alert contact also becomes a lead (same person, one
         // record — LeadsService dedupes by phone/email per shop).
-        if (sub) await LeadsService.upsertLead(clientKey, { phone: contact.includes("@") ? undefined : contact, email: contact.includes("@") ? contact : undefined, channel, source: "stock_alert", productInterest: term, optIn: true }).catch(() => null);
+        if (sub) await LeadsService.upsertLead(clientKey, { name: mem.customer?.name, phone: contact.includes("@") ? undefined : contact, email: contact.includes("@") ? contact : undefined, channel, source: "stock_alert", productInterest: term, optIn: true,
+          context: leadContextFor(term, "stock_alert") }).catch(() => null);
         if (sub) mem.customer = { ...mem.customer, phone: contact.includes("@") ? mem.customer?.phone : contact, email: contact.includes("@") ? contact : mem.customer?.email };
         reply = sub ? txt(lang, `Done — we will let you know at ${contact} when "${term}" is back in stock.`, `হয়ে গেছে — "${term}" স্টকে এলেই ${contact}-এ জানিয়ে দেব।`)
                     : txt(lang, "I could not save that stock alert. Please check the phone number or email and try again.", "স্টক অ্যালার্টটি সেভ করতে পারিনি। ফোন নম্বর বা ইমেইল মিলিয়ে আবার চেষ্টা করুন।");
