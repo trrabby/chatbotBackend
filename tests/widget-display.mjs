@@ -91,11 +91,15 @@ for (const t of ["displaySources(msg.sources", "cardLayout(msg.cards.length",
   "safeSources(data.sources)", "safeSources(j?.data?.sources)",
   "cb-recbar", "cb-recdot", "cb-recwave", "cancelVoice", "finishVoice",
   "cb-langswitch", "cb-scrollnav", "@media (min-width: 768px)",
-  "presetLines.map", "ScrollRow"])
+  "presetLines.map", "ScrollRow", "cb-input",
+  "background: #fff !important; color: #111 !important",
+  ".cb-input::placeholder { color: #6b7280 !important",
+  "-webkit-text-fill-color: #111", "caret-color: #111"])
   ok(src.includes(t), `widget wiring: ${t}`);
 ok(!src.includes("langBadge"), "language switch not on voice button");
 const bundle = fs.readFileSync("public/embed/widget.js", "utf8");
 ok(bundle.includes("cb-recbar") && bundle.includes("cb-langswitch")
-  && bundle.includes("cb-leadprompt"), "built /embed/widget.js carries the guards + UI");
+  && bundle.includes("cb-leadprompt") && bundle.includes("cb-input")
+  && bundle.includes("#6b7280"), "built /embed/widget.js carries the guards + UI");
 
 console.log(`widget-display: ${n} pass, 0 fail`);

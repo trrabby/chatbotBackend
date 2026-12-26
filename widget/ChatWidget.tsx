@@ -462,6 +462,14 @@ const WIDGET_CSS = `
   border-radius: 999px; padding: 1px 8px; font-size: 10px; font-weight: 700; line-height: 1.7;
   cursor: pointer; }
 .cb-langswitch:hover { border-color: #dc0050; color: #dc0050; }
+/* Host sites may set white text (dark theme) — never inherit it into
+   the composer: white field, black typed text, readable grey hint. */
+.cb-input { background: #fff !important; color: #111 !important;
+  -webkit-text-fill-color: #111; caret-color: #111; color-scheme: light; }
+.cb-input::placeholder { color: #6b7280 !important; opacity: 1;
+  -webkit-text-fill-color: #6b7280; }
+.cb-input:focus { border-color: #dc0050 !important;
+  box-shadow: 0 0 0 3px rgba(220,0,80,.16); }
 .cb-sources { font-size: 11px; color: #9ca3af; margin-top: 5px; line-height: 1.5; }
 .cb-sources a { color: #6b7280; text-decoration: underline; text-underline-offset: 2px; }
 .cb-leadprompt { margin-top: 8px; border: 1px solid #f3c2d4; background: #fdf2f7;
@@ -521,7 +529,7 @@ const s: Record<string, React.CSSProperties> = {
   mirrorDemo: { display: "inline-block", marginTop: 8, border: "1px solid #d8dee7", background: "#fff", color: "#374151", borderRadius: 999, padding: "5px 12px", fontSize: 11.5, fontWeight: 600, textDecoration: "none" },
   checkout: { alignSelf: "flex-start", marginTop: 8, color: "#fff", borderRadius: 999, padding: "8px 16px", fontSize: 13, fontWeight: 600, textDecoration: "none", boxShadow: "0 4px 12px rgba(0,0,0,.18)" },
   inputRow: { display: "flex", gap: 6, padding: "8px 10px 10px", borderTop: "1px solid #edf0f4", background: "#fff", alignItems: "center", flexShrink: 0 },
-  input: { flex: "1 1 90px", border: "1px solid #d8dee7", borderRadius: 999, padding: "10px 14px", fontSize: 16, outline: "none", minWidth: 0, background: "#f8fafc" },   // 16px: iOS Safari zooms the page on focus below that
+  input: { flex: "1 1 90px", border: "1px solid #d8dee7", borderRadius: 999, padding: "10px 14px", fontSize: 16, outline: "none", minWidth: 0, background: "#fff", color: "#111", caretColor: "#111", colorScheme: "light" },   // 16px: iOS Safari zooms the page on focus below that
   iconBtn: { background: "#eef2f7", border: "1px solid #cfd6df", color: "#1f2937", width: 38, height: 38, borderRadius: "50%", cursor: "pointer", fontSize: 16, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: 0 },
   send: { color: "#fff", border: "none", borderRadius: "50%", width: 40, height: 40, cursor: "pointer", fontSize: 16, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 4px 12px rgba(0,0,0,.20)" },
 };
@@ -1251,7 +1259,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                 aria-label={t3("Stop and send voice message", "থামিয়ে ভয়েস মেসেজ পাঠান", "Thamiye voice message pathan")}
                 title={t3("Send", "পাঠান", "Pathan")} onClick={finishVoice}><IconSend /></button>
             </>) : (<>
-              <input ref={inputRef} style={s.input} disabled={readOnly} value={text} onChange={(e) => setText(e.target.value)} placeholder={readOnly ? (bnChrome ? "শুধু দেখা যাবে" : "Read only") : t3("Type your message…", "আপনার মেসেজ লিখুন…", "Apnar message likhun…")} />
+              <input ref={inputRef} className="cb-input" style={s.input} disabled={readOnly} value={text} onChange={(e) => setText(e.target.value)} placeholder={readOnly ? (bnChrome ? "শুধু দেখা যাবে" : "Read only") : t3("Type your message…", "আপনার মেসেজ লিখুন…", "Apnar message likhun…")} />
               <button style={s.iconBtn} type="button"
                 aria-label={t3("Voice input", "ভয়েস ইনপুট", "Voice input")}
                 title={voiceSupported ? t3("Voice message", "ভয়েস মেসেজ", "Voice message")
