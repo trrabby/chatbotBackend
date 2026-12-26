@@ -137,7 +137,7 @@ a domain allowlist and rate limiting.
 
 ## Features
 
-- **Client portal** (`/portal`, Bengali-first, Galada): owner/staff/viewer
+- **Client portal** (`/portal`, Bengali-first, Galada headings + Nunito/Noto Sans Bengali body): owner/staff/viewer
   login + WebCraft SSO, dashboard with monthly usage vs cap, knowledge
   CRUD + file upload, settings within licence, leads, conversations,
   unanswered questions (one click → knowledge), channel connect status with
@@ -654,10 +654,9 @@ Every error is `{success:false, code, message, messageBn}` — read the code:
 
 ## Public home
 
-Font rule (owner, 16 Dec 2026): headings may use Galada/display; all
-body, settings, portal, admin, form and table text uses the normal
-WebCraft-style font — Hind Siliguri (Bengali) + Plus Jakarta Sans
-(Latin). No serif/Galada-style body text.
+Font rule (owner, 26 Dec 2026): Galada headings; Nunito (Latin) +
+Noto Sans Bengali (Bengali) body/UI/widget, loaded from Google Fonts
+(preconnect + variable-weight stylesheet).
 
 Small-device typography (owner, 16 Dec 2026): base sizes are for
 small devices and are kept smaller — public home body 14px
@@ -806,7 +805,7 @@ website service provider WebCraft"** → webcraft.com.bd.
 
 ## Client portal
 
-`/portal` — Bengali-first (Galada, English toggle). Roles: **owner**
+`/portal` — Bengali-first (Galada headings, Nunito/Noto Sans Bengali body, English toggle). Roles: **owner**
 (everything for their client), **staff** (day-to-day), **viewer**
 (read-only). Login by email/password (hashed, session token) or one-click
 **SSO** from the client's WebCraft-built site (short-lived HMAC-SHA256 token

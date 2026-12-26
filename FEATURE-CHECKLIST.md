@@ -549,3 +549,5 @@ memory, Banglish, dedupe, support + 4 lead sequences persisted
 (inbox tab + DB rows), edited about path/full terms URL refresh
 (About-v2/Terms-v2), categories answer, memory storage 200;
 frontend /, /owner, /portal 200, CORS preflight 204.
+
+|FONT-01|Owner fonts (26 Dec 2026): Galada widget header title; Nunito + Noto Sans Bengali widget body/UI; Google Fonts preconnect+stylesheet injected once (data-chatbot-fonts), bundle rebuilt|widget/ChatWidget.tsx, public/embed/widget.js|test:widget-display 41/41, tsc, headless host page font link inserted|Done|

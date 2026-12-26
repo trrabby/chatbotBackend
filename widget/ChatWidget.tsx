@@ -464,7 +464,7 @@ const WIDGET_CSS = `
 .cb-langswitch:hover { border-color: #dc0050; color: #dc0050; }
 /* Host sites may set white text (dark theme) — never inherit it into
    the composer: white field, black typed text, readable grey hint. */
-.cb-input { background: #fff !important; color: #111 !important;
+.cb-input { font-family: inherit; background: #fff !important; color: #111 !important;
   -webkit-text-fill-color: #111; caret-color: #111; color-scheme: light; }
 .cb-input::placeholder { color: #6b7280 !important; opacity: 1;
   -webkit-text-fill-color: #6b7280; }
@@ -486,10 +486,10 @@ const s: Record<string, React.CSSProperties> = {
   // V5.2: taller window (660px desktop, was 560) — capped by the viewport
   // so small screens keep the full-screen-ish behaviour (panel bottom is
   // 88px, so 100dvh - 108px also leaves a 20px top margin).
-  panel: { position: "fixed", right: 20, bottom: 88, zIndex: 9999, width: 380, maxWidth: "calc(100vw - 32px)", height: 660, maxHeight: "calc(100dvh - 108px)", display: "flex", flexDirection: "column", background: "#fff", borderRadius: 20, boxShadow: "0 24px 60px rgba(0,0,0,.30), 0 4px 16px rgba(0,0,0,.12)", overflow: "hidden", fontFamily: "'Galada', 'Hind Siliguri', system-ui, -apple-system, 'Segoe UI', sans-serif", lineHeight: 1.6, transformOrigin: "bottom right" },
+  panel: { position: "fixed", right: 20, bottom: 88, zIndex: 9999, width: 380, maxWidth: "calc(100vw - 32px)", height: 660, maxHeight: "calc(100dvh - 108px)", display: "flex", flexDirection: "column", background: "#fff", borderRadius: 20, boxShadow: "0 24px 60px rgba(0,0,0,.30), 0 4px 16px rgba(0,0,0,.12)", overflow: "hidden", fontFamily: "'Nunito', 'Noto Sans Bengali', system-ui, -apple-system, 'Segoe UI', sans-serif", lineHeight: 1.6, transformOrigin: "bottom right" },
   header: { color: "#fff", padding: "14px 16px", display: "flex", alignItems: "center", gap: 10 },
   avatar: { width: 38, height: 38, borderRadius: "50%", background: "rgba(255,255,255,.18)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 19, flexShrink: 0 },
-  headerTitle: { fontWeight: 700, fontSize: 14, lineHeight: 1.2 },
+  headerTitle: { fontFamily: "'Galada', 'Nunito', 'Noto Sans Bengali', serif", fontWeight: 400, fontSize: 16, lineHeight: 1.2 },
   headerSub: { fontSize: 11.5, opacity: 0.85, display: "flex", alignItems: "center", gap: 5, marginTop: 2 },
   dot: { width: 7, height: 7, borderRadius: "50%", background: "#4ade80", display: "inline-block" },
   closeBtn: { marginLeft: "auto", background: "rgba(255,255,255,.15)", border: "none", color: "#fff", width: 28, height: 28, borderRadius: "50%", cursor: "pointer", fontSize: 15, lineHeight: 1, flexShrink: 0 },
@@ -688,8 +688,9 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     return () => { cancelled = true; };
   }, [apiUrl, clientKey, propLang]);
 
-  // V5.5 §18: Galada default Bengali font (Hind Siliguri fallback)
-  useEffect(() => { try { if (!document.querySelector('link[data-chatbot-galada]')) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Galada&family=Hind+Siliguri:wght@400;600&display=swap'; l.setAttribute('data-chatbot-galada','1'); document.head.appendChild(l); } } catch { /* font is progressive enhancement */ } }, []);
+  // Owner fonts: Galada headings; Nunito (Latin) + Noto Sans Bengali body, loaded
+  // once into the host page head; failure is progressive enhancement.
+  useEffect(() => { try { if (!document.querySelector('link[data-chatbot-fonts]')) { const pre1 = document.createElement('link'); pre1.rel = 'preconnect'; pre1.href = 'https://fonts.googleapis.com'; const pre2 = document.createElement('link'); pre2.rel = 'preconnect'; pre2.href = 'https://fonts.gstatic.com'; pre2.crossOrigin = 'anonymous'; const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Galada&family=Noto+Sans+Bengali:wght@100..900&family=Nunito:ital,wght@0,200..1000;1,200..1000&display=swap'; l.setAttribute('data-chatbot-fonts','1'); document.head.append(pre1, pre2, l); } } catch { /* font is progressive enhancement */ } }, []);
   // V3.2: the greeting is the first message — set it once config is known
   // (prop, or the service's resolved settings) and the chat is still empty.
   useEffect(() => { setMsgs((prev) => (prev.length ? prev : [{ role: "assistant", text: effGreeting }])); }, [effGreeting]);
@@ -968,7 +969,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     // V5.5 whole-widget centred modal/message
     return (<>
       <style>{WIDGET_CSS}</style>
-      <div role="dialog" aria-modal="true" style={{ position: "fixed", inset: 0, zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(15,23,42,.45)", padding: 16, fontFamily: "'Galada','Hind Siliguri',system-ui,sans-serif" }}>
+      <div role="dialog" aria-modal="true" style={{ position: "fixed", inset: 0, zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(15,23,42,.45)", padding: 16, fontFamily: "'Nunito', 'Noto Sans Bengali', system-ui, -apple-system, 'Segoe UI', sans-serif" }}>
         <div style={{ background: "#fff", borderRadius: 18, maxWidth: 420, width: "100%", padding: "28px 24px", textAlign: "center", boxShadow: "0 24px 60px rgba(0,0,0,.3)", lineHeight: 1.6 }}>
           <div style={{ fontSize: 17, fontWeight: 700, color: "#111827", marginBottom: 8 }}>{notice?.title || "This service is temporarily unavailable"}</div>
           <div style={{ fontSize: 13.5, color: "#374151", marginBottom: 14 }}>{notice?.message || "Please contact website service provider WebCraft"}</div>

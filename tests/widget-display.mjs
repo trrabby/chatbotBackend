@@ -102,4 +102,11 @@ ok(bundle.includes("cb-recbar") && bundle.includes("cb-langswitch")
   && bundle.includes("cb-leadprompt") && bundle.includes("cb-input")
   && bundle.includes("#6b7280"), "built /embed/widget.js carries the guards + UI");
 
+// owner fonts: Galada heading, Nunito + Noto Sans Bengali body, source+bundle
+ok(src.includes("family=Galada&family=Noto+Sans+Bengali:wght@100..900&family=Nunito:ital,wght@0,200..1000;1,200..1000&display=swap")
+  && src.includes("data-chatbot-fonts") && src.includes("fonts.gstatic.com")
+  && src.includes("'Nunito', 'Noto Sans Bengali'")
+  && src.includes("'Galada', 'Nunito', 'Noto Sans Bengali'") && !/Hind Siliguri/.test(src), "widget owner fonts wiring, old body font gone");
+ok(bundle.includes("Noto+Sans+Bengali") && bundle.includes("Nunito") && bundle.includes("Galada"), "built bundle carries owner fonts");
+
 console.log(`widget-display: ${n} pass, 0 fail`);
