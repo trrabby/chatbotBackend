@@ -1008,17 +1008,199 @@ const cardFact = (c: MirrorCard): string => [
 ].filter(Boolean).join(" | ");
 const banglishPrice = (label: string): string => label
   .replace(/\/month/g, "/mash").replace(/one-time/g, "ekkalin");
-const cardFallbackLine = (c: MirrorCard, script: ReplyScript): string => {
-  const name = script === "bn" ? c.nameBn : c.name;
-  const price = script === "bn" ? c.priceLabelBn
+/* ── advisor tone (correction round 3) ──────────────────────────────────
+ * Mirror/product replies read like a formal advisor, never a list dump:
+ * warm intro about the product and the problem it solves (grounded in
+ * the mirrored tagline/features only) → packages offered, concise and
+ * grouped monthly vs one-time so the same package sold both ways is
+ * never read as two charges → a recommendation and one next question.
+ * Prices, links and cards stay exactly as mirrored. The same shape is
+ * instructed to the AI in `guard` below; this builder is the grounded
+ * fallback when no AI composes (and the guard target in chat.service). */
+const BN_SCRIPT_RE = /[\u0980-\u09FF]{4,}/;
+const cardName = (c: MirrorCard, script: ReplyScript): string =>
+  script === "bn" ? c.nameBn : c.name;
+const cardPrice = (c: MirrorCard, script: ReplyScript): string =>
+  script === "bn" ? c.priceLabelBn
     : script === "banglish" ? banglishPrice(c.priceLabel) : c.priceLabel;
-  const feats = (script === "bn" && c.featuresBn.length ? c.featuresBn : c.features).slice(0, 4);
-  const compare = c.comparePrice && c.price !== null && c.comparePrice > c.price
-    ? txt3(script, ` (regular ${formatTaka(c.comparePrice)})`, ` (সাধারণ ${formatTaka(c.comparePrice, true)})`, ` (regular ${formatTaka(c.comparePrice)})`) : "";
-  const featLine = feats.length
-    ? `\n  ${script === "banglish" ? "subidha: " : ""}${feats.join(", ")}` : "";
-  return `• ${name}${price ? ` — ${script === "banglish" ? "dam " : ""}${price}${compare}` : ""}${featLine}\n  ${c.ctaUrl}`;
+/** Tagline only when it is actually written in the reply script — a
+ *  mirrored EN tagline must not leak into a Bangla-script reply (or
+ *  vice versa); the intro then leans on the name/features instead. */
+const cardTagline = (c: MirrorCard, script: ReplyScript): string => {
+  const raw = script === "bn" ? c.taglineBn : c.tagline;
+  if (!raw || normKey(raw) === normKey(cardName(c, script))) return "";
+  if (script === "bn" ? !BN_SCRIPT_RE.test(raw) : BN_SCRIPT_RE.test(raw)) return "";
+  return raw.replace(/[.\s]+$/, "");
 };
+const cardFeatures = (c: MirrorCard, script: ReplyScript, cap: number): string[] => {
+  const list = script === "bn" && c.featuresBn.some((f) => BN_SCRIPT_RE.test(f))
+    ? c.featuresBn.filter((f) => BN_SCRIPT_RE.test(f)) : c.features;
+  return list.slice(0, cap);
+};
+const sentence = (s: string): string => (s ? `${s.replace(/[.\s।]+$/, "")}.` : "");
+
+export function advisorFallback(opts: {
+  topic: string; script: ReplyScript; cards: MirrorCard[];
+  entityCard?: MirrorCard; entityName?: string; message?: string;
+  oneTime?: boolean; monthly?: boolean;
+}): string {
+  const { topic, script, cards } = opts;
+  const entityCard = opts.entityCard
+    || cards.find((c) => c.type === "product" && opts.entityName
+      && normKey(c.name) === normKey(opts.entityName));
+  const entityName = entityCard ? cardName(entityCard, script) : opts.entityName;
+  const packages = cards.filter((c) => c.type === "package");
+  // The entity product itself is introduced in the intro, not re-listed.
+  const offerings = cards.filter((c) => c.type !== "package" && c !== entityCard);
+  const greeted = /^\s*(hi|hello|hey|assalamu|salam|হাই|হ্যালো|আসসালামু)/i
+    .test(String(opts.message || ""));
+  const greet = greeted
+    ? txt3(script, "Hello! ", "আসসালামু আলাইকুম! ", "Assalamu alaikum! ") : "";
+
+  /* 1 — warm intro: what it is / the problem it solves, from mirrored
+   *     tagline + features only (never invented capability). */
+  let intro: string;
+  if (entityName) {
+    const tag = entityCard ? cardTagline(entityCard, script) : "";
+    const feats = entityCard ? cardFeatures(entityCard, script, 3) : [];
+    const featText = feats.length
+      ? txt3(script,
+          `It brings together ${feats.join(", ")} in one place, so the day-to-day work stays organised instead of scattered.`,
+          `এতে ${feats.join(", ")} এক জায়গায় পাওয়া যায়, ফলে প্রতিদিনের কাজ ছড়িয়ে না থেকে গোছানো থাকে।`,
+          `Ete ${feats.join(", ")} ek jaygay pawa jay, tai protidiner kaj chhoriye na theke gochano thake.`)
+      : "";
+    intro = txt3(script,
+      `${greet}Glad you asked about ${entityName}. ${tag ? `${sentence(tag)} ` : ""}${featText}`.trim(),
+      `${greet}${entityName} সম্পর্কে জানতে চাওয়ার জন্য ধন্যবাদ। ${tag ? `${tag}। ` : ""}${featText}`.trim(),
+      `${greet}${entityName} somporke jante chawar jonno dhonnobad. ${tag ? `${sentence(tag)} ` : ""}${featText}`.trim());
+  } else if (topic === "offers") {
+    intro = txt3(script,
+      `${greet}Happy to share the current package offers and prices with you.`,
+      `${greet}বর্তমান প্যাকেজ অফার ও মূল্য জানাতে পেরে খুশি হচ্ছি।`,
+      `${greet}Bortoman package offer o dam janate pere khushi hochhi.`);
+  } else if (topic === "discount") {
+    intro = txt3(script,
+      `${greet}I understand — the prices I can offer are the current published ones below; I can't add an extra waiver/discount beyond them.`,
+      `${greet}বুঝতে পেরেছি — আমি বর্তমান প্রকাশিত মূল্যই দিতে পারি; এর বাইরে অতিরিক্ত ছাড়/ওয়েভার দেওয়ার সুযোগ আমার নেই।`,
+      `${greet}Bujhte perechi — ami bortoman prokashito dam-i dite pari; er baire otirikto chhar/waiver dewar sujog amar nei.`);
+  } else if (topic === "pricing") {
+    intro = txt3(script,
+      opts.oneTime
+        ? `${greet}Of course — let me walk you through the one-time packages and what each one costs.`
+        : opts.monthly
+          ? `${greet}Of course — let me walk you through the monthly packages and what each one costs.`
+          : `${greet}Of course — let me walk you through the packages we offer and what each one costs.`,
+      opts.oneTime
+        ? `${greet}অবশ্যই — এককালীন প্যাকেজগুলো ও সেগুলোর মূল্য জানিয়ে দিচ্ছি।`
+        : opts.monthly
+          ? `${greet}অবশ্যই — মাসিক প্যাকেজগুলো ও সেগুলোর মূল্য জানিয়ে দিচ্ছি।`
+          : `${greet}অবশ্যই — আমাদের প্যাকেজগুলো ও সেগুলোর মূল্য জানিয়ে দিচ্ছি।`,
+      opts.oneTime
+        ? `${greet}Obosshoi — ekkalin package gulo o segulor dam janiye dichhi.`
+        : opts.monthly
+          ? `${greet}Obosshoi — masik package gulo o segulor dam janiye dichhi.`
+          : `${greet}Obosshoi — amader package gulo o segulor dam janiye dichhi.`);
+  } else if (topic === "service") {
+    intro = txt3(script,
+      `${greet}We would be glad to help. These are the services we offer:`,
+      `${greet}আমরা সাহায্য করতে পেরে খুশি হব। আমাদের সেবাসমূহ হলো:`,
+      `${greet}Amra sahajjo korte pere khushi hobo. Amader sebasomuho holo:`);
+  } else {
+    intro = txt3(script,
+      `${greet}Happy to introduce what we offer. Each of these is built for a specific kind of business, so you can pick the one that fits yours:`,
+      `${greet}আমাদের পণ্য ও সেবার সঙ্গে পরিচয় করিয়ে দিতে পেরে খুশি হচ্ছি। প্রতিটিই নির্দিষ্ট ধরনের ব্যবসার জন্য তৈরি, তাই আপনার ব্যবসার সঙ্গে মেলে এমনটিই বেছে নিতে পারবেন:`,
+      `${greet}Amader ponno o sebar sathe porichoy koriye dite pere khushi hochhi. Protiti-i nirdishto dhoroner bebshar jonno toiri, tai apnar bebshar sathe mele emontai bechhe nite parben:`);
+  }
+
+  /* 2 — packages offered, concise, grouped monthly vs one-time. A
+   *     package sold both ways is ONE package with two ways to pay —
+   *     said out loud so it is never read as paying twice. */
+  const parts: string[] = [intro];
+  if (packages.length) {
+    const monthlyPkgs = packages.filter((c) => isSubscription(c.planType));
+    const oneTimePkgs = packages.filter((c) => !isSubscription(c.planType));
+    const bothWays = monthlyPkgs.some((m) => oneTimePkgs.some((o) =>
+      normKey(o.name) === normKey(m.name) || normKey(o.nameBn) === normKey(m.nameBn)));
+    const featCap = packages.length > 4 ? 2 : 3;
+    const line = (c: MirrorCard): string => {
+      const price = cardPrice(c, script);
+      const compare = c.comparePrice && c.price !== null && c.comparePrice > c.price
+        ? txt3(script, ` (regular ${formatTaka(c.comparePrice)})`,
+            ` (সাধারণ ${formatTaka(c.comparePrice, true)})`,
+            ` (regular ${formatTaka(c.comparePrice)})`) : "";
+      const feats = cardFeatures(c, script, featCap);
+      return `• ${cardName(c, script)}${price ? ` — ${price}${compare}` : ""}`
+        + (feats.length ? `\n  ${feats.join(", ")}` : "");
+    };
+    const group = (heading: string, list: MirrorCard[]): string => {
+      if (!list.length) return "";
+      const urls = [...new Set(list.map((c) => c.ctaUrl).filter(Boolean))];
+      // One shared packages-page link is stated once, not dumped per row;
+      // differing links stay on their own row.
+      const lines = list.map((c) => urls.length > 1 && c.ctaUrl
+        ? `${line(c)}\n  ${c.ctaUrl}` : line(c));
+      return [heading, ...lines,
+        ...(urls.length === 1
+          ? [`  ${txt3(script, "Details", "বিস্তারিত", "Bistarito")}: ${urls[0]}`] : []),
+      ].join("\n");
+    };
+    if (monthlyPkgs.length && oneTimePkgs.length) {
+      parts.push(group(txt3(script, "Monthly packages:", "মাসিক প্যাকেজ:", "Masik package:"), monthlyPkgs));
+      parts.push(group(txt3(script, "One-time packages:", "এককালীন প্যাকেজ:", "Ekkalin package:"), oneTimePkgs));
+      if (bothWays) parts.push(txt3(script,
+        "Please note: where the same package appears in both lists, those are two ways to pay for the same package — monthly or one-time. You choose whichever suits you; you never pay both.",
+        "একটি বিষয় পরিষ্কার করে দিই: একই প্যাকেজ দুই তালিকাতেই থাকলে সেটি একই প্যাকেজের দুটি পরিশোধের উপায় — মাসিক অথবা এককালীন। যেটি আপনার জন্য সুবিধাজনক সেটিই বেছে নেবেন; দুটোই দিতে হবে না।",
+        "Ekta bishoy porishkar kore dii: eki package dui talikatei thakle seti eki package-er duti porishodher upay — masik othoba ekkalin. Jeti apnar jonno subidhajonok seti-i bechhe neben; dutoi dite hobe na."));
+    } else {
+      parts.push(group(
+        txt3(script, "Packages offered:", "প্যাকেজসমূহ:", "Package gulo:"),
+        packages));
+    }
+  } else if (offerings.length) {
+    parts.push(offerings.map((c) => {
+      const tag = cardTagline(c, script);
+      const price = cardPrice(c, script);
+      return `• ${cardName(c, script)}${tag ? ` — ${tag}` : ""}`
+        + (price && topic === "pricing" ? ` (${price})` : "")
+        + (c.ctaUrl ? `\n  ${c.ctaUrl}` : "");
+    }).join("\n"));
+  }
+
+  /* 3 — recommendation + one next question (demo link kept when the
+   *     mirrored data carries one). */
+  const demoUrl = entityCard?.demoUrl
+    || packages.find((c) => c.demoUrl)?.demoUrl || null;
+  let closing: string;
+  if (topic === "discount") {
+    closing = txt3(script,
+      `For a custom quote${entityName ? ` on ${entityName}` : ""}, leave your name and phone number (or email) and the team will check what is possible.`,
+      `${entityName ? `${entityName}-এর জন্য ` : ""}কাস্টম কোট চাইলে আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) দিন, টিম দেখে জানাবে কী সম্ভব।`,
+      `${entityName ? `${entityName}-er jonno ` : ""}Custom quote chaile apnar naam o phone number (othoba email) din, team dekhe janabe ki sombhob.`);
+  } else if (packages.length) {
+    const priced = packages.filter((c) => c.price !== null);
+    const pick = packages.find((c) => c.highlighted)
+      || [...priced].sort((a, b) =>
+        Number(isSubscription(b.planType)) - Number(isSubscription(a.planType))
+        || (a.price ?? 1e12) - (b.price ?? 1e12))[0]
+      || packages[0];
+    const pickPrice = cardPrice(pick, script);
+    const why = pick.highlighted
+      ? txt3(script, "it is our highlighted package", "এটি আমাদের হাইলাইট করা প্যাকেজ", "eti amader highlight kora package")
+      : txt3(script, "it is the most affordable way to get started",
+          "শুরু করার জন্য এটি সবচেয়ে সাশ্রয়ী উপায়", "shuru korar jonno eti sobcheye sashroyi upay");
+    closing = txt3(script,
+      `My suggestion: start with ${cardName(pick, script)}${pickPrice ? ` at ${pickPrice}` : ""} — ${why}, and you can move up later as your needs grow.${demoUrl ? ` You can also see it live here: ${demoUrl}` : ""} Would you like me to help you choose based on your needs${demoUrl ? ", or would you prefer to look at the demo first" : ""}?`,
+      `আমার পরামর্শ: ${cardName(pick, script)} দিয়ে শুরু করুন${pickPrice ? ` (${pickPrice})` : ""} — ${why}, আর প্রয়োজন বাড়লে পরে বড় প্যাকেজে যেতে পারবেন।${demoUrl ? ` সরাসরি দেখতেও পারেন: ${demoUrl}` : ""} আপনার প্রয়োজন অনুযায়ী বেছে নিতে আমি সাহায্য করব${demoUrl ? ", নাকি আগে ডেমোটি দেখে নেবেন" : ""}?`,
+      `Amar poramorsho: ${cardName(pick, script)} diye shuru korun${pickPrice ? ` (${pickPrice})` : ""} — ${why}, ar proyojon barle pore boro package-e jete parben.${demoUrl ? ` Sorasori dekhteo paren: ${demoUrl}` : ""} Apnar proyojon onujayi bechhe nite ami sahajjo korbo${demoUrl ? ", naki age demo-ti dekhe neben" : ""}?`);
+  } else {
+    closing = txt3(script,
+      "Which of these would you like to know more about? Tell me a little about your business and I will point you to the right one.",
+      "কোনটি সম্পর্কে আরও জানতে চান? আপনার ব্যবসা সম্পর্কে একটু বললে আমি সঠিকটিই সাজেস্ট করতে পারব।",
+      "Konti somporke aro jante chan? Apnar bebsha somporke ektu bolle ami sothiktai suggest korte parbo.");
+  }
+  parts.push(closing);
+  return parts.filter(Boolean).join("\n\n");
+}
 const normPhone = (s: string): string => {
   let d = String(s || "").replace(/\D/g, "");
   if (d.startsWith("880")) d = `0${d.slice(3)}`;
@@ -1141,6 +1323,7 @@ export async function mirrorAnswerFor(
   const base = { topic, entity, snapshotServed: status.snapshotServed, lastSuccessAt: status.lastSuccessAt };
   const siteEntry = (kind: string) => entries.find((e) => e.metadata?.structured?.kind === kind);
   const guard = "This is a software/agency client, NOT a shop: never mention a shop catalogue, flash sale, coupon, cart, stock, delivery or checkout. Quote prices exactly from the data; cards are shown below your message, so summarise instead of repeating every feature."
+    + " ADVISOR FORMAT (formal, warm, like a good consultant): (1) open warmly — if the customer greeted you, greet back — and introduce the product/service and the problem it solves, using ONLY the tagline/features in the data; (2) then the packages offered, concise, grouped under Monthly packages / One-time packages when both exist — where the same package appears in both, say plainly these are two ways to pay for the same package and the customer never pays both; keep each package to name, exact price and at most a few key features, with its link stated once; (3) close with a short recommendation (which package to start with and why, from the data) and ONE next question. NEVER open with \"Here is X and its packages:\" or \"Here are our products…\" and never dump the raw list — the cards below carry the detail."
     + (script === "banglish"
       ? " The customer wrote Banglish: answer in Roman Bangla prose (e.g. \"Chatbot somporke boli — dam holo…\"), never an English list or English intro."
       : "");
@@ -1261,7 +1444,7 @@ export async function mirrorAnswerFor(
       .filter(Boolean).join("\n\n");
     const pageUrl = String(entry?.metadata?.structured?.pageUrl || settings.siteBaseUrl);
     let fallback = body ? body.slice(0, 1800)
-      : `${txt3(script, "Here are our products and services:", "আমাদের পণ্য ও সেবা:", "Amader ponno o seba:")}\n${cards.map((c) => cardFallbackLine(c, script)).join("\n")}`;
+      : advisorFallback({ topic: "list", script, cards, message });
     if (topic === "contact" && body) {
       // Support contact + optional lead ask: the next message may be the
       // customer's name/phone (separate messages included) — chat turns
@@ -1293,25 +1476,10 @@ export async function mirrorAnswerFor(
       : "",
     ...cards.map(cardFact),
   ].filter(Boolean).join("\n");
-  const intro = topic === "pricing"
-    ? txt3(script, oneTime ? "Here are the one-time packages and prices:" : "Here are the packages and pricing:",
-        oneTime ? "এককালীন প্যাকেজ ও মূল্য:" : "আমাদের প্যাকেজ ও মূল্য:",
-        oneTime ? "Ekkalin package o dam:" : "Amader package o dam:")
-    : topic === "offers"
-      ? txt3(script, "Here are the current package offers and prices:", "বর্তমান প্যাকেজ অফার ও মূল্য:", "Bortoman package offer o dam:")
-      : topic === "discount"
-        ? txt3(script,
-          `I understand — the prices I can offer are the current published ones below; I can't add an extra waiver/discount beyond them. For a custom quote${entity ? ` on ${entity.name}` : ""}, leave your name and phone number (or email) and the team will check what is possible.`,
-          `বুঝতে পেরেছি — আমি বর্তমান প্রকাশিত মূল্যই দিতে পারি; এর বাইরে অতিরিক্ত ছাড়/ওয়েভার দেওয়ার সুযোগ আমার নেই।${entity ? ` ${entity.name}-এর জন্য` : ""} কাস্টম কোট চাইলে আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) দিন, টিম দেখে জানাবে কী সম্ভব।`,
-          `Bujhte perechi — ami bortoman prokashito dam-i dite pari; er baire otirikto chhar/waiver dewar sujog amar nei.${entity ? ` ${entity.name}-er jonno` : ""} Custom quote chaile apnar naam o phone number (othoba email) din, team dekhe janabe ki sombhob.`)
-        : topic === "service"
-          ? txt3(script, "Here are our services:", "আমাদের সেবাসমূহ:", "Amader sebasomuho:")
-          : topic === "list"
-            ? txt3(script, "Here are our products and services:", "আমাদের পণ্য ও সেবা:", "Amader ponno o seba:")
-            : txt3(script, entity ? `Here is ${entity.name} and its packages:` : "Here are our products and packages:",
-                entity ? `${entity.name} ও এর প্যাকেজ:` : "আমাদের পণ্য ও প্যাকেজ:",
-                entity ? `${entity.name} somporke boli — er package gulo niche dilam, dam shoho:` : "Amader ponno o package gulo holo, dam shoho:");
-  const fallback = `${intro}\n${cards.map((c) => cardFallbackLine(c, script)).join("\n")}`;
+  const fallback = advisorFallback({
+    topic, script, cards, entityCard, entityName: entity?.name,
+    message, oneTime, monthly,
+  });
   return { ...base, cards, facts, fallback, sources: cardSources(),
     deterministic: topic === "offers" || topic === "discount",
     leadOffer: topic === "discount" || topic === "offers"

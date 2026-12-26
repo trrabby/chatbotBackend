@@ -634,7 +634,12 @@ export const ChatService = {
           const wrongScript = (script === "en" && /[\u0980-\u09FF]/.test(reply.replace(/\u09f3[\u09e6-\u09ef,]+/g, "")))
             || (script === "banglish" && /[\u0980-\u09FF]{4,}/.test(reply.replace(/\u09f3[\u09e6-\u09ef,]+/g, "")));
           const englishList = script === "banglish" && /^Here (is|are)\b/m.test(reply);
-          if (shopFail || wrongScript || englishList || !reply.trim()) reply = mirror.fallback;
+          // Advisor tone guard: a harsh list-dump opening ("Here is X
+          // and its packages:", "Here are our products…") is replaced
+          // by the grounded advisor fallback (same prices/links/cards).
+          const harshDump = /^\s*Here (is|are)\b[^\n]{0,80}\b(packages?|products?|services?|pricing|offers?)\b[^\n]*:/im.test(reply)
+            || /\band its packages\s*:/i.test(reply);
+          if (shopFail || wrongScript || englishList || harshDump || !reply.trim()) reply = mirror.fallback;
         }
         products = []; // structured mirror cards replace shop product cards
         cards = sanitiseCards(mirror.cards);

@@ -32,7 +32,7 @@ import {
 import { MemorySourceService, refreshSource, runWebsiteImport, assertApprovedDomain, assertUrlSafe } from "../KnowledgeBase/website.crawl";
 import { FaqStore, faqView, normalizeQuestion } from "../Answering/answering.store";
 import { getAnsweringSettings } from "../Answering/answering.settings";
-import { answerUnansweredQuestion } from "../Answering/unanswered-learn";
+import { answerUnansweredQuestion, deleteUnansweredQuestion } from "../Answering/unanswered-learn";
 
 const db = prisma as any;
 const iso = (v: any): string | null => (v ? new Date(v).toISOString() : null);
@@ -757,6 +757,13 @@ export const Phase4Controller = {
     const out = await answerUnansweredQuestion(p.clientKey, String(req.params.id), req.body || {},
       { actorId: p.userId, actorType: "portal", label: p.email || p.userId, ip: ipOf(req) });
     res.status(out.created ? 201 : 200).json({ success: true, data: out });
+  }),
+  /* Delete a queue row: soft delete, tenant-scoped, audited (staff+). */
+  unansweredDelete: wrap(async (req, res) => {
+    const p = principalOf(req);
+    const out = await deleteUnansweredQuestion(p.clientKey, String(req.params.id),
+      { actorId: p.userId, actorType: "portal", label: p.email || p.userId, ip: ipOf(req) });
+    res.json({ success: true, data: out });
   }),
 
   channels: wrap(async (req, res) => {

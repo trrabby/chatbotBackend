@@ -114,11 +114,11 @@ export async function conversation(clientKey: string, id: string) {
 
 export async function listUnanswered(clientKey: string, limit = 100) {
   return safe(() => prisma.unansweredQuestion.findMany({
-    where: { clientKey, resolved: false }, orderBy: { createdAt: "desc" }, take: Math.min(200, Math.max(1, limit)),
+    where: { clientKey, resolved: false, deletedAt: null }, orderBy: { createdAt: "desc" }, take: Math.min(200, Math.max(1, limit)),
   }), []);
 }
 export async function resolveUnanswered(clientKey: string, id: string, resolved: boolean) {
-  const out = await prisma.unansweredQuestion.updateMany({ where: { id, clientKey }, data: { resolved } });
+  const out = await prisma.unansweredQuestion.updateMany({ where: { id, clientKey, deletedAt: null }, data: { resolved } });
   return out.count ? prisma.unansweredQuestion.findFirst({ where: { id, clientKey } }) : null;
 }
 /** K-05: turn an unanswered question into a DRAFT knowledge entry the owner

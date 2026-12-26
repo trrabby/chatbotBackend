@@ -3,7 +3,7 @@ import { DevController, requireDeveloper } from "./dev.controller";
 import { OwnerUpdateController } from "./owner-update.controller";
 import { registerOwnerAnsweringRoutes } from "../Answering/answering.controller";
 import { inbox as inboxFor, unansweredToFaq, getLead, patchLead, conversationThread } from "../Portal/portal-phase4";
-import { answerUnansweredQuestion, listUnansweredQueue } from "../Answering/unanswered-learn";
+import { answerUnansweredQuestion, deleteUnansweredQuestion, listUnansweredQueue } from "../Answering/unanswered-learn";
 import { ownerOfflineSync } from "../OfflineSync/offline-sync.controller";
 import {
   baseUrlOf, channelsStatus, dashboardAudit, dashboardModeration, dashboardQueue,
@@ -139,6 +139,11 @@ router.post("/clients/:id/unanswered/:uid/answer", phase5Wrap(async (req) =>
 router.post("/clients/:id/unanswered/:uid/faq", phase5Wrap(async (req) =>
   unansweredToFaq(await resolveClientKey(String(req.params.id)), String(req.params.uid),
     req.body || {}, { userId: "owner", email: "owner", ip: req.ip })));
+// Delete a queue row (soft delete, tenant-scoped, audited). The list
+// above supports ?view=tree and ?questionOnly=1 for the FAQs frontend.
+router.delete("/clients/:id/unanswered/:uid", phase5Wrap(async (req) =>
+  deleteUnansweredQuestion(await resolveClientKey(String(req.params.id)), String(req.params.uid),
+    { actorId: "owner", actorType: "owner", label: "owner", ip: req.ip })));
 router.get("/clients/:id/mirror/status", OwnerUpdateController.mirrorStatus); // Phase 2 mirror
 router.post("/clients/:id/mirror/sync", OwnerUpdateController.mirrorSync);
 router.get("/own-client", OwnerUpdateController.ownClient);

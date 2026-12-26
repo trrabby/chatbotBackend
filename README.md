@@ -189,7 +189,7 @@ a domain allowlist and rate limiting.
 - **Generic backend root:** `GET /` and `GET /api` answer plain text `Chatbot backend server is running at port 5400` — no HTML from the backend. The separate frontend (`chatbotFrontend`, port 3400) shows everything.
 - **Public home** (frontend `/`): Bengali-first marketing site (EN toggle) expressing the
   chatbot, with live aggregate stats from `GET /api/public/stats` (real DB
-  counts only, no client names/PII; hidden when zero/unavailable) and every
+  counts only, no client names/PII; genuine zeros shown as 0, only an unreadable count is null/unavailable) and every
   CTA linking to WebCraft contact (`WEBCRAFT_CONTACT_URL`). The hero carries
   an animated live-chat preview (gif-type CSS/JS loop, no image file):
   three rotating illustrative scenarios — story/problem to the right
@@ -715,7 +715,7 @@ Console frontend `/owner`. Footer: Developed by webcraft.com.bd.
 | Call | Purpose |
 |---|---|
 | frontend `GET /` | Public marketing home (backend `GET /` = plain server-running text). |
-| `GET /api/public/stats` | Live aggregate counts only (clients/businesses, conversations, messages answered, active portal users). No client names/PII; cached 60s; DB down = `available:false` and the page hides stats — numbers are never invented. |
+| `GET /api/public/stats` | Live aggregate counts only (clients/businesses, conversations, messages answered, active portal users). No client names/PII; soft-deleted rows excluded; genuine zero = `0` + `available:true` (shown, never decorated); an unreadable count = `null` + `available:false`, uncached + `no-store` — numbers are never invented. |
 
 ## Settings master + connection line
 

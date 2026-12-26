@@ -44,11 +44,34 @@ export const unansweredQueueView = (r: any) => ({
   createdAt: iso(r.createdAt), updatedAt: iso(r.updatedAt),
 });
 
-/** Open (or filtered) unanswered queue for one client — owner + portal. */
+/** Slim row for the question-only frontend list/tree: the question and
+ *  just enough state to render + act on it, no session/tenant payload. */
+export const unansweredQuestionOnlyView = (r: any) => ({
+  id: String(r.id), question: r.question, intent: r.intent || null,
+  resolved: !!r.resolved, status: r.status || (r.resolved ? "resolved" : "open"),
+  occurrenceCount: r.occurrenceCount ?? 1,
+  lastSeenAt: iso(r.lastSeenAt), createdAt: iso(r.createdAt),
+});
+
+/**
+ * Open (or filtered) unanswered queue for one client — owner + portal.
+ * Frontend shapes (default shape unchanged):
+ *  - `?view=tree` (or `format=tree`): also returns `tree` — the page's
+ *    rows grouped status → intent → question nodes
+ *    ({ key, label, count, children: [{ id, question, … }] }) so the
+ *    dashboard can render a collapsible tree without regrouping.
+ *  - `?questionOnly=1` (or `fields=question`): `items` (and tree
+ *    children) are slim question-only rows.
+ */
 export async function listUnansweredQueue(clientKey: string, q: any = {}) {
   const status = String(q?.status || "open").toLowerCase();
   if (!["open", "resolved", "handled", "ignored", "all", ""].includes(status))
     throw new ClassifiedError(400, "status must be open, resolved, handled, ignored or all.", "VALIDATION_ERROR");
+  const view = String(q?.view || q?.format || "").toLowerCase();
+  if (!["", "list", "tree"].includes(view))
+    throw new ClassifiedError(400, "view must be list or tree.", "VALIDATION_ERROR");
+  const questionOnly = ["1", "true", "yes"].includes(String(q?.questionOnly ?? "").toLowerCase())
+    || String(q?.fields || "").toLowerCase() === "question";
   const search = String(q?.search || "").trim().slice(0, 200);
   const page = Math.max(1, Math.floor(Number(q?.page) || 1));
   const pageSize = Math.min(100, Math.max(1, Math.floor(Number(q?.pageSize || q?.limit) || 20)));
@@ -66,7 +89,59 @@ export async function listUnansweredQueue(clientKey: string, q: any = {}) {
       where, orderBy: { createdAt: "desc" }, skip: (page - 1) * pageSize, take: pageSize,
     }),
   ]);
-  return { items: rows.map(unansweredQueueView), total, page, pageSize, counts: { unanswered: open, open } };
+  const items = rows.map(questionOnly ? unansweredQuestionOnlyView : unansweredQueueView);
+  const out: any = { items, total, page, pageSize, counts: { unanswered: open, open } };
+  if (view === "tree") {
+    const byStatus = new Map<string, Map<string, any[]>>();
+    for (const item of items) {
+      const st = item.status || (item.resolved ? "resolved" : "open");
+      const intent = item.intent || "general";
+      if (!byStatus.has(st)) byStatus.set(st, new Map());
+      const byIntent = byStatus.get(st)!;
+      if (!byIntent.has(intent)) byIntent.set(intent, []);
+      byIntent.get(intent)!.push(item);
+    }
+    out.tree = [...byStatus.entries()].map(([st, byIntent]) => ({
+      key: st, label: st,
+      count: [...byIntent.values()].reduce((n, list) => n + list.length, 0),
+      children: [...byIntent.entries()].map(([intent, list]) => ({
+        key: `${st}:${intent}`, label: intent, count: list.length, children: list,
+      })),
+    }));
+  }
+  return out;
+}
+
+/**
+ * Delete one unanswered-queue row (owner client FAQs page / portal).
+ * Soft delete (deletedAt) so the audit trail and any learned FAQ/memory
+ * stay intact; the row leaves every queue list/count. Tenant-scoped:
+ * an id belonging to another client — or already deleted — is a 404,
+ * never a cross-tenant write. Audited like answer-learn.
+ */
+export async function deleteUnansweredQuestion(
+  clientKey: string, id: string, actor: LearnActor,
+) {
+  const q = await db.unansweredQuestion.findFirst({ where: { id, clientKey, deletedAt: null } });
+  if (!q) throw new ClassifiedError(404, "Unanswered question not found for this client.", "UNANSWERED_NOT_FOUND");
+  const deletedAt = new Date();
+  const { count } = await db.unansweredQuestion.updateMany({
+    where: { id, clientKey, deletedAt: null },
+    data: { deletedAt },
+  });
+  if (!count) throw new ClassifiedError(404, "Unanswered question not found for this client.", "UNANSWERED_NOT_FOUND");
+  void audit({
+    clientKey, actorType: actor.actorType, actorId: actor.actorId,
+    action: `${actor.actorType}.unanswered.delete`,
+    entity: "UnansweredQuestion", entityId: String(q.id), ip: actor.ip,
+    metadata: {
+      question: String(q.question || "").slice(0, 200),
+      status: q.status || (q.resolved ? "resolved" : "open"),
+      occurrenceCount: q.occurrenceCount ?? 1,
+      deletedBy: actor.label || actor.actorId,
+    },
+  });
+  return { id: String(q.id), deleted: true, deletedAt: deletedAt.toISOString() };
 }
 
 export async function answerUnansweredQuestion(

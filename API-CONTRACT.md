@@ -672,6 +672,24 @@ Writes staff+ (viewer read-only). Errors `{success:false, code, message, message
   foreign id → 404 `UNANSWERED_NOT_FOUND`; re-answering updates in place.
   Unknown questions with no matched data join the queue (deduped per
   question, `occurrenceCount`/`lastSeenAt` bumped).
+- Owner list shapes for the client-FAQs frontend (default unchanged):
+  `GET /api/dev/clients/:id/unanswered?status=open&view=tree` also returns
+  `tree` (status → intent → question nodes `{key,label,count,children}`);
+  `&questionOnly=1` (or `fields=question`) makes `items`/tree children slim
+  question-only rows `{id,question,intent,resolved,status,occurrenceCount,
+  lastSeenAt,createdAt}`.
+- `DELETE /api/dev/clients/:id/unanswered/:uid` (owner) and
+  `DELETE /api/portal/unanswered/:id` (staff+) → `{id, deleted:true,
+  deletedAt}`. Soft delete (row + learned FAQ/memory kept), tenant-scoped
+  (foreign/already-deleted id → 404 `UNANSWERED_NOT_FOUND`), audited
+  (`owner.unanswered.delete` / `portal.unanswered.delete`); the row leaves
+  every queue list/count.
+- `GET /api/public/stats` → `{available, clients, businesses (alias of
+  clients), conversations, messagesAnswered, portalUsers, generatedAt}` —
+  live counts of non-deleted rows only. A genuine zero is `0` with
+  `available:true` (show it as-is, never hide/decorate); a count that
+  cannot be read is `null` with `available:false` (never a fabricated 0),
+  is not cached, and is sent `Cache-Control: no-store`.
 
 ### Channels
 - `GET /api/portal/channels` → `{facebook, whatsapp, channels[], licensed:{facebook,whatsapp}, cap:{monthlyMessageCap,messagesThisMonth,capReached}, note}`.
