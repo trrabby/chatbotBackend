@@ -37,7 +37,10 @@ export async function chatHistory(clientKey: string, sessionId: string, limit = 
       .map((r) => {
         const meta = (r.metadata && typeof r.metadata === "object") ? r.metadata : {};
         const quote = meta.replyTo && typeof meta.replyTo.content === "string"
-          ? { role: meta.replyTo.role === "user" ? "user" as const : "assistant" as const, content: String(meta.replyTo.content).slice(0, 300) }
+          ? { role: meta.replyTo.role === "user" ? "user" as const : "assistant" as const,
+              content: String(meta.replyTo.content).slice(0, 300),
+              ...(meta.replyTo.entity && typeof meta.replyTo.entity === "object"
+                ? { entity: meta.replyTo.entity } : {}) }
           : null;
         return {
           role: r.role as "user" | "assistant",

@@ -88,7 +88,10 @@ export interface AnsweringInput {
   history?: { role: "user" | "assistant"; content: string }[];
   memoryText?: string;
   ownerInstructions?: string;
-  replyTo?: { role: "user" | "assistant"; content: string };
+  replyTo?: { role: "user" | "assistant"; content: string;
+    entity?: { type?: string; id?: string | number; slug?: string; productSlug?: string;
+      name?: string; nameBn?: string; price?: number | null;
+      planType?: string | null; url?: string } };
   verifiedUser?: boolean;
   /** Live facts the caller already fetched deterministically (shipping
    *  quote, offers, policy, contacts, reviews…) — changing data, always
@@ -501,9 +504,14 @@ async function verifyFaqLiveFacts(
 }
 
 /* ── 4. unified grounded answer / clarifying question ────────────────── */
-const quoteLine = (input: AnsweringInput): string => input.replyTo
-  ? `The customer is replying to this earlier ${input.replyTo.role === "assistant" ? "message from you (the assistant)" : "message of theirs"}: «${input.replyTo.content}»\nTheir message below is ABOUT that quoted message.\n\n`
-  : "";
+const quoteLine = (input: AnsweringInput): string => {
+  if (!input.replyTo) return "";
+  const e = input.replyTo.entity;
+  const entityLine = e?.name
+    ? `The customer swiped this ${e.type || "product/package"} card: ${e.name}${e.nameBn ? ` (${e.nameBn})` : ""}${e.slug ? ` [slug: ${e.slug}]` : ""}${e.price !== null && e.price !== undefined ? ` [price: ${e.price}]` : ""}${e.planType ? ` [plan: ${e.planType}]` : ""}. Their message is ABOUT THIS EXACT entity — resolve "this / it / that / dam koto" against it, never another product/package.\n`
+    : "";
+  return `${entityLine}The customer is replying to this earlier ${input.replyTo.role === "assistant" ? "message from you (the assistant)" : "message of theirs"}: «${input.replyTo.content}»\nTheir message below is ABOUT that quoted message.\n\n`;
+};
 async function composeUnified(
   input: AnsweringInput, extraction: Extraction, items: MatchedItem[],
   ai: (m: AiMessage[]) => Promise<string | null>,

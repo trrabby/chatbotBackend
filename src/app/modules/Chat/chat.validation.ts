@@ -43,5 +43,18 @@ export const sendMessageSchema = z.object({
   replyTo: z.object({
     role: z.enum(["user", "assistant"]),
     content: z.string().min(1).max(600),
+    /* Swiped product/package card: entity context so the bot knows
+       exactly which line/card the follow-up is about. */
+    entity: z.object({
+      type: z.string().max(40).optional(),
+      id: z.union([z.string().max(120), z.number()]).optional(),
+      slug: z.string().max(160).optional(),
+      productSlug: z.string().max(160).optional(),
+      name: z.string().max(200).optional(),
+      nameBn: z.string().max(200).optional(),
+      price: z.number().nonnegative().max(1e9).nullable().optional(),
+      planType: z.string().max(60).nullable().optional(),
+      url: z.string().max(500).optional(),
+    }).optional(),
   }).optional(),
 });

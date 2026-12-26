@@ -212,8 +212,8 @@ async function finishConfirmed(clientKey: string, key: string, lang: Lang, state
       ? "খুব দুঃখিত — আপনার গিফট অর্ডারটি দেওয়ার সময় সমস্যা হয়েছে, তাই অর্ডারটি হয়নি। "
       : "খুব দুঃখিত — শপের অর্ডারের তথ্য অসম্পূর্ণ থাকায় (যোগাযোগের ফোন নম্বর ও সঠিক পণ্য দরকার) এই গিফট অর্ডারটি দিতে পারিনি। ";
   return { done: true, quickReplies: [], reply: txt(lang,
-    `${prefaceEn}If you'd like, tell me your name, phone and email and the shop will contact you to arrange this gift for ${state.recipient || "your recipient"} — completely optional.`,
-    `${prefaceBn}আপনি চাইলে আপনার নাম, ফোন ও ইমেইল বলুন — শপ ${state.recipient || "প্রাপকের"} জন্য এই উপহারের ব্যবস্থা করতে যোগাযোগ করবে — সম্পূর্ণ ঐচ্ছিক।`) };
+    `${prefaceEn}If you'd like, tell me your name, phone and email and the shop will contact you to arrange this gift for ${state.recipient || "your recipient"}.`,
+    `${prefaceBn}আপনি চাইলে আপনার নাম, ফোন ও ইমেইল বলুন — শপ ${state.recipient || "প্রাপকের"} জন্য এই উপহারের ব্যবস্থা করতে যোগাযোগ করবে।`) };
 }
 
 /**
@@ -223,8 +223,8 @@ async function finishConfirmed(clientKey: string, key: string, lang: Lang, state
  */
 function giftUnavailableReply(lang: Lang): GiftFlowReply {
   return { done: true, quickReplies: [], reply: txt(lang,
-    "I'm sorry — gift ordering isn't available at this shop right now, so I can't place a gift order for you at the moment. If you'd like, tell me your name, phone and email and the shop will contact you to help arrange a gift — completely optional. In the meantime, I can still show you products that would make a great gift!",
-    "দুঃখিত — এই শপে এই মুহূর্তে গিফট অর্ডার করা যাচ্ছে না, তাই এখন আপনার জন্য গিফট অর্ডার দিতে পারছি না। আপনি চাইলে আপনার নাম, ফোন ও ইমেইল বলুন — শপ উপহারের ব্যবস্থা করতে যোগাযোগ করবে — সম্পূর্ণ ঐচ্ছিক। এর মধ্যে, উপহার হিসেবে ভালো হবে এমন পণ্য দেখিয়ে দিতে পারি!") };
+    "I'm sorry — gift ordering isn't available at this shop right now, so I can't place a gift order for you at the moment. If you'd like, tell me your name, phone and email and the shop will contact you to help arrange a gift. In the meantime, I can still show you products that would make a great gift!",
+    "দুঃখিত — এই শপে এই মুহূর্তে গিফট অর্ডার করা যাচ্ছে না, তাই এখন আপনার জন্য গিফট অর্ডার দিতে পারছি না। আপনি চাইলে আপনার নাম, ফোন ও ইমেইল বলুন — শপ উপহারের ব্যবস্থা করতে যোগাযোগ করবে। এর মধ্যে, উপহার হিসেবে ভালো হবে এমন পণ্য দেখিয়ে দিতে পারি!") };
 }
 
 export const GiftService = {

@@ -48,6 +48,12 @@ export interface ChatReply { sessionId: string; reply: string; intent: string; l
   replyScript?: ReplyScript;
   /** Phase 2 mirror internal state (snapshot served on source failure). */
   mirror?: { topic: string; snapshotServed: boolean; lastSuccessAt: string | null } }
+/** Swiped product/package card entity carried with a quoted reply. */
+export interface ReplyEntity { type?: string; id?: string | number; slug?: string;
+  productSlug?: string; name?: string; nameBn?: string;
+  price?: number | null; planType?: string | null; url?: string }
+export interface ReplyQuote { role: "user" | "assistant"; content: string;
+  entity?: ReplyEntity }
 export interface ChatInput { sessionId?: string; visitorId?: string; message: string; area?: "inside" | "outside"; subtotal?: number; shopJwt?: string; phone?: string; orderNumber?: string; language?: Lang;
   /** V4 */ channel?: "web" | "messenger"; action?: { type: "add_to_cart" | "apply_coupon" | "product_details" | "see_more" | "track_shipment" | "track_order" | "offers" | "shipping" | "gift" | "support" | "browse" | "menu" | "about" | "lead"; productId?: string; variantId?: number; quantity?: number; code?: string; presetId?: string;
   /** V4.3: guest cart items for coupon eligibility (guests have no shop cart). */
@@ -55,7 +61,7 @@ export interface ChatInput { sessionId?: string; visitorId?: string; message: st
   /** V5.2: WhatsApp-style quoted reply — the earlier message (the
    *  customer's or the bot's) this message is replying TO. Sanitised in
    *  handle(): whitespace-collapsed, capped at 300 chars. */
-  replyTo?: { role: "user" | "assistant"; content: string };
+  replyTo?: ReplyQuote;
   /** V6 K-04: INTERNAL ONLY — set by trusted server-side callers (never from
    *  the public widget payload; the zod schema does not accept it). Unlocks
    *  private-tier knowledge. A verified shopJwt also counts. */
@@ -112,14 +118,14 @@ export interface AiCtx {
   memoryText?: string;
   ownerInstructions?: string;
   /** V5.2: the quoted message this turn replies to (WhatsApp-style). */
-  replyTo?: { role: "user" | "assistant"; content: string };
+  replyTo?: ReplyQuote;
 }
 const aiMessages = (lang: Lang, message: string, facts: string, ctx?: AiCtx, conversational = false) => {
   // V5.2: a quoted reply rides at the TOP of the customer's message, so
   // the AI reads the follow-up ("and its price?") against the exact
   // earlier message it answers — not against the whole history at once.
   const quoteLine = ctx?.replyTo
-    ? `The customer is replying to this earlier ${ctx.replyTo.role === "assistant" ? "message from you (the assistant)" : "message of theirs"}: «${ctx.replyTo.content}»\nTheir message below is ABOUT that quoted message — resolve "this / it / that" against it first.\n\n`
+    ? `${ctx.replyTo.entity?.name ? `The customer swiped this ${ctx.replyTo.entity.type || "product/package"} card: ${ctx.replyTo.entity.name}${ctx.replyTo.entity.slug ? ` [slug: ${ctx.replyTo.entity.slug}]` : ""}${ctx.replyTo.entity.price !== null && ctx.replyTo.entity.price !== undefined ? ` [price: ${ctx.replyTo.entity.price}]` : ""}. Their message is ABOUT THIS EXACT entity — resolve "this / it / that / dam koto" against it, never another product/package.\n` : ""}The customer is replying to this earlier ${ctx.replyTo.role === "assistant" ? "message from you (the assistant)" : "message of theirs"}: «${ctx.replyTo.content}»\nTheir message below is ABOUT that quoted message — resolve "this / it / that" against it first.\n\n`
     : "";
   return [
   // Factual answers (aiCompose): the facts ride INSIDE the system prompt
@@ -304,7 +310,7 @@ async function suggestSearchTerms(query: string): Promise<string[]> {
       .filter(s => s.length >= 3 && s.length <= 60 && !/AI-ANSWER|happy to help|search term/i.test(s)).slice(0, 2);
   } catch { return []; }
 }
-async function persist(sessionId: string | undefined, clientKey: string, visitorId: string | undefined, userMsg: string, reply: ChatReply, channel: string = "web", replyTo?: { role: "user" | "assistant"; content: string }) {
+async function persist(sessionId: string | undefined, clientKey: string, visitorId: string | undefined, userMsg: string, reply: ChatReply, channel: string = "web", replyTo?: ReplyQuote) {
   try {
     const session = sessionId
       ? await prisma.chatSession.upsert({ where: { id: sessionId }, create: { id: sessionId, clientKey, visitorId, channel }, update: {} })
@@ -313,7 +319,7 @@ async function persist(sessionId: string | undefined, clientKey: string, visitor
       // V5.2: the quote rides in the user row's metadata JSON (the column
       // already exists — no migration), so transcripts keep WHICH message
       // was replied to, not just the follow-up text.
-      { sessionId: session.id, role: "user", content: userMsg, ...(replyTo ? { metadata: { replyTo } } : {}) },
+      { sessionId: session.id, role: "user", content: userMsg, ...(replyTo ? { metadata: { replyTo } as any } : {}) },
       { sessionId: session.id, role: "assistant", content: reply.reply, intent: reply.intent,
         ...(reply.answerLogId || reply.cards?.length ? { metadata: { answerLogId: reply.answerLogId || null, faqEntryId: reply.faqEntryId || null, answering: reply.answering || null, cards: reply.cards || [], mirror: reply.mirror || null } as any } : {}) } ] });
     return session.id;
@@ -349,9 +355,24 @@ export const ChatService = {
     // V5.2: sanitise the quoted reply (WhatsApp-style): collapse
     // whitespace, cap at 300 chars, drop it entirely when empty. The
     // role is coerced to the enum — anything else becomes "assistant".
-    const replyTo: { role: "user" | "assistant"; content: string } | undefined = (() => {
+    const replyTo: ReplyQuote | undefined = (() => {
       const c = typeof rawInput.replyTo?.content === "string" ? rawInput.replyTo.content.replace(/\s+/g, " ").trim().slice(0, 300) : "";
-      return c ? { role: rawInput.replyTo?.role === "user" ? "user" as const : "assistant" as const, content: c } : undefined;
+      if (!c) return undefined;
+      const rawE: any = rawInput.replyTo?.entity;
+      const str = (v: unknown, cap: number) => typeof v === "string" && v.trim()
+        ? v.replace(/\s+/g, " ").trim().slice(0, cap) : undefined;
+      const entity: ReplyEntity | undefined = rawE && typeof rawE === "object" ? {
+        type: str(rawE.type, 40),
+        id: rawE.id !== undefined && rawE.id !== null ? String(rawE.id).slice(0, 120) : undefined,
+        slug: str(rawE.slug, 160), productSlug: str(rawE.productSlug, 160),
+        name: str(rawE.name, 200), nameBn: str(rawE.nameBn, 200),
+        price: typeof rawE.price === "number" && Number.isFinite(rawE.price) && rawE.price >= 0
+          ? rawE.price : undefined,
+        planType: str(rawE.planType, 60),
+        url: str(rawE.url, 500),
+      } : undefined;
+      return { role: rawInput.replyTo?.role === "user" ? "user" as const : "assistant" as const,
+        content: c, ...(entity?.name || entity?.slug ? { entity } : {}) };
     })();
     // V4 settings-driven toggles (resolved shop > DB > .env; best-effort).
     const resolved = await SettingsService.getResolved(clientKey).catch(() => null);   // V5.4: per-client overrides
@@ -371,6 +392,14 @@ export const ChatService = {
     // language. Ambiguous messages ("yes.", a name, a number) keep the
     // previous script. An explicit directive ("reply in English") is a
     // standing preference; Banglish still answers in Roman Bangla.
+    // Swiped product/package card: that entity is now in focus, so
+    // "dam koto?" / "tell me more" / lead interest resolve to it.
+    if (replyTo?.entity?.name) {
+      mem.lastEntity = { slug: replyTo.entity.productSlug || replyTo.entity.slug,
+        name: replyTo.entity.name, topic: replyTo.entity.type || "product" };
+      mem.contextProduct = { id: replyTo.entity.id !== undefined ? String(replyTo.entity.id) : undefined, name: replyTo.entity.name,
+        price: replyTo.entity.price ?? undefined };
+    }
     const script: ReplyScript = dir
       ? (dir.lang === "bn" && detectReplyScript(input.message) === "banglish" ? "banglish" : dir.lang)
       : resolveReplyScript(input.message, {
@@ -502,9 +531,9 @@ export const ChatService = {
           productInterest: interest, channel, source: mem.pendingLeadOffer.source });
         mem.pendingLeadOffer = undefined;
         reply = txt3(script,
-          `Thank you${leadDetails.name ? `, ${leadDetails.name}` : ""}. Please share your phone number (or email) so the team can contact you${interest ? ` about ${interest}` : ""}. It's completely optional — you can also keep chatting.`,
-          `ধন্যবাদ${leadDetails.name ? `, ${leadDetails.name}` : ""}। টিম যাতে যোগাযোগ করতে পারে${interest ? ` (${interest} সম্পর্কে)` : ""}, আপনার ফোন নম্বর (অথবা ইমেইল) দিন। এটি সম্পূর্ণ ঐচ্ছিক — চাইলে কথা চালিয়ে যেতে পারেন।`,
-          `Dhonnobad${leadDetails.name ? `, ${leadDetails.name}` : ""}. Team jate jogajog korte pare${interest ? ` (${interest} somporke)` : ""}, apnar phone number (othoba email) din. Eta sompurno oichhik — chaile kotha chaliye jete paren.`);
+          `Thank you${leadDetails.name ? `, ${leadDetails.name}` : ""}. Please share your phone number (or email) so the team can contact you${interest ? ` about ${interest}` : ""}.`,
+          `ধন্যবাদ${leadDetails.name ? `, ${leadDetails.name}` : ""}। টিম যাতে যোগাযোগ করতে পারে${interest ? ` (${interest} সম্পর্কে)` : ""}, আপনার ফোন নম্বর (অথবা ইমেইল) দিন।`,
+          `Dhonnobad${leadDetails.name ? `, ${leadDetails.name}` : ""}. Team jate jogajog korte pare${interest ? ` (${interest} somporke)` : ""}, apnar phone number (othoba email) din.`);
         handledByFlow = true; replyIntent = "lead_capture";
       } else if (isYes && offerWasAsked) {
         const interest = mem.pendingLeadOffer?.interest || pendingAskNow?.productInterest || mem.lastEntity?.name;
@@ -514,13 +543,13 @@ export const ChatService = {
         mem.pendingLeadOffer = undefined;
         reply = mem.customer?.name
           ? txt3(script,
-            `Thank you, ${mem.customer.name}. Please share your phone number (or email) so the team can contact you${interest ? ` about ${interest}` : ""}. It's completely optional — you can also keep chatting.`,
-            `ধন্যবাদ, ${mem.customer.name}। টিম যাতে যোগাযোগ করতে পারে${interest ? ` (${interest} সম্পর্কে)` : ""}, আপনার ফোন নম্বর (অথবা ইমেইল) দিন। এটি সম্পূর্ণ ঐচ্ছিক — চাইলে কথা চালিয়ে যেতে পারেন।`,
-            `Dhonnobad, ${mem.customer.name}. Team jate jogajog korte pare${interest ? ` (${interest} somporke)` : ""}, apnar phone number (othoba email) din. Eta sompurno oichhik — chaile kotha chaliye jete paren.`)
+            `Thank you, ${mem.customer.name}. Please share your phone number (or email) so the team can contact you${interest ? ` about ${interest}` : ""}.`,
+            `ধন্যবাদ, ${mem.customer.name}। টিম যাতে যোগাযোগ করতে পারে${interest ? ` (${interest} সম্পর্কে)` : ""}, আপনার ফোন নম্বর (অথবা ইমেইল) দিন।`,
+            `Dhonnobad, ${mem.customer.name}. Team jate jogajog korte pare${interest ? ` (${interest} somporke)` : ""}, apnar phone number (othoba email) din.`)
           : txt3(script,
-            `Of course. Please leave your name and phone number (or email) here and the team will contact you${interest ? ` about ${interest}` : ""}. It's completely optional — you can also keep chatting.`,
-            `অবশ্যই। আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) এখানে দিন, টিম যোগাযোগ করবে${interest ? ` (${interest} সম্পর্কে)` : ""}। এটি সম্পূর্ণ ঐচ্ছিক — চাইলে কথা চালিয়ে যেতে পারেন।`,
-            `Obosshoi. Apnar naam o phone number (othoba email) ekhane din, team jogajog korbe${interest ? ` (${interest} somporke)` : ""}. Eta sompurno oichhik — chaile kotha chaliye jete paren.`);
+            `Of course. Please leave your name and phone number (or email) here and the team will contact you${interest ? ` about ${interest}` : ""}.`,
+            `অবশ্যই। আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) এখানে দিন, টিম যোগাযোগ করবে${interest ? ` (${interest} সম্পর্কে)` : ""}।`,
+            `Obosshoi. Apnar naam o phone number (othoba email) ekhane din, team jogajog korbe${interest ? ` (${interest} somporke)` : ""}.`);
         handledByFlow = true; replyIntent = "lead_capture";
       } else if (intent === "buy" && !pendingAskNow) {
         const details = parseLeadDetails(input.message);
@@ -543,9 +572,9 @@ export const ChatService = {
         } else {
           LeadsService.setPendingLeadAsk(sessionKey, { productInterest: interest, channel, source: "buy_intent" });
           reply = txt3(script,
-            `${details.name ? `Thank you, ${details.name}. ` : "Great — "}To start${interest ? ` with ${interest}` : ""}, please share your phone number (or email) so the team can contact you and confirm the package. It's completely optional — you can also keep chatting and ask me anything first.`,
-            `${details.name ? `ধন্যবাদ, ${details.name}। ` : "দারুণ — "}${interest ? `${interest} ` : ""}শুরু করতে আপনার ফোন নম্বর (অথবা ইমেইল) দিন, টিম যোগাযোগ করে প্যাকেজ নিশ্চিত করবে। এটি সম্পূর্ণ ঐচ্ছিক — চাইলে আগে এখানে সব জেনে নিতে পারেন।`,
-            `${details.name ? `Dhonnobad, ${details.name}. ` : "Darun — "}${interest ? `${interest} ` : ""}shuru korte apnar phone number (othoba email) din, team jogajog kore package nishchit korbe. Eta sompurno oichhik — chaile age ekhane sob jene nite paren.`);
+            `${details.name ? `Thank you, ${details.name}. ` : "Great — "}To start${interest ? ` with ${interest}` : ""}, please share your phone number (or email) so the team can contact you and confirm the package.`,
+            `${details.name ? `ধন্যবাদ, ${details.name}। ` : "দারুণ — "}${interest ? `${interest} ` : ""}শুরু করতে আপনার ফোন নম্বর (অথবা ইমেইল) দিন, টিম যোগাযোগ করে প্যাকেজ নিশ্চিত করবে।`,
+            `${details.name ? `Dhonnobad, ${details.name}. ` : "Darun — "}${interest ? `${interest} ` : ""}shuru korte apnar phone number (othoba email) din, team jogajog kore package nishchit korbe.`);
         }
         handledByFlow = true; replyIntent = "lead_capture";
       }
@@ -560,6 +589,7 @@ export const ChatService = {
         && !LeadsService.getPendingLeadAsk(sessionKey)) {
       const mirror = await mirrorAnswerFor(clientKey, input.message, lang, {
         script, contextEntity: mem.lastEntity, lastTopic: mem.lastTopic,
+        quotedEntity: replyTo?.entity,
         historyTexts: mem.history.map((h) => h.content),
       }).catch(() => null);
       if (mirror) {
@@ -626,9 +656,9 @@ export const ChatService = {
       if (!answered) {
         unanswered = true; // learning queue: owner/client answers in dashboard
         reply = txt3(script,
-          `I can help with our products, services, packages and pricing${mem.lastEntity ? ` — including ${mem.lastEntity.name}` : ""}, and with starting a project. Ask me about a product or package, or leave your name and phone number (or email) and the team will contact you. It's completely optional.`,
-          `আমি আমাদের পণ্য, সেবা, প্যাকেজ ও মূল্য সম্পর্কে সাহায্য করতে পারি${mem.lastEntity ? ` — ${mem.lastEntity.name}সহ` : ""}, এবং প্রজেক্ট শুরু করতেও। কোনো পণ্য বা প্যাকেজ সম্পর্কে জিজ্ঞাসা করুন, অথবা আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) দিন, টিম যোগাযোগ করবে। এটি সম্পূর্ণ ঐচ্ছিক।`,
-          `Ami amader ponno, seba, package o dam somporke sahajjo korte pari${mem.lastEntity ? ` — ${mem.lastEntity.name} shoho` : ""}, ebong project shuru korteo. Kono ponno ba package somporke jigges korun, othoba apnar naam o phone number (othoba email) din, team jogajog korbe. Eta sompurno oichhik.`);
+          `I can help with our products, services, packages and pricing${mem.lastEntity ? ` — including ${mem.lastEntity.name}` : ""}, and with starting a project. Ask me about a product or package, or leave your name and phone number (or email) and the team will contact you.`,
+          `আমি আমাদের পণ্য, সেবা, প্যাকেজ ও মূল্য সম্পর্কে সাহায্য করতে পারি${mem.lastEntity ? ` — ${mem.lastEntity.name}সহ` : ""}, এবং প্রজেক্ট শুরু করতেও। কোনো পণ্য বা প্যাকেজ সম্পর্কে জিজ্ঞাসা করুন, অথবা আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) দিন, টিম যোগাযোগ করবে।`,
+          `Ami amader ponno, seba, package o dam somporke sahajjo korte pari${mem.lastEntity ? ` — ${mem.lastEntity.name} shoho` : ""}, ebong project shuru korteo. Kono ponno ba package somporke jigges korun, othoba apnar naam o phone number (othoba email) din, team jogajog korbe.`);
         if (leadCaptureEnabled) {
           mem.pendingLeadOffer = { interest: mem.lastEntity?.name, source: "nonshop_guard" };
         }
@@ -840,8 +870,8 @@ export const ChatService = {
           source: input.action.presetId ? `preset:${input.action.presetId}` : "preset",
         });
         reply = txt(lang,
-          "Of course — leave your name and phone number (or email) here and we'll contact you. It's completely optional; you can also just keep chatting.",
-          "অবশ্যই — আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) এখানে দিন, আমরা যোগাযোগ করব। এটি সম্পূর্ণ ঐচ্ছিক; চাইলে শুধু কথা চালিয়ে যেতে পারেন।");
+          "Of course — leave your name and phone number (or email) here and we'll contact you.",
+          "অবশ্যই — আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) এখানে দিন, আমরা যোগাযোগ করব।");
       } else {
         reply = txt(lang,
           "Callback requests are turned off right now — please use the contact details on the website, or keep chatting and I'll help here.",
@@ -890,9 +920,9 @@ export const ChatService = {
             // route the name as a product search.
             if (details.name) mem.customer = { ...mem.customer, name: details.name };
             reply = txt3(script,
-              `${details.name ? `Thank you, ${details.name}. ` : "Of course. "}Please share your phone number (or email) so the team can contact you${ask.productInterest ? ` about ${ask.productInterest}` : ""}. It's completely optional — you can also keep chatting.`,
-              `${details.name ? `ধন্যবাদ, ${details.name}। ` : "অবশ্যই। "}টিম যাতে যোগাযোগ করতে পারে${ask.productInterest ? ` (${ask.productInterest} সম্পর্কে)` : ""}, আপনার ফোন নম্বর (অথবা ইমেইল) দিন। এটি সম্পূর্ণ ঐচ্ছিক — চাইলে কথা চালিয়ে যেতে পারেন।`,
-              `${details.name ? `Dhonnobad, ${details.name}. ` : "Obosshoi. "}Team jate jogajog korte pare${ask.productInterest ? ` (${ask.productInterest} somporke)` : ""}, apnar phone number (othoba email) din. Eta sompurno oichhik — chaile kotha chaliye jete paren.`);
+              `${details.name ? `Thank you, ${details.name}. ` : "Of course. "}Please share your phone number (or email) so the team can contact you${ask.productInterest ? ` about ${ask.productInterest}` : ""}.`,
+              `${details.name ? `ধন্যবাদ, ${details.name}। ` : "অবশ্যই। "}টিম যাতে যোগাযোগ করতে পারে${ask.productInterest ? ` (${ask.productInterest} সম্পর্কে)` : ""}, আপনার ফোন নম্বর (অথবা ইমেইল) দিন।`,
+              `${details.name ? `Dhonnobad, ${details.name}. ` : "Obosshoi. "}Team jate jogajog korte pare${ask.productInterest ? ` (${ask.productInterest} somporke)` : ""}, apnar phone number (othoba email) din.`);
             handledByFlow = true; replyIntent = "lead_capture";
           } else {
             // Unrelated message: don't trap the customer in the ask.
@@ -958,15 +988,15 @@ export const ChatService = {
           LeadsService.setPendingLeadAsk(sessionKey, { productInterest: mem.lastEntity?.name, channel, source: "support" });
           mem.pendingLeadOffer = { interest: mem.lastEntity?.name, source: "support" };
           reply += `\n\n${txt3(script,
-            "Or leave your name and phone number (or email) here and the team will contact you. It's completely optional — you can also keep chatting.",
-            "অথবা আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) এখানে দিন, টিম যোগাযোগ করবে। এটি সম্পূর্ণ ঐচ্ছিক — চাইলে কথা চালিয়ে যেতে পারেন।",
-            "Othoba apnar naam o phone number (othoba email) ekhane din, team jogajog korbe. Eta sompurno oichhik — chaile kotha chaliye jete paren.")}`;
+            "Or leave your name and phone number (or email) here and the team will contact you.",
+            "অথবা আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) এখানে দিন, টিম যোগাযোগ করবে।",
+            "Othoba apnar naam o phone number (othoba email) ekhane din, team jogajog korbe.")}`;
         }
       } else if (leadCaptureEnabled) {
         LeadsService.setPendingLeadAsk(sessionKey, { productInterest: undefined, channel, source: "support" });
         reply = txt(lang,
-          "I don't have a direct phone, email or WhatsApp number for the shop saved here — the fastest way to reach a person is the contact page on the shop's website. Or, if you'd like, leave your name, phone and email here and the shop will contact you. It's completely optional, and we can keep chatting either way.",
-          "শপের সরাসরি ফোন, ইমেইল বা হোয়াটসঅ্যাপ নম্বর আমার কাছে সেভ করা নেই — কারো সাথে যোগাযোগের দ্রুততম উপায় শপের ওয়েবসাইটের যোগাযোগ পেজ। অথবা চাইলে আপনার নাম, ফোন ও ইমেইল এখানে দিন, শপ আপনার সাথে যোগাযোগ করবে। এটি সম্পূর্ণ ঐচ্ছিক, না দিলেও কথা চালিয়ে যেতে পারবেন।");
+          "I don't have a direct phone, email or WhatsApp number for the shop saved here — the fastest way to reach a person is the contact page on the shop's website. Or, if you'd like, leave your name, phone and email here and the shop will contact you.",
+          "শপের সরাসরি ফোন, ইমেইল বা হোয়াটসঅ্যাপ নম্বর আমার কাছে সেভ করা নেই — কারো সাথে যোগাযোগের দ্রুততম উপায় শপের ওয়েবসাইটের যোগাযোগ পেজ। অথবা চাইলে আপনার নাম, ফোন ও ইমেইল এখানে দিন, শপ আপনার সাথে যোগাযোগ করবে।");
       } else {
         reply = txt(lang,
           "You can reach a person at the shop through the contact page on the shop's website — they'll be happy to help you directly.",
@@ -1357,8 +1387,8 @@ export const ChatService = {
           notePitch(sessionKey);
           LeadsService.setPendingLeadAsk(sessionKey, { productInterest: info.name, channel, source: "not_listed" });
           reply += `\n\n${txt(lang,
-            `This shop doesn't carry "${info.name}" yet. If you'd like, I can note it down and let you know if it arrives — just share your name, phone and email. It's completely optional, and we can keep chatting either way.`,
-            `এই শপে এখনো "${info.name}" পাওয়া যায় না। আপনি চাইলে নোট করে রাখব এবং এলে জানিয়ে দেব — আপনার নাম, ফোন ও ইমেইল দিন। এটি সম্পূর্ণ ঐচ্ছিক, না দিলেও কথা চালিয়ে যেতে পারবেন।`)}`;
+            `This shop doesn't carry "${info.name}" yet. If you'd like, I can note it down and let you know if it arrives — just share your name, phone and email.`,
+            `এই শপে এখনো "${info.name}" পাওয়া যায় না। আপনি চাইলে নোট করে রাখব এবং এলে জানিয়ে দেব — আপনার নাম, ফোন ও ইমেইল দিন।`)}`;
         }
       } else {
         const { facts } = await shopFactsForAi();
@@ -1381,7 +1411,7 @@ export const ChatService = {
         const first = products[0];
         if (leadCaptureEnabled && first && products.every(p => p.stock !== undefined && p.stock <= 0)) {
           LeadsService.setPendingLeadAsk(sessionKey, { productInterest: first.name, channel, source: "out_of_stock" });
-          reply += `\n\n${txt(lang, `It's out of stock right now, though — if you'd like, I can let you know the moment "${first.name}" is back. Just share a phone number or email. It's completely optional, and we can keep chatting either way.`, `তবে এটি এখন স্টকে নেই — চাইলে "${first.name}" স্টকে এলেই জানিয়ে দেব। শুধু একটি ফোন নম্বর বা ইমেইল দিন। এটি সম্পূর্ণ ঐচ্ছিক, না দিলেও কথা চালিয়ে যেতে পারি।`)}`;
+          reply += `\n\n${txt(lang, `It's out of stock right now, though — if you'd like, I can let you know the moment "${first.name}" is back. Just share a phone number or email.`, `তবে এটি এখন স্টকে নেই — চাইলে "${first.name}" স্টকে এলেই জানিয়ে দেব। শুধু একটি ফোন নম্বর বা ইমেইল দিন।`)}`;
         }
       } else if (res && res.kind === "clarify") {
         // reply already holds the ONE clarifying question; no cards, no pitch.
@@ -1398,8 +1428,8 @@ export const ChatService = {
         if (leadCaptureEnabled) {
           LeadsService.setPendingLeadAsk(sessionKey, { productInterest: problem.slice(0, 80), channel, source: "not_listed" });
           reply += `\n\n${txt(lang,
-            `If you'd like, I can note this need down and let you know if the shop brings in something for it — just share your name and a phone number or email. It's completely optional, and we can keep chatting either way.`,
-            `চাইলে এই প্রয়োজনটি নোট করে রাখব — শপে এর জন্য কিছু এলে জানিয়ে দেব। আপনার নাম এবং একটি ফোন নম্বর বা ইমেইল দিন। এটি সম্পূর্ণ ঐচ্ছিক, না দিলেও কথা চালিয়ে যেতে পারি।`)}`;
+            `If you'd like, I can note this need down and let you know if the shop brings in something for it — just share your name and a phone number or email.`,
+            `চাইলে এই প্রয়োজনটি নোট করে রাখব — শপে এর জন্য কিছু এলে জানিয়ে দেব। আপনার নাম এবং একটি ফোন নম্বর বা ইমেইল দিন।`)}`;
         }
       }
     }
@@ -1500,8 +1530,8 @@ export const ChatService = {
         if (leadCaptureEnabled && allOutOfStock) {
           LeadsService.setPendingLeadAsk(sessionKey, { productInterest: products[0].name, channel, source: "out_of_stock" });
           reply += `\n\n${txt(lang,
-            `Everything matching is out of stock right now. If you'd like, I can let you know the moment "${products[0].name}" is back — just share a phone number or email and I'll set the alert for you. It's completely optional, and we can keep chatting either way.`,
-            `মিলে যাওয়া সব পণ্যই এখন স্টকে নেই। চাইলে "${products[0].name}" স্টকে এলেই জানিয়ে দেব — শুধু একটি ফোন নম্বর বা ইমেইল দিন, আমি অ্যালার্ট সেট করে রাখব। এটি সম্পূর্ণ ঐচ্ছিক, না দিলেও কথা চালিয়ে যেতে পারি।`)}`;
+            `Everything matching is out of stock right now. If you'd like, I can let you know the moment "${products[0].name}" is back — just share a phone number or email and I'll set the alert for you.`,
+            `মিলে যাওয়া সব পণ্যই এখন স্টকে নেই। চাইলে "${products[0].name}" স্টকে এলেই জানিয়ে দেব — শুধু একটি ফোন নম্বর বা ইমেইল দিন, আমি অ্যালার্ট সেট করে রাখব।`)}`;
         }
       } else {
         hadNoResults = true;
@@ -1526,8 +1556,8 @@ export const ChatService = {
           notePitch(sessionKey);
           LeadsService.setPendingLeadAsk(sessionKey, { productInterest: query, channel, source: "not_listed" });
           reply += `\n\n${txt(lang,
-            `This shop doesn't carry "${query}" yet. If you'd like, I can note it down and let you know if it arrives — just share your name and a phone number or email. It's completely optional, and we can keep chatting either way.`,
-            `এই শপে এখনো "${query}" পাওয়া যায় না। চাইলে নোট করে রাখব এবং এলে জানিয়ে দেব — আপনার নাম এবং ফোন বা ইমেইল দিন। এটি সম্পূর্ণ ঐচ্ছিক, না দিলেও কথা চালিয়ে যেতে পারি।`)}`;
+            `This shop doesn't carry "${query}" yet. If you'd like, I can note it down and let you know if it arrives — just share your name and a phone number or email.`,
+            `এই শপে এখনো "${query}" পাওয়া যায় না। চাইলে নোট করে রাখব এবং এলে জানিয়ে দেব — আপনার নাম এবং ফোন বা ইমেইল দিন।`)}`;
         }
       }
     }

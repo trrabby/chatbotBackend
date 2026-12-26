@@ -872,6 +872,10 @@ export interface MirrorAnswer {
 export interface MirrorContext {
   script?: ReplyScript;
   contextEntity?: { slug?: string; name: string };
+  /** Swiped product/package card: narrow this turn to that entity
+   *  even when the follow-up names nothing ("dam koto?"). */
+  quotedEntity?: { type?: string; slug?: string; productSlug?: string;
+    name?: string; nameBn?: string; price?: number | null };
   lastTopic?: string;
   /** Recent message texts (for "is this number correct?" verification). */
   historyTexts?: string[];
@@ -1037,6 +1041,9 @@ export async function mirrorAnswerFor(
       && /\b(this|it|that|eta|seta)\b|এটা|এটি/i.test(norm)
       && /\b(price|pricing|cost|dam|koto|details?|feature|offer|discount|waiver)\b|দাম|মূল্য/i.test(norm))
     topic = /\b(offer|discount|waiver)\b/i.test(norm) ? "offers" : "pricing";
+  if (!topic && ctx.quotedEntity?.name
+      && /\b(price|pricing|cost|dam|koto|details?|feature|offer|discount|waiver|more)\b|দাম|মূল্য|বিস্তারিত/i.test(norm))
+    topic = /\b(offer|discount|waiver)\b/i.test(norm) ? "offers" : "pricing";
   if (!topic) return null;
 
   const [settings, routing] = await Promise.all([
@@ -1059,6 +1066,12 @@ export async function mirrorAnswerFor(
     .map((x) => x.c.productSlug || x.c.slug));
   // Context entity narrows follow-ups that name no entity themselves.
   const namedEntity = matchedProducts.size > 0;
+  // Swiped card wins over text scoring: exactly that package line,
+  // or that product's packages.
+  if (ctx.quotedEntity?.slug || ctx.quotedEntity?.productSlug) {
+    matchedProducts.clear();
+    matchedProducts.add(ctx.quotedEntity.slug || ctx.quotedEntity.productSlug as string);
+  }
   if (!namedEntity && ctx.contextEntity?.slug && (followMore || onlyNarrow
       || /\b(this|it|that)\b|এটা/i.test(norm)))
     matchedProducts.add(ctx.contextEntity.slug);
@@ -1213,9 +1226,9 @@ export async function mirrorAnswerFor(
         leadOffer: { interest: entity?.name, source: "domain_question" } };
     }
     const fallback = txt3(script,
-      `I don't have that in the published package information, so I won't guess who pays for the domain${entity ? ` for ${entity.name}` : ""} — it depends on the package/quotation. If you leave your name and phone number (or email), the team will confirm it exactly for your case. It's completely optional; you can also keep chatting.`,
-      `প্রকাশিত প্যাকেজ তথ্যে এটি নেই, তাই ডোমেইনের খরচ কে দেবে তা আমি অনুমান করে বলব না${entity ? ` (${entity.name}-এর জন্য)` : ""} — এটি প্যাকেজ/কোটেশনের ওপর নির্ভর করে। আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) রেখে গেলে টিম আপনার ক্ষেত্রে ঠিকভাবে নিশ্চিত করে জানাবে। এটি সম্পূর্ণ ঐচ্ছিক; চাইলে কথা চালিয়ে যেতে পারেন।`,
-      `Prokashito package totthye eta nei, tai domain-er khoroch ke debe ta ami onuman kore bolbo na${entity ? ` (${entity.name}-er jonno)` : ""} — eta package/quotation-er upor nirbhor kore. Apnar naam o phone number (othoba email) rekhe gele team apnar khetre thikbhabe nishchit kore janabe. Eta sompurno oichhik; chaile kotha chaliye jete paren.`);
+      `I don't have that in the published package information, so I won't guess who pays for the domain${entity ? ` for ${entity.name}` : ""} — it depends on the package/quotation. If you leave your name and phone number (or email), the team will confirm it exactly for your case.`,
+      `প্রকাশিত প্যাকেজ তথ্যে এটি নেই, তাই ডোমেইনের খরচ কে দেবে তা আমি অনুমান করে বলব না${entity ? ` (${entity.name}-এর জন্য)` : ""} — এটি প্যাকেজ/কোটেশনের ওপর নির্ভর করে। আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) রেখে গেলে টিম আপনার ক্ষেত্রে ঠিকভাবে নিশ্চিত করে জানাবে।`,
+      `Prokashito package totthye eta nei, tai domain-er khoroch ke debe ta ami onuman kore bolbo na${entity ? ` (${entity.name}-er jonno)` : ""} — eta package/quotation-er upor nirbhor kore. Apnar naam o phone number (othoba email) rekhe gele team apnar khetre thikbhabe nishchit kore janabe.`);
     return { ...base, cards: [], facts: fallback, fallback, deterministic: true, sources: [],
       leadOffer: { interest: entity?.name, source: "domain_question" } };
   }
@@ -1254,9 +1267,9 @@ export async function mirrorAnswerFor(
       // customer's name/phone (separate messages included) — chat turns
       // this leadOffer into a pending ask, never generic help.
       fallback += `\n\n${txt3(script,
-        "Or leave your name and phone number (or email) here and the team will contact you. It's completely optional — you can also keep chatting.",
-        "অথবা আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) এখানে দিন, টিম যোগাযোগ করবে। এটি সম্পূর্ণ ঐচ্ছিক — চাইলে কথা চালিয়ে যেতে পারেন।",
-        "Othoba apnar naam o phone number (othoba email) ekhane din, team jogajog korbe. Eta sompurno oichhik — chaile kotha chaliye jete paren.")}`;
+        "Or leave your name and phone number (or email) here and the team will contact you.",
+        "অথবা আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) এখানে দিন, টিম যোগাযোগ করবে।",
+        "Othoba apnar naam o phone number (othoba email) ekhane din, team jogajog korbe.")}`;
     }
     if (["terms", "privacy", "refund"].includes(topic) && body && body.length > 1800)
       fallback += `\n\n${txt3(script, `Full text: ${pageUrl}`, `সম্পূর্ণ লেখা: ${pageUrl}`, `Puro lekha: ${pageUrl}`)}`;
@@ -1288,9 +1301,9 @@ export async function mirrorAnswerFor(
       ? txt3(script, "Here are the current package offers and prices:", "বর্তমান প্যাকেজ অফার ও মূল্য:", "Bortoman package offer o dam:")
       : topic === "discount"
         ? txt3(script,
-          `I understand — the prices I can offer are the current published ones below; I can't add an extra waiver/discount beyond them. For a custom quote${entity ? ` on ${entity.name}` : ""}, leave your name and phone number (or email) and the team will check what is possible. It's completely optional.`,
-          `বুঝতে পেরেছি — আমি বর্তমান প্রকাশিত মূল্যই দিতে পারি; এর বাইরে অতিরিক্ত ছাড়/ওয়েভার দেওয়ার সুযোগ আমার নেই।${entity ? ` ${entity.name}-এর জন্য` : ""} কাস্টম কোট চাইলে আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) দিন, টিম দেখে জানাবে কী সম্ভব। এটি সম্পূর্ণ ঐচ্ছিক।`,
-          `Bujhte perechi — ami bortoman prokashito dam-i dite pari; er baire otirikto chhar/waiver dewar sujog amar nei.${entity ? ` ${entity.name}-er jonno` : ""} Custom quote chaile apnar naam o phone number (othoba email) din, team dekhe janabe ki sombhob. Eta sompurno oichhik.`)
+          `I understand — the prices I can offer are the current published ones below; I can't add an extra waiver/discount beyond them. For a custom quote${entity ? ` on ${entity.name}` : ""}, leave your name and phone number (or email) and the team will check what is possible.`,
+          `বুঝতে পেরেছি — আমি বর্তমান প্রকাশিত মূল্যই দিতে পারি; এর বাইরে অতিরিক্ত ছাড়/ওয়েভার দেওয়ার সুযোগ আমার নেই।${entity ? ` ${entity.name}-এর জন্য` : ""} কাস্টম কোট চাইলে আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) দিন, টিম দেখে জানাবে কী সম্ভব।`,
+          `Bujhte perechi — ami bortoman prokashito dam-i dite pari; er baire otirikto chhar/waiver dewar sujog amar nei.${entity ? ` ${entity.name}-er jonno` : ""} Custom quote chaile apnar naam o phone number (othoba email) din, team dekhe janabe ki sombhob.`)
         : topic === "service"
           ? txt3(script, "Here are our services:", "আমাদের সেবাসমূহ:", "Amader sebasomuho:")
           : topic === "list"

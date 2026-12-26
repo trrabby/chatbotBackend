@@ -126,12 +126,27 @@ ok(w.SWIPE_REPLY_THRESHOLD === 52 && w.swipeReplyOffset(0) === 0
   && w.swipeReplyOffset(52) === 52 && w.swipeReplyOffset(200) === 76,
   "swipe offset free then rubber-band capped");
 ok(!w.swipeReplyArmed(51) && w.swipeReplyArmed(52), "swipe arms at threshold");
-ok(["onPointerDown={onMsgPointerDown(msg, i)}", "onPointerMove={onMsgPointerMove(i)}",
+ok(["onSwipePointerDown(msgQuote(msg)", "onSwipePointerMove(",
   "setPointerCapture", "navigator.vibrate", "cb-swipeicon", "cb-swipebubble",
   "springing", "touch-action: pan-y", "prefers-reduced-motion: reduce",
   "cb-quotebar", "requestAnimationFrame(() => inputRef.current?.focus())"]
   .every((t) => src.includes(t)), "swipe pointer/icon/spring/reduced-motion wiring");
 ok(bundle.includes("cb-swipeicon") && bundle.includes("cb-swipebubble")
   && bundle.includes("data-swipe-reply-icon"), "bundle carries swipe-to-reply");
+
+// avatar at start/top, product/package card swipe + entity, textarea
+ok(src.includes(".cb-msgrow { display: flex; align-items: flex-start")
+  && src.includes("margin-top: 2px"), "avatar aligned to message top");
+ok(["cb-cardswipe", "entity: { type: c.type", "productSlug: c.productSlug",
+  "entity: { type: \"product\"", "Reply about this package",
+  "Reply about this product"].every((t) => src.includes(t)),
+  "mirror + product cards swipe with entity quote");
+ok(bundle.includes("cb-cardswipe"), "bundle carries card swipe");
+ok(!/completely optional|fully optional|সম্পূর্ণ ঐচ্ছিক|sompurno oichhik/i.test(src),
+  "lead prompt has no optional wording");
+ok(src.includes("<textarea ref={inputRef}") && src.includes("rows={1}")
+  && src.includes("maxHeight: 132") && src.includes('resize: "none"')
+  && src.includes("el.scrollHeight"), "composer textarea auto-height 5 lines");
+ok(bundle.includes("cb-input"), "bundle carries textarea composer");
 
 console.log(`widget-display: ${n} pass, 0 fail`);

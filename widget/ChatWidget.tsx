@@ -63,7 +63,7 @@ interface ChatSource { title: string; url: string; snippet?: string }
  *  CTA + demo links. Rendered as React text only — never raw HTML — and
  *  only http(s)/same-site URLs may render (safeCardUrl). */
 export interface MirrorCard {
-  id?: string; type?: string; slug?: string; image?: string | null;
+  id?: string; type?: string; slug?: string; productSlug?: string; image?: string | null;
   name?: string; nameBn?: string; tagline?: string; taglineBn?: string;
   price?: number | null; comparePrice?: number | null;
   priceLabel?: string; priceLabelBn?: string; planType?: string | null;
@@ -381,7 +381,10 @@ const PresetIcon = ({ name }: { name: string }) => (
 );
 const IconChat = () => (<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={PRESET_ICON_PATHS.chat} /><path d="M8.5 10.5h.01M12 10.5h.01M15.5 10.5h.01" strokeWidth="3" /></svg>);
 /** V5.2: a quoted earlier message (WhatsApp-style reply-to). */
-interface Quote { role: "user" | "assistant"; content: string }
+interface QuoteEntity { type?: string; id?: string; slug?: string;
+  productSlug?: string; name?: string; nameBn?: string;
+  price?: number | null; planType?: string | null; url?: string }
+interface Quote { role: "user" | "assistant"; content: string; entity?: QuoteEntity }
 interface Msg { role: "user" | "assistant"; text: string; products?: ChatProduct[]; recommendations?: ChatProduct[]; sources?: ChatSource[]; checkoutUrl?: string; actions?: MenuItem[]; cards?: MirrorCard[];
   /** Correction round: lead/link/message actions + reply script for
    *  per-message chrome (sources/lead labels follow the reply). */
@@ -562,10 +565,10 @@ const WIDGET_CSS = `
 .cb-rich { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cb-rich-bullet { display: flex; gap: 7px; align-items: flex-start; margin-top: 3px; }
 .cb-rich-bullet > span:first-child { color: #dc0050; font-weight: 900; }
-.cb-msgrow { display: flex; align-items: flex-end; gap: 8px; max-width: 94%; }
+.cb-msgrow { display: flex; align-items: flex-start; gap: 8px; max-width: 94%; }
 .cb-msgrow.user { flex-direction: row-reverse; align-self: flex-end; }
 .cb-msgrow.assistant { align-self: flex-start; }
-.cb-turnavatar { flex: none; width: 30px; height: 30px; border-radius: 50%; display: flex;
+.cb-turnavatar { flex: none; width: 30px; height: 30px; margin-top: 2px; border-radius: 50%; display: flex;
   align-items: center; justify-content: center; font-size: 12px; font-weight: 900; color: #fff;
   background: linear-gradient(140deg,#5c092f,#dc0050); box-shadow: 0 4px 12px rgba(92,9,47,.28); }
 .cb-turnavatar.user { background: linear-gradient(140deg,#374151,#111827); }
@@ -573,13 +576,17 @@ const WIDGET_CSS = `
    conversation body uses Nunito + Noto Sans Bengali. */
 .cb-chrome, .cb-chrome button, .cb-chrome a {
   font-family: 'Galada', 'Noto Sans Bengali', 'Nunito', sans-serif !important; }
+.cb-cardswipe { position: relative; touch-action: pan-y; max-width: 92%; }
+.cb-cardswipe > article, .cb-cardswipe > .cb-productcard { position: relative; z-index: 1; will-change: transform; }
+.cb-cardswipe .dragging { transition: none !important; user-select: none; -webkit-user-select: none; }
+.cb-cardswipe .springing { transition: transform .42s cubic-bezier(.2,1.45,.32,1); }
 .cb-leadprompt { margin-top: 8px; border: 1px solid #f3c2d4; background: #fdf2f7;
   border-radius: 14px; padding: 10px 12px; max-width: 92%; }
 @media (prefers-reduced-motion: reduce) {
   .cb-recdot, .cb-recwave i { animation: none !important; }
   .cb-orbit, .cb-orbit-ring, .cb-orbit-core, .cb-preset { animation: none !important; transition: none !important; }
   .cb-orbit:hover, .cb-orbit:active, .cb-preset:hover, .cb-preset:active { transform: none; }
-  .cb-swipebubble.springing, .cb-quotebar { transition: none !important; animation: none !important; }
+  .cb-swipebubble.springing, .cb-cardswipe .springing, .cb-quotebar { transition: none !important; animation: none !important; }
 }
 `;
 
@@ -630,8 +637,10 @@ const s: Record<string, React.CSSProperties> = {
   mirrorCta: { display: "inline-block", marginTop: 8, marginRight: 6, color: "#fff", borderRadius: 999, padding: "5px 12px", fontSize: 11.5, fontWeight: 600, textDecoration: "none" },
   mirrorDemo: { display: "inline-block", marginTop: 8, border: "1px solid #d8dee7", background: "#fff", color: "#374151", borderRadius: 999, padding: "5px 12px", fontSize: 11.5, fontWeight: 600, textDecoration: "none" },
   checkout: { alignSelf: "flex-start", marginTop: 8, color: "#fff", borderRadius: 999, padding: "8px 16px", fontSize: 13, fontWeight: 600, textDecoration: "none", boxShadow: "0 4px 12px rgba(0,0,0,.18)" },
-  inputRow: { display: "flex", gap: 6, padding: "8px 10px 10px", borderTop: "1px solid #edf0f4", background: "#fff", alignItems: "center", flexShrink: 0 },
-  input: { flex: "1 1 90px", border: "1px solid #d8dee7", borderRadius: 999, padding: "10px 14px", fontSize: 16, outline: "none", minWidth: 0, background: "#fff", color: "#111", caretColor: "#111", colorScheme: "light" },   // 16px: iOS Safari zooms the page on focus below that
+  inputRow: { display: "flex", gap: 6, padding: "8px 10px 10px", borderTop: "1px solid #edf0f4", background: "#fff", alignItems: "flex-end", flexShrink: 0 },
+  // Enter = line break (send is the button). Auto-height to 5 lines,
+  // then the textarea scrolls. 16px: iOS Safari zooms below that.
+  input: { flex: "1 1 90px", border: "1px solid #d8dee7", borderRadius: 20, padding: "9px 14px", fontSize: 16, lineHeight: 1.4, outline: "none", minWidth: 0, background: "#fff", color: "#111", caretColor: "#111", colorScheme: "light", resize: "none", boxSizing: "border-box", maxHeight: 132, overflowY: "auto", fontFamily: "inherit" },
   iconBtn: { background: "#eef2f7", border: "1px solid #cfd6df", color: "#1f2937", width: 38, height: 38, borderRadius: "50%", cursor: "pointer", fontSize: 16, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", padding: 0 },
   send: { color: "#fff", border: "none", borderRadius: "50%", width: 40, height: 40, cursor: "pointer", fontSize: 16, flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 4px 12px rgba(0,0,0,.20)" },
 };
@@ -731,7 +740,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   const [replyTo, setReplyTo] = useState<Quote | null>(null);
   const [expandedCards, setExpandedCards] = useState<Record<number, boolean>>({});
   const [dismissedLead, setDismissedLead] = useState<Record<number, boolean>>({});
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   // V5.3: the VISUAL viewport (shrinks when the on-screen keyboard opens). On phones the panel fills it, so the input
   // row — and the attach button in it — is always pinned above the keyboard instead of being squeezed out.
   const [vp, setVp] = useState({ w: 1024, h: 800, top: 0 });
@@ -746,8 +755,8 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   // past the threshold it arms (pink + haptic tick), release springs
   // the bubble back and opens the quoted composer. Vertical movement
   // still scrolls (touch-action: pan-y); links/buttons never drag.
-  const [swipe, setSwipe] = useState<{ index: number; dx: number; phase: "drag" | "spring" } | null>(null);
-  const swipeRef = useRef<{ index: number; pointerId: number; x: number; y: number;
+  const [swipe, setSwipe] = useState<{ key: string; dx: number; phase: "drag" | "spring" } | null>(null);
+  const swipeRef = useRef<{ key: string; pointerId: number; x: number; y: number;
     dx: number; active: boolean; armed: boolean; timer?: ReturnType<typeof setTimeout> } | null>(null);
   const reducedMotion = () => { try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; } };
   // V3 voice input: browser Web Speech API only — audio is processed by the
@@ -840,6 +849,12 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   useEffect(() => { try { const d = localStorage.getItem(draftKey); if (d) setText((prev) => prev || d); } catch { /* storage unavailable */ } }, [draftKey]);
   useEffect(() => { try { if (text) localStorage.setItem(draftKey, text); else localStorage.removeItem(draftKey); } catch { /* storage unavailable */ } }, [text, draftKey]);
   const clearDraft = () => { try { localStorage.removeItem(draftKey); } catch { /* ignore */ } };
+  // Composer auto-height: grows with lines to 5, then scrolls inside.
+  useEffect(() => {
+    const el = inputRef.current; if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+  }, [text, renderPanel, listening]);
 
   // Orbit launcher unread: a reply that finishes while the panel is
   // closed badges the disc; opening clears it. Typing pulses via busy.
@@ -876,7 +891,8 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     interactedRef.current = true;
     // V5.2: a pending quote rides with THIS send (and is then cleared);
     // the sent bubble renders it, the server feeds it to the AI.
-    const quote = replyTo ? { role: replyTo.role, content: replyTo.content.slice(0, 300) } : undefined;
+    const quote = replyTo ? { role: replyTo.role, content: replyTo.content.slice(0, 300),
+      ...(replyTo.entity ? { entity: replyTo.entity } : {}) } : undefined;
     setReplyTo(null);
     setText(""); clearDraft(); setBusy(true); setActionsExpanded(false);
     setMsgs((prev) => [...prev, { role: "user", text: m, quote }, { role: "assistant", text: "" }]);
@@ -1103,40 +1119,41 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   // horizontal, so vertical scrolling never triggers it) or LONG-PRESS
   // it (550ms without moving) starts a quoted reply, WhatsApp-style.
   // Desktop uses the hover ↩ button rendered over each message.
-  const startReply = (msg: Msg) => {
-    if (!msg.text) return;
-    setReplyTo({ role: msg.role, content: msg.text });
+  const startReply = (quote: Quote) => {
+    if (!quote.content) return;
+    setReplyTo(quote);
     requestAnimationFrame(() => inputRef.current?.focus());
   };
-  const endSwipe = (msg: Msg, commit: boolean) => {
+  const msgQuote = (msg: Msg): Quote => ({ role: msg.role, content: msg.text });
+  const endSwipe = (quote: Quote, commit: boolean) => {
     const st = swipeRef.current; swipeRef.current = null;
     if (st?.timer) clearTimeout(st.timer);
     if (!st) return;
-    if (commit && st.active && swipeReplyArmed(st.dx)) startReply(msg);
+    if (commit && st.active && swipeReplyArmed(st.dx)) startReply(quote);
     if (st.active) {
       if (reducedMotion()) setSwipe(null);
       else {
-        setSwipe({ index: st.index, dx: 0, phase: "spring" });
-        setTimeout(() => setSwipe((cur) => cur?.index === st.index && cur.phase === "spring" ? null : cur), 440);
+        setSwipe({ key: st.key, dx: 0, phase: "spring" });
+        setTimeout(() => setSwipe((cur) => cur?.key === st.key && cur.phase === "spring" ? null : cur), 440);
       }
     } else setSwipe(null);
   };
-  const onMsgPointerDown = (msg: Msg, index: number) => (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!msg.text || (e.pointerType === "mouse" && e.button !== 0)) return;
+  const onSwipePointerDown = (quote: Quote, key: string) => (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!quote.content || (e.pointerType === "mouse" && e.button !== 0)) return;
     if ((e.target as HTMLElement).closest("a,button,input,textarea,select")) return;
     if (swipeRef.current?.timer) clearTimeout(swipeRef.current.timer);
     const timer = e.pointerType === "touch"
-      ? setTimeout(() => { if (swipeRef.current && !swipeRef.current.active) { startReply(msg); swipeRef.current = null; } }, 550)
+      ? setTimeout(() => { if (swipeRef.current && !swipeRef.current.active) { startReply(quote); swipeRef.current = null; } }, 550)
       : undefined;
-    swipeRef.current = { index, pointerId: e.pointerId, x: e.clientX, y: e.clientY,
+    swipeRef.current = { key, pointerId: e.pointerId, x: e.clientX, y: e.clientY,
       dx: 0, active: false, armed: false, timer };
   };
-  const onMsgPointerMove = (index: number) => (e: React.PointerEvent<HTMLDivElement>) => {
+  const onSwipePointerMove = (key: string) => (e: React.PointerEvent<HTMLDivElement>) => {
     const st = swipeRef.current;
-    if (!st || st.index !== index || st.pointerId !== e.pointerId) return;
+    if (!st || st.key !== key || st.pointerId !== e.pointerId) return;
     const rawDx = e.clientX - st.x, dy = e.clientY - st.y;
     if (!st.active) {
-      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(rawDx)) { // vertical scroll wins
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(rawDx)) {
         if (st.timer) clearTimeout(st.timer); swipeRef.current = null; return;
       }
       if (rawDx < 7 || rawDx < Math.abs(dy)) return;
@@ -1149,8 +1166,19 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     const armed = swipeReplyArmed(st.dx);
     if (armed && !st.armed) { try { navigator.vibrate?.(12); } catch { /* haptics optional */ } }
     st.armed = armed;
-    setSwipe({ index, dx: swipeReplyOffset(st.dx), phase: "drag" });
+    setSwipe({ key, dx: swipeReplyOffset(st.dx), phase: "drag" });
   };
+  const swipeIcon = (key: string) => swipe?.key === key && swipe.dx > 0 ? (
+    <span aria-hidden="true" data-swipe-reply-icon
+      className={`cb-swipeicon${swipeReplyArmed(swipe.dx) ? " armed" : ""}`}
+      style={{ opacity: Math.min(1, swipe.dx / SWIPE_REPLY_THRESHOLD),
+        transform: `translateY(-50%) scale(${0.55 + Math.min(1, swipe.dx / SWIPE_REPLY_THRESHOLD) * 0.45}) rotate(${-28 + Math.min(1, swipe.dx / SWIPE_REPLY_THRESHOLD) * 28}deg)` }}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h9a7 7 0 0 1 7 7v1" /></svg>
+    </span>) : null;
+  const swipeClass = (key: string) => swipe?.key === key
+    ? (swipe.phase === "drag" ? " dragging" : " springing") : "";
+  const swipeTransform = (key: string) => swipe?.key === key
+    ? `translateX(${swipe.dx}px)` : undefined;
 
   // Orbit/preset round: tap a preset chip at chat start.
   const tapPreset = (l: PresetLine) => {
@@ -1160,8 +1188,19 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   };
   const atChatStart = msgs.length <= 1;
 
-  const renderCard = (p: ChatProduct, imgSize: number) => (
-    <div key={p.id || p.name} style={s.card}>
+  const renderCard = (p: ChatProduct, imgSize: number, keyPrefix = "prod") => {
+    const key = `${keyPrefix}-${p.id || p.slug || p.name}`;
+    const quote: Quote = { role: "assistant",
+      content: `${p.name}${p.price !== undefined ? ` — ${p.price}` : ""}`,
+      entity: { type: "product", id: p.id, slug: p.slug, name: p.name,
+        price: p.price ?? null } };
+    return (
+    <div key={key} className="cb-cardswipe"
+      onPointerDown={onSwipePointerDown(quote, key)} onPointerMove={onSwipePointerMove(key)}
+      onPointerUp={() => endSwipe(quote, true)} onPointerCancel={() => endSwipe(quote, false)}>
+      {swipeIcon(key)}
+    <div className={`cb-productcard${swipeClass(key)}`}
+      style={{ ...s.card, transform: swipeTransform(key) }}>
       {p.image ? <img src={p.image} alt={p.name} width={imgSize} height={imgSize} style={{ borderRadius: 10, objectFit: "cover", cursor: "pointer" }} title={bnChrome ? "বিবরণ দেখুন" : "See details"} onClick={() => sendAction({ type: "product_details", productId: p.id }, bnChrome ? `${p.name} সম্পর্কে বলুন` : `Tell me about ${p.name}`)} /> : null}
       <div style={{ fontSize: 13, minWidth: 0 }}>
         <div style={{ fontWeight: 600, color: "#111827", cursor: "pointer" }} title={bnChrome ? "বিবরণ দেখুন" : "See details"} onClick={() => sendAction({ type: "product_details", productId: p.id }, bnChrome ? `${p.name} সম্পর্কে বলুন` : `Tell me about ${p.name}`)}>{p.name}</div>
@@ -1178,8 +1217,13 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
           <button type="button" onClick={() => notifyMe(p)} style={s.notify}>Notify me when back in stock</button>
         ) : null}
       </div>
+      <button type="button" className="cb-replybtn" style={{ ...s.replyBtn, right: -10 }}
+        aria-label={bnChrome ? "এই পণ্যের উত্তরে লিখুন" : "Reply about this product"}
+        title={bnChrome ? "উত্তর দিন" : "Reply"} onClick={() => startReply(quote)}>↩</button>
     </div>
-  );
+    </div>
+    );
+  };
 
   const bn = bnChrome;
   const taka = (n: number) => `৳${Math.round(n).toLocaleString("en-IN")}`
@@ -1195,9 +1239,20 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       : /ONE.?TIME/i.test(String(c.planType || "")) ? (bn ? " এককালীন" : " one-time") : "";
     const priceText = c.price !== null && c.price !== undefined && Number.isFinite(Number(c.price))
       ? `${taka(Number(c.price))}${plan}` : (bn ? c.priceLabelBn : c.priceLabel) || "";
+    const key = `card-${c.id || c.slug || name}-${i}`;
+    const quote: Quote = { role: "assistant",
+      content: `${name}${priceText ? ` — ${priceText}` : ""}`,
+      entity: { type: c.type || "package", id: c.id, slug: c.slug,
+        productSlug: c.productSlug, name: c.name || name, nameBn: c.nameBn,
+        price: c.price ?? null, planType: c.planType ?? null, url: c.ctaUrl } };
     return (
-      <article key={c.id || `${name}-${i}`} style={compact
-          ? { ...s.mirrorCard, display: "flex", alignItems: "stretch" } : s.mirrorCard} aria-label={name}>
+      <div key={key} className="cb-cardswipe"
+        onPointerDown={onSwipePointerDown(quote, key)} onPointerMove={onSwipePointerMove(key)}
+        onPointerUp={() => endSwipe(quote, true)} onPointerCancel={() => endSwipe(quote, false)}>
+        {swipeIcon(key)}
+      <article className={swipeClass(key).trim()} style={{ ...(compact
+          ? { ...s.mirrorCard, display: "flex", alignItems: "stretch" } : s.mirrorCard),
+          maxWidth: "100%", transform: swipeTransform(key) }} aria-label={name}>
         {c.image ? <img src={c.image} alt={name} loading="lazy" style={compact
             ? { ...s.mirrorImg, width: 64, height: "auto", minHeight: 64, flexShrink: 0 } : s.mirrorImg}
           onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }} /> : null}
@@ -1219,6 +1274,10 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
             rel="noopener noreferrer" style={s.mirrorDemo}>{bn ? "ডেমো দেখুন" : "View demo"}</a> : null}
         </div>
       </article>
+      <button type="button" className="cb-replybtn" style={{ ...s.replyBtn, right: -10 }}
+        aria-label={bn ? "এই প্যাকেজের উত্তরে লিখুন" : "Reply about this package"}
+        title={bn ? "উত্তর দিন" : "Reply"} onClick={() => startReply(quote)}>↩</button>
+      </div>
     );
   };
 
@@ -1263,18 +1322,12 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                     {msg.role === "user" ? (bnChrome ? "আ" : "You".slice(0, 1)) : (effTitle.trim().slice(0, 1).toUpperCase() || "W")}
                   </span>
                 <div className="cb-msgwrap" style={{ maxWidth: "calc(100% - 38px)", minWidth: 0 }}
-                  onPointerDown={onMsgPointerDown(msg, i)} onPointerMove={onMsgPointerMove(i)}
-                  onPointerUp={() => endSwipe(msg, true)} onPointerCancel={() => endSwipe(msg, false)}>
-                  {swipe?.index === i && swipe.dx > 0 ? (
-                    <span aria-hidden="true" data-swipe-reply-icon
-                      className={`cb-swipeicon${swipeReplyArmed(swipe.dx) ? " armed" : ""}`}
-                      style={{ opacity: Math.min(1, swipe.dx / SWIPE_REPLY_THRESHOLD),
-                        transform: `translateY(-50%) scale(${0.55 + Math.min(1, swipe.dx / SWIPE_REPLY_THRESHOLD) * 0.45}) rotate(${-28 + Math.min(1, swipe.dx / SWIPE_REPLY_THRESHOLD) * 28}deg)` }}>
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h9a7 7 0 0 1 7 7v1" /></svg>
-                    </span>) : null}
-                  <div className={`cb-swipebubble${swipe?.index === i ? (swipe.phase === "drag" ? " dragging" : " springing") : ""}`}
+                  onPointerDown={onSwipePointerDown(msgQuote(msg), `m-${i}`)} onPointerMove={onSwipePointerMove(`m-${i}`)}
+                  onPointerUp={() => endSwipe(msgQuote(msg), true)} onPointerCancel={() => endSwipe(msgQuote(msg), false)}>
+                  {swipeIcon(`m-${i}`)}
+                  <div className={`cb-swipebubble${swipeClass(`m-${i}`)}`}
                     style={{ ...(msg.role === "user" ? { ...s.user, background: effColor } : s.bot), alignSelf: "auto", maxWidth: "100%",
-                      transform: swipe?.index === i ? `translateX(${swipe.dx}px)` : undefined }}>
+                      transform: swipeTransform(`m-${i}`) }}>
                     {msg.quote ? (
                       <div style={msg.role === "user" ? s.quoteInBubble : s.quoteInBubbleBot} title={msg.quote.content}>↪ {msg.quote.role === "assistant" ? effTitle : (bnChrome ? "আপনি" : "You")}: {msg.quote.content}</div>
                     ) : null}
@@ -1287,7 +1340,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                   {msg.text ? (
                     <button type="button" className="cb-replybtn" style={{ ...s.replyBtn, ...(msg.role === "user" ? { left: -10 } : { right: -10 }) }}
                       aria-label={bnChrome ? "এই মেসেজের উত্তরে লিখুন" : "Reply to this message"} title={bnChrome ? "উত্তর দিন" : "Reply"}
-                      onClick={() => startReply(msg)}>↩</button>
+                      onClick={() => startReply(msgQuote(msg))}>↩</button>
                   ) : null}
                 </div>
                 </div>
@@ -1306,10 +1359,10 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                       </button>) : null}
                   </>);
                 })() : null}
-                {msg.products?.map((p) => renderCard(p, 56))}
+                {msg.products?.map((p) => renderCard(p, 56, `prod-${i}`))}
                 {msg.recommendations?.length ? (
                   <div style={{ fontSize: 12.5, marginTop: 8, fontWeight: 600, color: "#374151" }}>You may also like:
-                    {msg.recommendations.map((p) => renderCard(p, 48))}
+                    {msg.recommendations.map((p) => renderCard(p, 48, `rec-${i}`))}
                   </div>
                 ) : null}
                 {msg.role === "assistant" && msg.sources?.length ? (() => {
@@ -1330,9 +1383,9 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                   const leadAct = msg.replyActions?.find((a) => a.kind === "lead");
                   if (!leadAct || dismissedLead[i] || i !== msgs.length - 1) return null;
                   const prompt = (bn ? leadAct.promptBn || leadAct.prompt : leadAct.prompt || leadAct.promptBn)
-                    || t3("Leave your name and phone number and we will contact you. Fully optional.",
-                          "নাম ও ফোন নম্বর রেখে যান — আমরা যোগাযোগ করব। সম্পূর্ণ ঐচ্ছিক।",
-                          "Naam o phone number rekhe jan — amra jogajog korbo. Sampurno oicchik.");
+                    || t3("Leave your name and phone number and we will contact you.",
+                          "নাম ও ফোন নম্বর রেখে যান — আমরা যোগাযোগ করব।।",
+                          "Naam o phone number rekhe jan — amra jogajog korbo.");
                   return (
                     <div className="cb-leadprompt">
                       <div style={{ fontSize: 12.5, color: "#374151", lineHeight: 1.5 }}>{prompt}</div>
@@ -1417,7 +1470,10 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                 aria-label={t3("Stop and send voice message", "থামিয়ে ভয়েস মেসেজ পাঠান", "Thamiye voice message pathan")}
                 title={t3("Send", "পাঠান", "Pathan")} onClick={finishVoice}><IconSend /></button>
             </>) : (<>
-              <input ref={inputRef} className="cb-input" style={s.input} disabled={readOnly} value={text} onChange={(e) => setText(e.target.value)} placeholder={readOnly ? (bnChrome ? "শুধু দেখা যাবে" : "Read only") : t3("Type your message…", "আপনার মেসেজ লিখুন…", "Apnar message likhun…")} />
+              <textarea ref={inputRef} className="cb-input" style={s.input} rows={1}
+                disabled={readOnly} value={text} onChange={(e) => setText(e.target.value)}
+                aria-label={t3("Message", "বার্তা", "Message")}
+                placeholder={readOnly ? (bnChrome ? "শুধু দেখা যাবে" : "Read only") : t3("Type your message…", "আপনার মেসেজ লিখুন…", "Apnar message likhun…")} />
               <button style={s.iconBtn} type="button"
                 aria-label={t3("Voice input", "ভয়েস ইনপুট", "Voice input")}
                 title={voiceSupported ? t3("Voice message", "ভয়েস মেসেজ", "Voice message")

@@ -169,8 +169,8 @@ export const ImageSearchService = {
         if (!resolved || resolved.leadCaptureEnabled !== false) {
           LeadsService.setPendingLeadAsk(`${clientKey}:${input.sessionId}`, { productInterest: (visionTerms || input.caption || "a product from a picture").slice(0, 80), channel: "web", source: "not_listed" });
           reply += `\n\n${txt(lang,
-            "If you'd like, I can note it down and let you know if the shop brings it in — just share your name and a phone number or email here in the chat. It's completely optional, and we can keep chatting either way.",
-            "চাইলে নোট করে রাখব — শপে এলে জানিয়ে দেব। আপনার নাম এবং একটি ফোন নম্বর বা ইমেইল এখানে দিন। এটি সম্পূর্ণ ঐচ্ছিক, না দিলেও কথা চালিয়ে যেতে পারবেন।")}`;
+            "If you'd like, I can note it down and let you know if the shop brings it in — just share your name and a phone number or email here in the chat.",
+            "চাইলে নোট করে রাখব — শপে এলে জানিয়ে দেব। আপনার নাম এবং একটি ফোন নম্বর বা ইমেইল এখানে দিন।")}`;
         }
       }
     }
