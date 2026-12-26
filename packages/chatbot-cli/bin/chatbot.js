@@ -15,7 +15,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const VERSION = "6.4.0";
+const VERSION = "6.5.0";
 const HELP = `WebCraft Chatbot CLI v${VERSION}
 
 Usage:

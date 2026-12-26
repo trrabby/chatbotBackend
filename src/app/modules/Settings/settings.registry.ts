@@ -58,7 +58,7 @@ const metaOf = new Map(SETTINGS_CATALOG.map((m) => [m.key, m]));
 /** Bangla labels for settings search/UI (frontend tabs + search box). */
 export const SETTING_LABELS_BN: Record<string, string> = {
   chatbot_show: "চ্যাটবট দেখান", chatbot_title: "উইন্ডোর শিরোনাম", chatbot_greeting: "শুভেচ্ছা বার্তা",
-  chatbot_primary_color: "ব্র্যান্ড রঙ", chatbot_default_language: "ডিফল্ট ভাষা",
+  chatbot_primary_color: "ব্র্যান্ড রঙ", chatbot_accent_color: "অ্যাকসেন্ট রঙ", chatbot_default_language: "ডিফল্ট ভাষা",
   chatbot_preset_lines: "প্রিসেট লাইন (দ্রুত প্রশ্ন)", chatbot_menu_enabled: "ট্যাপ-টু-শপ মেনু",
   chatbot_lead_capture_enabled: "লিড সংগ্রহ", chatbot_gift_order_enabled: "গিফট অর্ডার",
   chatbot_fb_enabled: "Messenger উত্তর", chatbot_whatsapp_enabled: "WhatsApp উত্তর",

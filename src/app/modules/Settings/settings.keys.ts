@@ -30,6 +30,7 @@ export const SETTING_KEYS: SettingKeyDef[] = [
   { key: "chatbot_title", secret: false, kind: "string", field: "title" },
   { key: "chatbot_greeting", secret: false, kind: "string", field: "greeting" },
   { key: "chatbot_primary_color", secret: false, kind: "string", field: "primaryColor" },
+  { key: "chatbot_accent_color", secret: false, kind: "string", field: "accentColor" },
   { key: "chatbot_default_language", secret: false, kind: "string", field: "defaultLanguage" },
   { key: "chatbot_ai_provider", secret: true, kind: "string", field: "aiProvider" },
   { key: "chatbot_ai_model", secret: true, kind: "string", field: "aiModel" },

@@ -21,11 +21,11 @@ const eq = (a, b, m) => { assert.equal(a, b, m); n++; console.log("ok -", m); };
 const read = (p) => fs.readFileSync(new URL("../" + p, import.meta.url), "utf8");
 
 /* ── versions + shipped dist ── */
-eq(read("public/embed/widget.version").trim(), "6.4.0", "widget bundle version 6.4.0");
-ok(read("widget/ChatWidget.tsx").includes('WIDGET_VERSION = "6.4.0"'), "widget source version");
-ok(read("src/app/modules/Developer/widget.version.ts").includes('"6.4.0"'), "backend current widget version");
+eq(read("public/embed/widget.version").trim(), "6.5.0", "widget bundle version 6.5.0");
+ok(read("widget/ChatWidget.tsx").includes('WIDGET_VERSION = "6.5.0"'), "widget source version");
+ok(read("src/app/modules/Developer/widget.version.ts").includes('"6.5.0"'), "backend current widget version");
 for (const pkg of ["chatbot-server", "chatbot-widget", "chatbot-cli"]) {
-  eq(JSON.parse(read(`packages/${pkg}/package.json`)).version, "6.4.0", `${pkg} version 6.4.0`);
+  eq(JSON.parse(read(`packages/${pkg}/package.json`)).version, "6.5.0", `${pkg} version 6.5.0`);
 }
 for (const pkg of ["chatbot-server", "chatbot-widget"]) {
   ok(fs.existsSync(new URL(`../packages/${pkg}/dist/index.js`, import.meta.url)), `${pkg} shipped dist/index.js exists`);
@@ -225,7 +225,7 @@ try {
     const dup = await dump("dup");
     eq(dup.hosts, 1, "browser: duplicate snippet = exactly one host");
     eq(dup.state.mounts, 1, "browser: duplicate script ignored (mounts=1)");
-    eq(dup.state.version, "6.4.0", "browser: widget 6.4.0");
+    eq(dup.state.version, "6.5.0", "browser: widget 6.5.0");
     ok(dup.body.includes("history-question-marker") && dup.body.includes("history-answer-marker"), "browser: history restored on reopen");
     ok(dup.body.includes("History Card Marker"), "browser: history card rendered");
     const hidden = await dump("hidden");

@@ -56,7 +56,15 @@ export function normalisePolicy(raw: unknown): LicensePolicy {
     provisional: bool("provisional"), provisionalValidUntil: str("provisionalValidUntil"),
   };
 }
-export interface LicenseBookkeeping { managedBy?: "webcraft" | "manual" | "owner"; licenceKeySource?: string; billing?: Record<string, unknown>; lastIgnoredFields?: string[]; lastSyncedAt?: string; lastSyncSource?: "PUSH" | "MANUAL"; planType?: string | null; tier?: string | null; syncError?: string | null; syncErrorAt?: string | null; policy?: Partial<LicensePolicy>; webcraftKeyHash?: string }
+export interface ParentLicenceSource { projectId?: string | null; projectName?: string | null }
+export interface LicenseBookkeeping { managedBy?: "webcraft" | "manual" | "owner"; licenceKeySource?: string; billing?: Record<string, unknown>; lastIgnoredFields?: string[]; lastSyncedAt?: string; lastSyncSource?: "PUSH" | "MANUAL"; planType?: string | null; tier?: string | null; syncError?: string | null; syncErrorAt?: string | null; policy?: Partial<LicensePolicy>; webcraftKeyHash?: string;
+  /** Insider only: flat features from the last parent licence push that carried
+   *  any, kept as a read-only snapshot for parentLicence.chatbotFeature. Never
+   *  applied to the owner-managed features/cap. Absent = unknown (no such push
+   *  captured yet, e.g. pushes from before this field existed). */
+  parentFeatures?: FeatureMap;
+  /** Insider only: parent project identity from the push (see parseSyncBody). */
+  parentSource?: ParentLicenceSource }
 export interface LicenseRowLike { licenseStatus?: string | null; validUntil?: Date | string | null; features?: unknown; config?: unknown }
 export interface EffectiveLicense {
   mode: LicenseMode; reason: LockReason | null; status: string | null; validUntil: string | null; features: FeatureMap;
@@ -108,9 +116,141 @@ export function messageCapOf(eff: EffectiveLicense): number | null {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
 }
 
+/* ── Parent licence summary (insider/embedded clients only) ─────────────────────────────────────
+ * One contract for the portal licenceSummary and the dev ClientView. A parent
+ * licence exists ONLY for embedded (insider) clients, where the chatbot is a
+ * feature inside a parent product project's licence. Outsider (own WebCraft
+ * project) and admin-only clients are explicitly not-applicable — their own
+ * status/expiry/push data is never presented as a parent licence. */
+export type ParentLicenceDisplayStatus =
+  | "active" | "suspended" | "expired" | "cancelled" | "past-due" | "trial"
+  | "not-connected" | "not-applicable";
+export interface ParentLicenceSummary {
+  applicable: boolean;
+  isInsider: boolean;
+  /** Insider AND a parent licence key hash is bound. */
+  hasParentLicence: boolean;
+  /** Parent licence key bound (insider only; outsider own-key does not count). */
+  keyBound: boolean;
+  /** From the captured pushed parent features: true/false once a push carrying
+   *  flat features was captured, null = unknown (not applicable, or no such
+   *  push captured yet). */
+  chatbotFeature: boolean | null;
+  /** Raw pushed licence status (e.g. ACTIVE), null when not applicable. */
+  status: string | null;
+  displayStatus: ParentLicenceDisplayStatus;
+  /** Effective licence mode/reason (OPEN|LICENSED|LOCKED / lock reason). */
+  mode: LicenseMode | null;
+  reason: LockReason | null;
+  validUntil: string | null;
+  expired: boolean;
+  /** Signed whole days to validUntil (ceil); negative once past it, null = no date. */
+  daysRemaining: number | null;
+  source: {
+    type: "parent-project" | "own-project" | "admin-only";
+    projectId: string | null;
+    projectName: string | null;
+    businessType: string | null;
+    domain: string | null;
+  };
+  lastPushAt: string | null;
+  lastPushSource: string | null;
+  syncError: string | null;
+  renewalGuidance: { action: string; text: string };
+}
+export function parentLicenceSummary(
+  row: (LicenseRowLike & Record<string, any>) | null | undefined,
+  commander: string,
+  eff?: EffectiveLicense | null,
+  now = Date.now(),
+): ParentLicenceSummary {
+  const isInsider = commander === "embedded";
+  const sourceType = isInsider ? "parent-project" as const
+    : commander === "admin-only" ? "admin-only" as const : "own-project" as const;
+  if (!isInsider || !row) {
+    return {
+      applicable: false, isInsider, hasParentLicence: false, keyBound: false,
+      chatbotFeature: null, status: null, displayStatus: "not-applicable",
+      mode: null, reason: null, validUntil: null, expired: false, daysRemaining: null,
+      source: { type: sourceType, projectId: null, projectName: null, businessType: null, domain: null },
+      lastPushAt: null, lastPushSource: null, syncError: null,
+      renewalGuidance: { action: "not-applicable", text: sourceType === "admin-only"
+        ? "No parent licence — this client is managed in the Owner Console."
+        : "No parent licence — this is a standalone chatbot licence on its own WebCraft project." },
+    };
+  }
+  const bk = bookkeepingOf(row);
+  const e = eff ?? resolveEffective(row, now);
+  const keyBound = !!bk.webcraftKeyHash;
+  const status = row.licenseStatus ? String(row.licenseStatus).toUpperCase() : null;
+  const vu = e.validUntil ? new Date(e.validUntil) : null;
+  const vuMs = vu && !Number.isNaN(vu.getTime()) ? vu.getTime() : null;
+  const expired = status === "EXPIRED" || (vuMs !== null && vuMs <= now);
+  const daysRemaining = vuMs === null ? null : Math.ceil((vuMs - now) / 86_400_000) + 0; // +0 normalises -0
+  const lastPushAt = bk.lastSyncedAt ?? null;
+  const parentFeatures = bk.parentFeatures && typeof bk.parentFeatures === "object" && !Array.isArray(bk.parentFeatures)
+    ? bk.parentFeatures : null;
+  const chatbotFeature = parentFeatures ? parentFeatures.chatbot === true : null;
+  let displayStatus: ParentLicenceDisplayStatus;
+  if (!keyBound || !lastPushAt) displayStatus = "not-connected";
+  else if (status === "SUSPENDED") displayStatus = "suspended";
+  else if (status === "CANCELLED") displayStatus = "cancelled";
+  else if (status === "PAST_DUE") displayStatus = "past-due"; // grace: licensed even past validUntil
+  else if (status === "EXPIRED" || (vuMs !== null && vuMs <= now)) displayStatus = "expired";
+  else if (status === "TRIAL") displayStatus = "trial";
+  else if (status === "ACTIVE") displayStatus = "active";
+  else displayStatus = "suspended"; // unknown legacy status fails closed, like resolveEffective
+  const cfg: Record<string, any> = row.config && typeof row.config === "object" ? row.config : {};
+  const guidance = ((): { action: string; text: string } => {
+    let g: { action: string; text: string };
+    if (displayStatus === "not-connected")
+      g = { action: "connect-parent-licence", text: keyBound
+        ? "Parent licence key is bound but no push has arrived yet — Save & Push the parent product licence in WebCraft to connect it."
+        : "Bind the parent product project's licence key, then Save & Push that licence in WebCraft to connect it." };
+    else if (displayStatus === "suspended")
+      g = { action: "resolve-suspension", text: "Parent licence is suspended — resolve it in WebCraft, then Save & Push to restore the chatbot." };
+    else if (displayStatus === "expired")
+      g = { action: "renew-parent-licence", text: "Parent licence has expired — renew the parent product licence in WebCraft, then Save & Push." };
+    else if (displayStatus === "cancelled")
+      g = { action: "renew-parent-licence", text: "Parent licence is cancelled — renew or reactivate the parent product licence in WebCraft, then Save & Push." };
+    else if (displayStatus === "past-due")
+      g = { action: "renew-parent-licence", text: "Parent licence payment is past due (grace period) — renew it in WebCraft, then Save & Push before it locks." };
+    else if (chatbotFeature === false)
+      g = { action: "enable-chatbot-feature", text: "The chatbot feature is off on the parent product licence — enable it in WebCraft, then Save & Push." };
+    else if (daysRemaining !== null && daysRemaining <= 30)
+      g = { action: "renew-parent-licence", text: `Parent licence ${displayStatus === "trial" ? "trial " : ""}ends in ${daysRemaining} day${daysRemaining === 1 ? "" : "s"} — renew it in WebCraft before then.` };
+    else
+      g = { action: "none", text: e.validUntil
+        ? `Parent licence is ${displayStatus}; renew it in WebCraft before ${e.validUntil.slice(0, 10)}.`
+        : `Parent licence is ${displayStatus} with no expiry date pushed.` };
+    if (chatbotFeature === false && g.action !== "enable-chatbot-feature")
+      g = { ...g, text: `${g.text} Also enable the chatbot feature on the parent licence.` };
+    if (bk.syncError)
+      g = { ...g, text: `${g.text} The last licence push failed (${bk.syncError}) — fix it and Save & Push again.` };
+    return g;
+  })();
+  return {
+    applicable: true, isInsider: true, hasParentLicence: keyBound, keyBound,
+    chatbotFeature, status, displayStatus,
+    mode: e.mode, reason: e.reason, validUntil: e.validUntil, expired, daysRemaining,
+    source: {
+      type: "parent-project",
+      projectId: bk.parentSource?.projectId || (row.webcraftProjectId ? String(row.webcraftProjectId) : null),
+      projectName: bk.parentSource?.projectName || null,
+      businessType: row.businessType || cfg.businessType || null,
+      domain: (Array.isArray(row.allowedDomains) && row.allowedDomains[0]) || cfg.domain || null,
+    },
+    lastPushAt, lastPushSource: bk.lastSyncSource ?? null, syncError: bk.syncError ?? null,
+    renewalGuidance: guidance,
+  };
+}
+
 /* ── WebCraft payload validation (same shape the store accepts) ─────────────────────────────────── */
 export class LicenseSyncError extends Error { constructor(public status: number, message: string, public code: string = "LICENCE_SYNC_INVALID") { super(message); } }
-const RESERVED = new Set(["status", "planType", "tier", "validUntil", "clientKey", "shopName", "shopApiBaseUrl", ...POLICY_KEYS]);
+/** Parent project identity a push may carry (insider): stored in licence
+ *  bookkeeping as parentSource, never treated as flat features. */
+export const PARENT_SOURCE_KEYS = ["parentProjectId", "parentProjectName", "projectId", "projectName", "productName"] as const;
+const RESERVED = new Set(["status", "planType", "tier", "validUntil", "clientKey", "shopName", "shopApiBaseUrl", ...PARENT_SOURCE_KEYS, ...POLICY_KEYS]);
 /** Owner-managed split (locked 17 Dec): a WebCraft push applies ONLY
  *  status/billing/expiry/renewal/suspend/policy. Feature flags, the monthly
  *  cap, domain, rate limit and shop identity are OWNER fields (Owner Portal)
@@ -119,7 +259,10 @@ const RESERVED = new Set(["status", "planType", "tier", "validUntil", "clientKey
  *  row (no owner record yet) pushed features seed the row once. */
 export const OWNER_FIELDS = new Set(["domain", "allowedDomains", "rateLimit", "rateLimitPerMin", "monthlyCap", "monthlyMessageCap", "features", "businessType", "name"]);
 const BILLING_KEYS = new Set(["billingStatus", "billingCycle", "amount", "currency", "invoiceId", "invoiceStatus", "paidUntil", "renewalStatus", "nextBillingAt"]);
-export interface ParsedSync { status: LicenseStatusValue; planType: string | null; tier: string | null; validUntil: Date | null; features: FeatureMap; policy: LicensePolicy; clientKey?: string; shopName?: string; shopApiBaseUrl?: string; billing: Record<string, unknown>; ignoredFields: string[]; appliedFields: string[] }
+export interface ParsedSync { status: LicenseStatusValue; planType: string | null; tier: string | null; validUntil: Date | null; features: FeatureMap; policy: LicensePolicy; clientKey?: string; shopName?: string; shopApiBaseUrl?: string; billing: Record<string, unknown>; ignoredFields: string[]; appliedFields: string[];
+  /** Parent identity from PARENT_SOURCE_KEYS (first non-empty wins per field);
+   *  parentSourceFields = which of those keys the payload carried. */
+  parentSource: ParentLicenceSource; parentSourceFields: string[] }
 export function parseSyncBody(body: unknown): ParsedSync {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new LicenseSyncError(400, "Body must be a JSON object.", "LICENCE_BODY_INVALID");
   const b = body as Record<string, unknown>;
@@ -151,11 +294,24 @@ export function parseSyncBody(body: unknown): ParsedSync {
     if (v === null || ["boolean", "number", "string"].includes(typeof v)) { features[k] = v as FeatureValue; ignoredFields.push(k); }
     else throw new LicenseSyncError(400, `Feature "${k}" has an unsupported value type.`, "LICENCE_FEATURE_INVALID");   // same rule as the store
   }
+  const idStr = (v: unknown, name: string): string | null => {
+    if (v === undefined || v === null || v === "") return null;
+    if (typeof v === "number" && Number.isFinite(v)) return String(v);
+    if (typeof v !== "string" || v.length > 120) throw new LicenseSyncError(400, `${name} must be a string or number up to 120 characters.`);
+    return v.trim() || null;
+  };
+  const parentSourceFields = PARENT_SOURCE_KEYS.filter((k) => b[k] !== undefined);
+  const parentSource: ParentLicenceSource = {
+    projectId: idStr(b.parentProjectId, "parentProjectId") ?? idStr(b.projectId, "projectId"),
+    projectName: str(b.parentProjectName, 160, "parentProjectName")?.trim()
+      || str(b.projectName, 160, "projectName")?.trim()
+      || str(b.productName, 160, "productName")?.trim() || null,
+  };
   const appliedFields = ["status", ...(b.validUntil !== undefined ? ["validUntil"] : []),
     ...(b.planType !== undefined ? ["planType"] : []), ...(b.tier !== undefined ? ["tier"] : []),
-    ...POLICY_KEYS.filter((k) => b[k] !== undefined), ...Object.keys(billing)];
+    ...POLICY_KEYS.filter((k) => b[k] !== undefined), ...Object.keys(billing), ...parentSourceFields];
   for (const k of POLICY_KEYS) { const v = b[k]; if (v !== undefined && v !== null && !["boolean","number","string"].includes(typeof v)) throw new LicenseSyncError(400, `Policy field "${k}" has an unsupported value type.`); }
   return { status: status as LicenseStatusValue, planType: str(b.planType, 40, "planType"), tier: str(b.tier, 60, "tier"), validUntil, features, policy: normalisePolicy(b),
     clientKey: str(b.clientKey, 120, "clientKey") ?? undefined, shopName: str(b.shopName, 120, "shopName") ?? undefined, shopApiBaseUrl: str(b.shopApiBaseUrl, 300, "shopApiBaseUrl") ?? undefined,
-    billing, ignoredFields: [...new Set(ignoredFields)], appliedFields };
+    billing, ignoredFields: [...new Set(ignoredFields)], appliedFields, parentSource, parentSourceFields };
 }

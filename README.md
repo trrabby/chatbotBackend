@@ -49,6 +49,42 @@ client. The chatbot enforces each client's licence identically in all modes.
   stays at `GET /api/dev/memory/audit` (knowledge/memory actions only) —
   the Owner Portal audit page reads `/api/dev/audit`, not the memory audit.
   Licence keys added in this fix: none.
+- **Parent licence summary (26 Dec 2026, no licence keys):** portal
+  `licenceSummary.parentLicence` and dev `ClientView.parentLicence` (incl.
+  the env client) share one contract:
+  `{applicable, isInsider, hasParentLicence, keyBound, chatbotFeature
+  (boolean|null), status (raw), displayStatus
+  (active|suspended|expired|cancelled|past-due|trial|not-connected|
+  not-applicable), mode, reason, validUntil, expired, daysRemaining,
+  source {type, projectId, projectName, businessType, domain}, lastPushAt,
+  lastPushSource, syncError, renewalGuidance {action, text}}`. Insider
+  (embedded) only: `hasParentLicence`/`keyBound` = parent licence key hash
+  bound; outsider/admin-only/env are explicitly `not-applicable` (their own
+  status/push data is never shown as a parent licence). A licence push for
+  an insider captures the pushed flat features + parent identity
+  (`parentProjectId`/`parentProjectName`/`projectId`/`projectName`/
+  `productName`) in licence bookkeeping (`parentFeatures`/`parentSource`)
+  purely for this summary — owner features/cap/domain/rate are still never
+  overwritten; `chatbotFeature` is null until such a push is captured.
+  Mode/key rebind clears the captured snapshot.
+- **Widget theme (26 Dec 2026, widget 6.5.0, no licence keys):** the embed
+  icon/header/footer adopt the project theme colour automatically.
+  `GET /api/license/public-config` and `GET /api/config` carry
+  `theme {primary, accent, primaryColor, accentColor, businessType, source,
+  primarySource, accentSource}` plus `primaryColor`/`accentColor`.
+  Resolution per colour: per-client/settings
+  (`chatbot_primary_color`/`chatbot_accent_color`, site settings > client
+  override > DB > `CHATBOT_PRIMARY_COLOR`/`CHATBOT_ACCENT_COLOR`) > host
+  site branding (public site-settings `primary_color`/`brand_color`/…,
+  site-master clients only) > business-type default (school green
+  `#166534`/blue `#2563eb` — never red/pink; WebCraft plum `#5c092f`/pink
+  `#dc0050`; ecommerce/apartment/real-estate/informative/generic pairs in
+  `Settings/theme.ts`). Invalid colours are rejected (hex only). The embed
+  additionally detects the host page theme (meta theme-color / CSS
+  variables) and uses it only over a business-type default; explicit
+  `primaryColor`/`accentColor` props or `data-primary-color`/
+  `data-accent-color` win over everything. No fixed plum/pink remains in
+  the widget; pre-config fallback is neutral slate.
 
 **Licence keys added in V6: `whatsappChannel` (NEW — add it in the WebCraft
 catalog as BOOLEAN).** `chatbotMessenger` already existed.
@@ -1175,7 +1211,7 @@ The widget launcher is a classy **orbit disc** (plum `#180b14`/`#5c092f` +
 pink `#dc0050`, orbit ring with scatter discs, hover/tap scale, typing and
 unread pulse with badge, mobile safe-area insets, `prefers-reduced-motion`
 respected) — source in `widget/ChatWidget.tsx`, served build
-`public/embed/widget.js` (widget 6.4.0, `npm run build:widget`).
+`public/embed/widget.js` (widget 6.5.0, `npm run build:widget`).
 
 **Preset lines** are per-client quick-query chips at chat start. Each line:
 BN/EN label + query, icon, action (`send-query` sends the query, `open-link`
@@ -1824,7 +1860,8 @@ failures:
 | `CHATBOT_BACKEND_URL` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | .env fallback for the chatbot backend URL the widget uses. |
 | `CHATBOT_TITLE` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | .env fallback chat window title. |
 | `CHATBOT_GREETING` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | .env fallback first message. |
-| `CHATBOT_PRIMARY_COLOR` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | .env fallback brand colour. |
+| `CHATBOT_PRIMARY_COLOR` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | .env fallback widget theme primary colour (icon/header/footer). Blank = settings/host theme/business-type default. |
+| `CHATBOT_ACCENT_COLOR` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | .env fallback widget theme accent colour paired with the primary. Blank = derived/business-type default. |
 | `CHATBOT_DEFAULT_LANGUAGE` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | en|bn fallback; blank = auto-detect from the customer's message. |
 | `CHATBOT_SUPPORT_EMAIL` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | Fallback human-contact email when the shop exposes none. |
 | `CHATBOT_SUPPORT_PHONE` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | Fallback human-contact phone. |
@@ -1883,3 +1920,5 @@ for the separate frontend) · `FEATURE-CHECKLIST.md` (§17 checklist) ·
 
 Developed by: webcraft.com.bd
 
+
+Portal licence payload (26 Dec 2026): `GET /api/portal/licence` also carries explicit `clientMode` (insider/outsider/admin-only), the actual owner cap (`monthlyMessageCap`, `capUnlimited`, `messagesThisMonth`, `remainingMessages` — real cap even while locked/expired, null only when truly unlimited) and `features[]` with `included`/`active` owner-approved split. Dashboard/usage carry the same actual cap. No licence keys added.

@@ -18,7 +18,7 @@ import { useEffect, useRef } from "react";
 
 export type ChatbotEmbedProps = {
   clientKey?: string; apiUrl?: string; shopJwt?: string; show?: boolean;
-  title?: string; greeting?: string; primaryColor?: string; defaultLanguage?: string;
+  title?: string; greeting?: string; primaryColor?: string; accentColor?: string; defaultLanguage?: string;
 };
 const SCRIPT_ID = "chatbot-widget-script";
 let scriptPromise: Promise<void> | null = null;

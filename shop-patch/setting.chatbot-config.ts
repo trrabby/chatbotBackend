@@ -28,6 +28,7 @@ export const CHATBOT_SETTING_KEYS = [
   "chatbot_title",
   "chatbot_greeting",
   "chatbot_primary_color",
+  "chatbot_accent_color",
   "chatbot_default_language",
   "chatbot_ai_provider",
   "chatbot_ai_model",

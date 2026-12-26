@@ -42,9 +42,11 @@ import { classifySettingsClient } from "../Settings/settings.connection";
 import {
   FeatureValue,
   MESSAGE_CAP_KEY,
+  ParentLicenceSummary,
   bookkeepingOf,
   POLICY_DEFAULTS,
   messageCapOf,
+  parentLicenceSummary,
   resolveEffective,
 } from "../License/license.effective";
 
@@ -149,6 +151,10 @@ export interface ClientView {
   statusManagedBy: "webcraft" | "owner";
   licenceCommander: "embedded" | "webcraft-standalone" | "admin-only";
   licenceKeySource: "parent-project" | "own-project" | "none" | "legacy-shared";
+  /** Parent product licence summary — applicable only for insider (embedded);
+   *  outsider/admin-only are explicitly not-applicable. Same contract as the
+   *  portal licenceSummary.parentLicence. */
+  parentLicence: ParentLicenceSummary;
   allowedDomains: string[];
   breakGlassUntil: string | null;
   licenceReadOnly: boolean;
@@ -230,6 +236,7 @@ export const viewOf = (row: any, sessions = 0): ClientView => {
     statusManagedBy: commanderOf(row) === "admin-only" ? "owner" : "webcraft",
     licenceCommander: commanderOf(row),
     licenceKeySource: licenceKeySourceOf(row),
+    parentLicence: parentLicenceSummary(row, commanderOf(row), eff),
     allowedDomains: Array.isArray((row as any).allowedDomains) ? (row as any).allowedDomains : [],
     breakGlassUntil: (row as any).breakGlassUntil ? new Date((row as any).breakGlassUntil).toISOString() : null,
     licenceReadOnly: false, // owner edits features/cap/rate/domain in all modes; only status is WebCraft-pushed
@@ -286,6 +293,7 @@ const envClientView = (sessions: number): ClientView | null => {
     ownerEditable: true, statusManagedBy: "owner",
     licenceCommander: "admin-only",
     licenceKeySource: "none",
+    parentLicence: parentLicenceSummary(null, "admin-only"),
     allowedDomains: [],
     breakGlassUntil: null,
     licenceReadOnly: false,
@@ -713,6 +721,11 @@ export const DevService = {
         licenceKeySource: commanderRaw === "admin-only" ? "none" : commanderRaw === "embedded" ? "parent-project" : "own-project" };
       if (bindKey && commanderRaw !== "admin-only") lic.webcraftKeyHash = hashLicenceKey(bindKey);
       if (commanderRaw === "admin-only") delete lic.webcraftKeyHash;
+      // A mode change or a different bound key invalidates the captured parent
+      // snapshot — it must not describe the previous parent licence.
+      if (commanderRaw !== commander || (bindKey && lic.webcraftKeyHash !== bk.webcraftKeyHash)) {
+        delete lic.parentFeatures; delete lic.parentSource;
+      }
       nextCfg.license = lic;
       void audit({ clientKey: String(row.clientKey), actorType: "owner", action: "client.mode.change", entity: "ClientConfig",
         entityId: String(row.id), metadata: { from: modeOfCommander(commander), to: modeOfCommander(commanderRaw), licenceKeySource: lic.licenceKeySource } });
@@ -722,8 +735,12 @@ export const DevService = {
         throw new DevError(400, "Admin-only clients have no licence key. Set mode insider/outsider with the key instead.", "LICENCE_KEY_NOT_APPLICABLE");
       const bindKey = licenceKeyOf(b);
       if (bindKey.length < 8) throw new DevError(400, "Licence key looks too short — paste the full key issued in WebCraft.", "LICENCE_KEY_INVALID");
-      nextCfg.license = { ...bk, webcraftKeyHash: hashLicenceKey(bindKey),
+      const rebindHash = hashLicenceKey(bindKey);
+      nextCfg.license = { ...bk, webcraftKeyHash: rebindHash,
         licenceKeySource: commander === "embedded" ? "parent-project" : "own-project" };
+      if (rebindHash !== bk.webcraftKeyHash) {
+        delete nextCfg.license.parentFeatures; delete nextCfg.license.parentSource;
+      }
       void audit({ clientKey: String(row.clientKey), actorType: "owner", action: "client.licence_key.rebind", entity: "ClientConfig", entityId: String(row.id) });
     }
     if (b.active === false && commander === "admin-only" && !data.licenseStatus && String(row.licenseStatus).toUpperCase() === "ACTIVE")

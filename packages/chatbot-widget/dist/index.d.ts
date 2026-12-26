@@ -10,6 +10,7 @@ export interface ChatbotWidgetProps {
     title?: string;
     greeting?: string;
     primaryColor?: string;
+    accentColor?: string;
     defaultLanguage?: "bn" | "en" | string;
     onLoad?: () => void;
     onError?: (error: Error) => void;

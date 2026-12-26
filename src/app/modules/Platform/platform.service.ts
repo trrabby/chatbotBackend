@@ -95,11 +95,17 @@ export async function provision(input: ProvisionInput, req?: Request) {
   const commander = ["embedded", "webcraft-standalone"].includes(String(input.licenceCommander || ""))
     ? String(input.licenceCommander) : (row ? commanderOf(row) : "webcraft-standalone");
   const bindKey = input.webcraftLicenceKey || input.parentLicenceKey || input.licenceKey;
-  const licenseCfg = {
+  const licenseCfg: Record<string, any> = {
     ...bookkeepingOf(row), managedBy: "webcraft",
     licenceKeySource: bindKey || row?.config?.license?.webcraftKeyHash ? (commander === "embedded" ? "parent-project" : "own-project") : "legacy-shared",
     ...(bindKey ? { webcraftKeyHash: hashLicenceKey(String(bindKey)) } : {}),
   };
+  // Commander change or a different bound key invalidates the captured parent
+  // snapshot (it described the previous parent licence).
+  if ((row && commander !== commanderOf(row))
+    || (bindKey && licenseCfg.webcraftKeyHash !== row?.config?.license?.webcraftKeyHash)) {
+    delete licenseCfg.parentFeatures; delete licenseCfg.parentSource;
+  }
   const ownerManaged = !!prevCfg.ownerManaged;
   const data: Record<string, any> = {
     ...(projectId ? { webcraftProjectId: projectId } : {}),

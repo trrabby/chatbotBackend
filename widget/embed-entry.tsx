@@ -8,7 +8,10 @@
  *           data-api-url="https://<chatbot-backend>/api" async></script>
  * Optional attributes: data-language="bn|en" (alias data-default-language),
  * data-show="false" (load the API but do not mount), data-title,
- * data-greeting, data-primary-color.
+ * data-greeting, data-primary-color, data-accent-color. Without colour
+ * attributes the widget adopts the per-client/settings theme from
+ * public-config, then the host page theme, then the business-type
+ * default (school green/blue, WebCraft plum/pink).
  *
  * Guards (Phase 7):
  *  - Duplicate script include: the second copy is ignored — the first
@@ -92,6 +95,7 @@ if (!w.ChatbotWidget) {
         title: cs?.dataset.title || undefined,
         greeting: cs?.dataset.greeting || undefined,
         primaryColor: cs?.dataset.primaryColor || undefined,
+        accentColor: cs?.dataset.accentColor || undefined,
       } as Props;
       const go = () => mount(props);
       if (document.body) go();

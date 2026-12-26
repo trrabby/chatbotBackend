@@ -288,7 +288,9 @@ const OWN_SETTINGS_DEFAULTS: Record<string, string> = {
   chatbot_show: "true",
   chatbot_title: "WebCraft",
   chatbot_greeting: "আসসালামু আলাইকুম! আমি WebCraft-এর সহকারী। আমাদের পণ্য (Elite Store, স্কুল, অ্যাপার্টমেন্ট, চ্যাটবট), মূল্য বা কাজের প্রক্রিয়া সম্পর্কে জিজ্ঞেস করুন। / Ask me about WebCraft products, pricing or process.",
-  chatbot_primary_color: "#dc0050",
+  // WebCraft house theme: plum primary + pink accent (widget icon/header/footer).
+  chatbot_primary_color: "#5c092f",
+  chatbot_accent_color: "#dc0050",
   chatbot_default_language: "bn",
   chatbot_menu_enabled: "true",
   chatbot_lead_capture_enabled: "true",
@@ -299,6 +301,7 @@ const OWN_SETTINGS_DEFAULTS: Record<string, string> = {
 /** Previous (v1) defaults: title/greeting still at these values migrate to
  *  the v2 WebCraft-wide wording; owner-changed values are never touched. */
 const OWN_SETTINGS_PREVIOUS_DEFAULTS: Record<string, string> = {
+  chatbot_primary_color: "#dc0050", // pre-theme pink-only default -> plum/pink pair
   chatbot_title: "WebCraft Chatbot",
   chatbot_greeting: "আসসালামু আলাইকুম! WebCraft Chatbot সম্পর্কে জানতে চাইলে জিজ্ঞেস করুন — দাম, ফিচার, কীভাবে কাজ করে, সব বলতে পারি। / Ask me anything about WebCraft Chatbot.",
 };

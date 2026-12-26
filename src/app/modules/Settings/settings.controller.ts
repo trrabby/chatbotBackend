@@ -5,6 +5,7 @@ import { SettingsService } from "./settings.service";
 import { isDeveloperRequest } from "../Developer/dev.auth";
 import { getSettingsConnection } from "./settings.connection";
 import { audit, ipOf } from "../Platform/platform.audit";
+import { resolveClientTheme } from "./theme.service";
 
 /**
  * V3.2 settings endpoints.
@@ -37,7 +38,12 @@ export const SettingsController = {
       if (!pub.show) reason = "chatbot_show=false in settings";
       else if (!d.enabled) reason = d.reason;
     }
-    res.json({ success: true, data: { ...pub, enabled, reason } });
+    // Same widget theme contract as /api/license/public-config.
+    const theme = await resolveClientTheme(clientKey, {
+      primaryColor: pub.primaryColor, accentColor: pub.accentColor,
+    }).catch(() => null);
+    res.json({ success: true, data: { ...pub, enabled, reason,
+      ...(theme ? { primaryColor: theme.primary, accentColor: theme.accent, theme } : {}) } });
   },
 
   adminGet: async (req: Request, res: Response) => {

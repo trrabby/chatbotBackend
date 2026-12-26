@@ -7,6 +7,7 @@ import { LicenseService } from "./license.service";
 import { prisma } from "../../../shared/prisma";
 import { publicPresetLines, resolvePresetLines } from "../Presets/preset-lines";
 import { clientUrlValues } from "../Presets/client-urls";
+import { resolveClientTheme } from "../Settings/theme.service";
 // Public config the widget calls before rendering: renders nothing if disabled.
 export const LicenseController = {
   publicConfig: async (req: Request, res: Response) => {
@@ -64,9 +65,19 @@ export const LicenseController = {
     const urlValues = clientKey ? await clientUrlValues(clientKey, clientRow || undefined) : {};
     const presetLines = enabled ? publicPresetLines(presets.presetLines, lang, urlValues) : [];
     const presetQuick = presetLines.filter((l) => l.action !== "open-link").map((l) => l.label);
+    // Widget theme: per-client/settings colours > host site branding >
+    // business-type default (school green/blue, WebCraft plum/pink). The
+    // embed icon/header/footer all adopt this pair.
+    const theme = await resolveClientTheme(clientKey, {
+      businessType: presets.businessType, primaryColor: pub?.primaryColor,
+      accentColor: pub?.accentColor, row: clientRow,
+    }).catch(() => null);
     res.json({ success: true, data: { enabled, licenceState, showWidget: enabled || locked || maintenance, reason: !d.enabled ? d.reason : (pub && !pub.show ? "chatbot_show=false in settings" : undefined),
       show: pub?.show ?? true, title: pub?.title || undefined, greeting: pub?.greeting || undefined,
-      primaryColor: pub?.primaryColor || undefined, defaultLanguage: pub?.defaultLanguage || undefined,
+      primaryColor: theme?.primary || pub?.primaryColor || undefined,
+      accentColor: theme?.accent || pub?.accentColor || undefined,
+      theme: theme || undefined,
+      defaultLanguage: pub?.defaultLanguage || undefined,
       backendUrl: pub?.backendUrl || undefined,
       imageSearchEnabled: enabled && image.enabled,
       returnsEnabled: enabled && returns.enabled,

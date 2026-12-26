@@ -11,7 +11,11 @@
  * Owner-managed split (locked 17 Dec): a push applies ONLY status / billing /
  * expiry / renewal / suspend / policy. Owner fields (features, monthly cap,
  * domain, rate limit, shop identity) are NEVER overwritten — reported back
- * as ignoredFields. Clients are created in the Owner Portal (domain +
+ * as ignoredFields. For insider (embedded) clients the pushed flat features
+ * and parent identity (parentProjectId/Name, projectId/Name, productName)
+ * are captured in licence bookkeeping (parentFeatures/parentSource) purely
+ * for the parentLicence summary — still never applied to owner fields.
+ * Clients are created in the Owner Portal (domain +
  * licence key required); an unknown clientKey is refused unless
  * WEBCRAFT_AUTO_PROVISION=true explicitly re-enables legacy auto-create
  * (pushed features then seed the new row once, there is no owner record).
@@ -73,9 +77,28 @@ export async function applyLicenseSync(clientKey: string, p: ParsedSync, source:
   const syncedAt = new Date().toISOString();
   const prev = (row?.config && typeof row.config === "object" ? row.config : {}) as Record<string, any>;
   const prevBk = bookkeepingOf(row);
+  // Parent snapshot (insider/embedded only): capture the pushed flat features
+  // + parent project identity in bookkeeping for parentLicence reporting.
+  // This never applies them to owner features/cap. A push carrying no flat
+  // features keeps the previous snapshot (status-only push = no new info);
+  // a push carrying any replaces it wholesale (flat payload = full set).
+  const isEmbedded = !!row && commanderOf(row) === "embedded";
+  const parentSource = isEmbedded && (p.parentSource.projectId || p.parentSource.projectName)
+    ? { ...(prevBk.parentSource || {}),
+        ...(p.parentSource.projectId ? { projectId: p.parentSource.projectId } : {}),
+        ...(p.parentSource.projectName ? { projectName: p.parentSource.projectName } : {}) }
+    : prevBk.parentSource;
+  // Parent identity keys only apply to insider clients; for outsider/admin
+  // they are reported ignored, never stored as a parent source.
+  const appliedFields = isEmbedded ? p.appliedFields
+    : p.appliedFields.filter((f) => !p.parentSourceFields.includes(f));
+  const ignoredFields = isEmbedded ? p.ignoredFields
+    : [...new Set([...p.ignoredFields, ...p.parentSourceFields])];
   const license = { ...prevBk, managedBy: "webcraft", licenceKeySource: licenceKeySourceOf(row),
     lastSyncedAt: syncedAt, lastSyncSource: source, planType: p.planType, tier: p.tier, policy: p.policy,
-    billing: { ...(prevBk.billing || {}), ...p.billing }, lastIgnoredFields: p.ignoredFields,
+    billing: { ...(prevBk.billing || {}), ...p.billing }, lastIgnoredFields: ignoredFields,
+    ...(isEmbedded && Object.keys(p.features).length ? { parentFeatures: { ...p.features } } : {}),
+    ...(parentSource ? { parentSource } : {}),
     syncError: null, syncErrorAt: null };
   // Split: existing client -> status/expiry/policy/billing ONLY. Owner
   // features/cap/domain/rate/shop identity are untouched, always.
@@ -94,8 +117,10 @@ export async function applyLicenseSync(clientKey: string, p: ParsedSync, source:
   void audit({ clientKey, actorType: "webcraft", action: "licence.push", entity: "ClientConfig",
     entityId: String(row?.id || createdRow?.id || ""), ip: req ? ipOf(req) : null,
     metadata: { status: p.status, validUntil: p.validUntil?.toISOString() || null, planType: p.planType, tier: p.tier,
-      appliedFields: p.appliedFields, ignoredFields: p.ignoredFields, created: !row } });
-  return { created: !row, syncedAt, appliedFields: p.appliedFields, ignoredFields: p.ignoredFields };
+      appliedFields, ignoredFields, created: !row,
+      ...(isEmbedded ? { parentChatbotFeature: Object.keys(p.features).length ? p.features.chatbot === true : null,
+        parentProjectId: parentSource?.projectId || null } : {}) } });
+  return { created: !row, syncedAt, appliedFields, ignoredFields };
 }
 /** Remember a rejected push on the client (so the console can show WHY the last sync failed). Best-effort. */
 async function noteSyncError(clientKey: string, message: string): Promise<void> {

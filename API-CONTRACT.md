@@ -167,6 +167,29 @@ are never overwritten (response `appliedFields`/`ignoredFields`). Unknown
 client = 404 `CLIENT_NOT_FOUND` (create in Owner Portal first) unless
 `WEBCRAFT_AUTO_PROVISION=true`. Wrong key = 401 `INVALID_LICENCE_KEY`. See
 `WEBCRAFT-CONNECT.md` + `docs/WEBCRAFT-LICENSE-SYNC.md`.
+Parent licence summary (26 Dec 2026, no licence keys): portal
+`licenceSummary.parentLicence` + dev `ClientView.parentLicence` =
+`{applicable, isInsider, hasParentLicence, keyBound, chatbotFeature
+(boolean|null), status (raw), displayStatus
+(active|suspended|expired|cancelled|past-due|trial|not-connected|
+not-applicable), mode, reason, validUntil, expired, daysRemaining,
+source {type, projectId, projectName, businessType, domain}, lastPushAt,
+lastPushSource, syncError, renewalGuidance {action, text}}`. Insider
+(embedded) only — outsider/admin-only/env are `not-applicable`. Insider
+pushes may carry `parentProjectId`/`parentProjectName`/`projectId`/
+`projectName`/`productName`; pushed flat features + parent identity are
+captured in licence bookkeeping (`parentFeatures`/`parentSource`) for this
+summary only, never applied to owner features/cap/domain/rate (identity
+keys are `appliedFields` for insider, `ignoredFields` otherwise).
+Widget theme (26 Dec 2026, widget 6.5.0): `GET /api/license/public-config`
++ `GET /api/config` carry `theme {primary, accent, primaryColor,
+accentColor, businessType, source, primarySource, accentSource}` and
+`primaryColor`/`accentColor`. Per colour: settings
+(`chatbot_primary_color`/`chatbot_accent_color`) > host site branding
+(public site-settings colour keys, site-master only) > business-type
+default (school `#166534`/`#2563eb`, WebCraft `#5c092f`/`#dc0050`).
+Embed icon/header/footer adopt the pair; host-page theme (meta/CSS vars)
+applies only over a business-type default; props/data attrs win.
 
 ## Deprecated / removed
 
@@ -879,3 +902,5 @@ frontend PWA polish is the frontend phase).
 - Packages are private (not on the public registry) — docs say so; the
   Next/React copy-one-file path (`store-integration/ChatbotEmbed.tsx`)
   needs no package. Licence keys added: **none**.
+
+Portal licence payload (26 Dec 2026): `GET /api/portal/licence` also carries explicit `clientMode` (insider/outsider/admin-only), the actual owner cap (`monthlyMessageCap`, `capUnlimited`, `messagesThisMonth`, `remainingMessages` — real cap even while locked/expired, null only when truly unlimited) and `features[]` with `included`/`active` owner-approved split. Dashboard/usage carry the same actual cap. No licence keys added.

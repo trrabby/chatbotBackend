@@ -17,6 +17,8 @@ import { FEATURE_CATALOG, SETTINGS_CATALOG } from "../Developer/dev.catalog";
 import { KnowledgeBaseService } from "../KnowledgeBase/knowledgebase.service";
 import { PortalError } from "./portal.auth";
 import { buildInstallSnippet } from "../../../shared/install-snippet";
+import { parentLicenceSummary } from "../License/license.effective";
+import { commanderOf } from "../License/license.sync";
 
 const db = prisma as any;
 const safe = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => { try { return await fn(); } catch { return fallback; } };
@@ -24,15 +26,49 @@ const safe = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => { try {
 export async function licenceSummary(clientKey: string) {
   const eff = await LicenseService.getEffective(clientKey).catch(() => null);
   const row: any = await safe(() => prisma.clientConfig.findUnique({ where: { clientKey } }), null);
+  const commander = row ? commanderOf(row) : "admin-only";
+  const clientMode = commander === "embedded" ? "insider"
+    : commander === "admin-only" ? "admin-only" : "outsider";
+  /* Owner-approved stored features are the portal truth. The effective map
+     is emptied while LOCKED/UNSYNCED, which used to render a real cap as
+     "Unlimited" and every included feature as off — never derive the
+     portal cap/included set from it. Cap null here = truly no cap set. */
+  const stored: Record<string, unknown> =
+    row?.features && typeof row.features === "object" ? row.features : {};
+  const capRaw = stored.chatbotMonthlyMessages;
+  const monthlyMessageCap = typeof capRaw === "number" && Number.isFinite(capRaw) && capRaw >= 0
+    ? Math.floor(capRaw)
+    : typeof capRaw === "string" && capRaw.trim() !== "" && Number.isFinite(Number(capRaw)) && Number(capRaw) >= 0
+      ? Math.floor(Number(capRaw)) : null;
+  const used = await monthlyUsed(clientKey).catch(() => 0);
+  const locked = (eff?.mode || "LOCKED") === "LOCKED";
   return {
     managedBy: eff?.managedBy || "manual", mode: eff?.mode || "LOCKED", reason: eff?.reason || null,
     status: eff?.status || null, planType: eff?.planType || null, tier: eff?.tier || null,
     validUntil: eff?.validUntil || null, lastSyncedAt: eff?.lastSyncedAt || null,
-    features: FEATURE_CATALOG.map((f) => ({
-      key: f.key, label: f.label,
-      value: f.valueType === "INT" ? (eff?.features?.[f.key] ?? null) : eff?.mode === "OPEN" ? true : eff?.features?.[f.key] === true,
-    })),
+    // Insider = parent product licence key; outsider = own newly issued key.
+    clientMode, licenceCommander: commander,
+    isInsider: clientMode === "insider",
+    shopName: row?.shopName || null, businessType: row?.businessType || null,
+    monthlyMessageCap, capUnlimited: monthlyMessageCap === null,
+    messagesThisMonth: used,
+    remainingMessages: monthlyMessageCap === null ? null : Math.max(0, monthlyMessageCap - used),
+    features: FEATURE_CATALOG.map((f) => {
+      if (f.valueType === "INT") return {
+        key: f.key, label: f.label, group: f.group, valueType: "INT",
+        value: monthlyMessageCap, included: monthlyMessageCap !== null,
+        active: !locked,
+      };
+      const included = eff?.mode === "OPEN" ? true : stored[f.key] === true;
+      return {
+        key: f.key, label: f.label, group: f.group, valueType: "BOOLEAN",
+        value: included, included, active: included && !locked,
+      };
+    }),
     breakGlassUntil: row?.breakGlassUntil ? new Date(row.breakGlassUntil).toISOString() : null,
+    // Parent product licence (insider/embedded only; outsider/admin-only are
+    // explicitly not-applicable). No row = legacy env client = admin-only.
+    parentLicence: parentLicenceSummary(row, commander, row ? eff : null),
     readOnly: true,
     note: "Status/billing are pushed by WebCraft; features, cap, rate and domain are managed by the owner in the Owner Portal.",
   };
@@ -40,38 +76,47 @@ export async function licenceSummary(clientKey: string) {
 
 export async function dashboard(clientKey: string, baseUrl = "") {
   const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
-  const [sessions, messages, leads, unanswered, usage, cap, kb, channels, licence] = await Promise.all([
+  const [sessions, messages, leads, unanswered, usage, kb, channels, licence] = await Promise.all([
     safe(() => prisma.chatSession.count({ where: { clientKey } }), 0),
     safe(() => prisma.chatMessage.count({ where: { session: { clientKey } } }), 0),
     safe(() => db.lead.count({ where: { clientKey } }), 0),
     safe(() => prisma.unansweredQuestion.count({ where: { clientKey, resolved: false } }), 0),
     monthlyUsed(clientKey).catch(() => 0),
-    LicenseService.getMessageCap(clientKey).catch(() => null),
     KnowledgeBaseService.stats(clientKey),
     channelsStatus(clientKey),
     licenceSummary(clientKey),
   ]);
   const sessionsThisMonth = await safe(() => prisma.chatSession.count({ where: { clientKey, createdAt: { gte: monthStart } } }), 0);
   const install = baseUrl ? buildInstallSnippet(clientKey, baseUrl) : null;
+  // Actual owner-set cap (null only when truly unlimited) — not the
+  // enforcement cap, which reads 0 while LOCKED and hid the real cap.
+  const cap = licence.monthlyMessageCap;
   return {
     clientKey, clientId: clientKey, generatedAt: new Date().toISOString(),
+    shopName: licence.shopName, businessType: licence.businessType,
+    clientMode: licence.clientMode,
     // Phase 4 row 6: canonical copyable snippet always on the dashboard payload.
     install, installSnippet: install?.snippet || null,
-    usage: { messagesThisMonth: usage, monthlyMessageCap: cap, sessions, sessionsThisMonth, messages },
+    usage: { messagesThisMonth: usage, monthlyMessageCap: cap, capUnlimited: licence.capUnlimited,
+      remainingMessages: cap === null ? null : Math.max(0, cap - usage),
+      sessions, sessionsThisMonth, messages },
     leads, unansweredOpen: unanswered, knowledge: kb, channels, licence,
   };
 }
 
 export async function usage(clientKey: string) {
-  const [used, cap, sessions, messages, byChannel] = await Promise.all([
+  const [used, licence, sessions, messages, byChannel] = await Promise.all([
     monthlyUsed(clientKey).catch(() => 0),
-    LicenseService.getMessageCap(clientKey).catch(() => null),
+    licenceSummary(clientKey),
     safe(() => prisma.chatSession.count({ where: { clientKey } }), 0),
     safe(() => prisma.chatMessage.count({ where: { session: { clientKey } } }), 0),
     safe(async () => (await prisma.chatSession.groupBy({ by: ["channel"], where: { clientKey }, _count: { _all: true } }))
       .map((g: any) => ({ channel: g.channel, sessions: g._count._all })), [] as any[]),
   ]);
-  return { messagesThisMonth: used, monthlyMessageCap: cap, remaining: cap === null ? null : Math.max(0, cap - used), sessions, messages, byChannel };
+  const cap = licence.monthlyMessageCap;
+  return { messagesThisMonth: used, monthlyMessageCap: cap, capUnlimited: licence.capUnlimited,
+    clientMode: licence.clientMode,
+    remaining: cap === null ? null : Math.max(0, cap - used), sessions, messages, byChannel };
 }
 
 export async function listLeads(clientKey: string, q: { status?: string; limit?: number } = {}) {

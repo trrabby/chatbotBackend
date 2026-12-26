@@ -54,7 +54,9 @@
     "test:webcraft-lead-forward": "node tests/webcraft-lead-forward.mjs",
     "test:correction3": "node tests/correction-round3.mjs",
     "test:connector-presets": "node tests/connector-presets.mjs",
-    "test:connector-custom-routes": "node tests/connector-custom-routes.mjs"
+    "test:connector-custom-routes": "node tests/connector-custom-routes.mjs",
+    "test:parent-licence": "node tests/parent-licence-status.mjs",
+    "test:widget-theme": "node tests/widget-theme.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",

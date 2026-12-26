@@ -59,7 +59,7 @@ props instead of env vars.
 | `apiUrl` | string | Chatbot API base ending in `/api`. Falls back to `NEXT_PUBLIC_CHATBOT_API_URL`. |
 | `shopJwt` | string | Optional logged-in shop JWT (order tracking / cart in chat). |
 | `show` | boolean | `false` loads/mounts nothing; toggling back to `true` mounts. |
-| `title`, `greeting`, `primaryColor`, `defaultLanguage` | string | Optional appearance overrides; normally set in the client portal. |
+| `title`, `greeting`, `primaryColor`, `accentColor`, `defaultLanguage` | string | Optional appearance overrides; normally set in the client portal. |
 | `onLoad`, `onError` | function | Optional callbacks. A load failure never breaks the site. |
 
 ## Licence behaviour

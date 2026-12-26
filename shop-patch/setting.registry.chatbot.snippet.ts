@@ -52,6 +52,11 @@ d("chatbot", "chatbot_primary_color", "string", "", "Chatbot primary colour", {
   maxLength: 30,
   description: "Hex colour like #111827 for the chat button and header. Blank = the chatbot's default / .env value.",
 }),
+d("chatbot", "chatbot_accent_color", "string", "", "Chatbot accent colour", {
+  ...P,
+  maxLength: 30,
+  description: "Hex colour paired with the primary colour (orbit ring, links, highlights). Blank = derived / business-type default.",
+}),
 d("chatbot", "chatbot_default_language", "string", "", "Chatbot default language", {
   ...P,
   maxLength: 10,

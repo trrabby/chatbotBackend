@@ -1,6 +1,6 @@
 # Widget installation (embed — do NOT copy ChatWidget.tsx)
 
-The chatbot serves the widget itself (`/embed/widget.js`, widget 6.4.0).
+The chatbot serves the widget itself (`/embed/widget.js`, widget 6.5.0).
 Copying `ChatWidget.tsx` into a shop is the old way and causes stale-widget
 drift — do not do it.
 
@@ -20,7 +20,11 @@ Install page and Owner Console generate):
 
 Optional attributes: `data-language="bn|en"`, `data-show="false"` (load the
 API, mount nothing yet), `data-title`, `data-greeting`,
-`data-primary-color`. Duplicate includes and duplicate mounts still render
+`data-primary-color`, `data-accent-color`. Colours are optional: without
+them the icon/header/footer adopt the per-client/settings theme from
+public-config (`theme {primary, accent}`), then the host page theme
+(meta theme-color / CSS variables), then the business-type default
+(school green/blue, WebCraft plum/pink). Duplicate includes and duplicate mounts still render
 exactly one widget. No service worker is registered on the client origin.
 
 ## Next.js / React (~3 minutes, no npm package needed)
@@ -39,7 +43,7 @@ exactly one widget. No service worker is registered on the client origin.
 3. Render `<ChatbotEmbed />` once in the public layout (not checkout).
    Optional props: `shopJwt` (logged-in user's JWT from the server layout),
    `show={false}` (loads nothing; toggling back mounts),
-   `defaultLanguage="bn"`, `title`, `greeting`, `primaryColor`.
+   `defaultLanguage="bn"`, `title`, `greeting`, `primaryColor`, `accentColor`.
 
 ## Behaviour
 

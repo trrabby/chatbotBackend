@@ -60,8 +60,8 @@ for (const cls of ["cb-orbit", "cb-orbit-ring", "cb-orbit-disc", "cb-orbit-core"
   "cb-orbit--typing", "cb-orbit--unread", "cb-preset", "cb-preset-row"])
   ok(widgetJs.includes(cls), "widget build contains " + cls);
 ok(widgetSrc.includes("prefers-reduced-motion") && widgetSrc.includes("env(safe-area-inset-bottom"), "reduced-motion + safe-area in source");
-ok(widgetSrc.includes("#5c092f") && widgetSrc.includes("#dc0050") && widgetSrc.includes("#180b14"), "plum/pink orbit colours");
-ok(fs.readFileSync(new URL("../public/embed/widget.version", import.meta.url), "utf8").trim() === "6.4.0", "widget version file 6.4.0");
+ok(widgetSrc.includes("var(--cb-primary") && widgetSrc.includes("var(--cb-accent") && !widgetSrc.includes("#5c092f") && !widgetSrc.includes("#dc0050"), "orbit adopts project theme colours (no fixed plum/pink)");
+ok(fs.readFileSync(new URL("../public/embed/widget.version", import.meta.url), "utf8").trim() === "6.5.0", "widget version file 6.5.0");
 ok(fs.readFileSync(new URL("../public/home.html", import.meta.url), "utf8").includes("cb-orbit-ring"), "home static orbit preview");
 /* UI corrections (26 Dec 2026): project-wise quick messages (WebCraft
    mirror set, never generic e-commerce), chip prev/next on large,

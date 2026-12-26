@@ -34,6 +34,7 @@ export const envSettingFallbacks: Record<string, unknown> = {
   chatbot_title: process.env.CHATBOT_TITLE || "",
   chatbot_greeting: process.env.CHATBOT_GREETING || "",
   chatbot_primary_color: process.env.CHATBOT_PRIMARY_COLOR || "",
+  chatbot_accent_color: process.env.CHATBOT_ACCENT_COLOR || "",
   chatbot_default_language: process.env.CHATBOT_DEFAULT_LANGUAGE || "",
   chatbot_ai_provider: aiConfig.provider || "",
   chatbot_ai_model: aiConfig.model || "",

@@ -236,7 +236,7 @@ export function RichText({ text, linkColor }: { text: string; linkColor?: string
         : p.italic ? <em key={j}>{p.text}</em> : <span key={j}>{p.text}</span>;
       return p.href
         ? <a key={j} href={p.href} target="_blank" rel="noopener noreferrer"
-            style={{ color: linkColor || "#dc0050", textDecoration: "underline", textUnderlineOffset: 2, overflowWrap: "anywhere" }}>{node}</a>
+            style={{ color: linkColor || "var(--cb-accent,#475569)", textDecoration: "underline", textUnderlineOffset: 2, overflowWrap: "anywhere" }}>{node}</a>
         : node;
     });
     return line.bullet
@@ -405,7 +405,7 @@ export const swipeReplyOffset = (dx: number): number => {
   return SWIPE_REPLY_THRESHOLD + Math.min(24, (dx - SWIPE_REPLY_THRESHOLD) * 0.32);
 };
 export const swipeReplyArmed = (dx: number): boolean => dx >= SWIPE_REPLY_THRESHOLD;
-export const WIDGET_VERSION = "6.4.0";
+export const WIDGET_VERSION = "6.5.0";
 const API = process.env.NEXT_PUBLIC_CHATBOT_API_URL || "http://localhost:5200/api";
 const CLIENT_KEY = process.env.NEXT_PUBLIC_CHATBOT_KEY || "";
 const ACTIONS_PREVIEW = 3; // actions shown before the "More" button
@@ -417,6 +417,79 @@ export const normaliseWidgetLanguage = (v: unknown): "" | "en" | "bn" => {
   if (t.startsWith("en") || t === "english") return "en";
   return "";
 };
+
+
+/** Widget theme (26 Dec 2026): icon/header/footer adopt the project theme
+ *  colour automatically. Priority per colour: explicit prop/data attribute
+ *  > per-client/settings colour from public-config > host page theme
+ *  (meta theme-color / CSS variables, only when the server fell back to the
+ *  business-type default) > business-type default (school green/blue,
+ *  WebCraft plum/pink — resolved server-side, see Settings/theme.ts).
+ *  Before config loads the CSS-variable fallbacks are neutral slate, so a
+ *  school site never flashes the old fixed plum/pink launcher. */
+export const normaliseThemeColor = (raw: unknown): string | null => {
+  const s = String(raw ?? "").trim().toLowerCase();
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/.exec(s);
+  if (!m) return null;
+  const h = m[1];
+  return "#" + (h.length === 3 ? h.split("").map((c) => c + c).join("") : h);
+};
+const rgbOf = (hex: string): number[] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const hexOf = (rgb: number[]): string =>
+  "#" + rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
+export const mixThemeColor = (hex: string, other: string, amount: number): string => {
+  const a = rgbOf(normaliseThemeColor(hex) || "#111827");
+  const b = rgbOf(normaliseThemeColor(other) || "#ffffff");
+  return hexOf(a.map((v, i) => v + (b[i] - v) * amount));
+};
+export const deriveAccentColor = (primary: string): string => mixThemeColor(primary, "#ffffff", 0.32);
+const alphaHex = (hex: string, alpha: number): string =>
+  (normaliseThemeColor(hex) || "#111827") + Math.round(Math.max(0, Math.min(1, alpha)) * 255).toString(16).padStart(2, "0");
+/** Host colour values may be hex, rgb()/hsl(), or a shadcn-style HSL triplet
+ *  ("222 47% 11%") in a CSS variable. Anything else is ignored. */
+export const parseHostThemeColor = (raw: unknown): string | null => {
+  const s = String(raw ?? "").trim().toLowerCase();
+  const hex = normaliseThemeColor(s);
+  if (hex) return hex;
+  const rgb = /^rgba?\(\s*(\d{1,3})[\s,]+(\d{1,3})[\s,]+(\d{1,3})/.exec(s);
+  if (rgb) return hexOf([Number(rgb[1]), Number(rgb[2]), Number(rgb[3])]);
+  const hsl = /^(?:hsla?\()?\s*(\d{1,3}(?:\.\d+)?)(?:deg)?[\s,]+(\d{1,3}(?:\.\d+)?)%[\s,]+(\d{1,3}(?:\.\d+)?)%/.exec(s);
+  if (hsl) {
+    const h = (Number(hsl[1]) % 360) / 360, sat = Number(hsl[2]) / 100, lig = Number(hsl[3]) / 100;
+    const f = (n: number) => {
+      const k = (n + h * 12) % 12;
+      return lig - sat * Math.min(lig, 1 - lig) * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+    };
+    return hexOf([f(0) * 255, f(8) * 255, f(4) * 255]);
+  }
+  return null;
+};
+const HOST_PRIMARY_VARS = ["--chatbot-primary", "--primary", "--primary-color", "--color-primary",
+  "--brand", "--brand-color", "--theme-primary", "--bs-primary"];
+const HOST_ACCENT_VARS = ["--chatbot-accent", "--accent", "--accent-color", "--color-accent",
+  "--secondary", "--theme-accent"];
+/** Detect the host page's own theme (best-effort, never throws). */
+export const detectHostTheme = (): { primary: string | null; accent: string | null } => {
+  try {
+    if (typeof document === "undefined") return { primary: null, accent: null };
+    const cs = getComputedStyle(document.documentElement);
+    const fromVars = (vars: string[]): string | null => {
+      for (const v of vars) {
+        const c = parseHostThemeColor(cs.getPropertyValue(v));
+        if (c) return c;
+      }
+      return null;
+    };
+    const meta = document.querySelector('meta[name="theme-color"]')?.getAttribute("content");
+    return {
+      primary: fromVars(HOST_PRIMARY_VARS) || parseHostThemeColor(meta),
+      accent: fromVars(HOST_ACCENT_VARS),
+    };
+  } catch { return { primary: null, accent: null }; }
+};
+export interface WidgetThemeLike {
+  primary?: string; accent?: string; primarySource?: string; accentSource?: string;
+}
 
 /**
  * V4.5: built-in suggestion chips and menu items send a structured ROUTE
@@ -460,14 +533,14 @@ const WIDGET_CSS = `
 .cb-swipebubble.springing { transition: transform .42s cubic-bezier(.2,1.45,.32,1); }
 .cb-swipeicon { position: absolute; left: 2px; top: 50%; z-index: 0; width: 30px; height: 30px;
   border-radius: 50%; display: flex; align-items: center; justify-content: center;
-  background: #f3e8ee; color: #5c092f; opacity: 0; pointer-events: none;
+  background: var(--cb-primary-soft,#f1f5f9); color: var(--cb-primary,#111827); opacity: 0; pointer-events: none;
   transform: translateY(-50%) scale(.55) rotate(-28deg);
   transition: background .16s ease, color .16s ease, box-shadow .16s ease; }
-.cb-swipeicon.armed { background: #dc0050; color: #fff; box-shadow: 0 6px 16px rgba(220,0,80,.38); }
+.cb-swipeicon.armed { background: var(--cb-accent,#475569); color: #fff; box-shadow: 0 6px 16px var(--cb-accent-a38); }
 @keyframes cbQuoteIn { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 .cb-quotebar { animation: cbQuoteIn .24s cubic-bezier(.2,1.25,.32,1); }
 /* Orbit/preset round — classy orbit launcher (WebCraft mobile orbit style):
-   plum/pink core disc, tilted orbit ring, small scatter discs riding it.
+   theme-coloured core disc (primary/accent CSS variables), tilted orbit ring, scatter discs.
    Fixed inside the viewport with safe-area insets so it never clips on
    notched phones; hover/tap scale; typing/unread pulse; reduced-motion. */
 .cb-orbit { position: fixed; z-index: 9999; width: 62px; height: 62px; padding: 0;
@@ -478,37 +551,37 @@ const WIDGET_CSS = `
   transition: transform .18s ease; -webkit-tap-highlight-color: transparent; }
 .cb-orbit:hover { transform: scale(1.08); }
 .cb-orbit:active { transform: scale(.94); }
-.cb-orbit:focus-visible { outline: 3px solid #dc0050; outline-offset: 4px; border-radius: 50%; }
+.cb-orbit:focus-visible { outline: 3px solid var(--cb-accent,#475569); outline-offset: 4px; border-radius: 50%; }
 .cb-orbit-core { position: absolute; inset: 5px; border-radius: 50%;
-  background: radial-gradient(circle at 32% 28%, #a4133c 0%, #5c092f 52%, #180b14 100%);
+  background: radial-gradient(circle at 32% 28%, var(--cb-accent,#475569) 0%, var(--cb-primary,#111827) 52%, var(--cb-primary-dark,#030712) 100%);
   border: 1px solid rgba(255,255,255,.28);
-  box-shadow: 0 12px 30px rgba(92,9,47,.45), 0 3px 10px rgba(24,11,20,.35), inset 0 1px 0 rgba(255,255,255,.35);
+  box-shadow: 0 12px 30px var(--cb-primary-a45), 0 3px 10px var(--cb-primary-dark-a35), inset 0 1px 0 rgba(255,255,255,.35);
   display: flex; align-items: center; justify-content: center; }
 .cb-orbit-ring { position: absolute; inset: 0; border-radius: 50%;
-  border: 1.5px solid rgba(220,0,80,.55); border-top-color: rgba(220,0,80,.08);
+  border: 1.5px solid var(--cb-accent-a55); border-top-color: var(--cb-accent-a8);
   transform: rotate(-18deg) scaleY(.92); pointer-events: none;
   animation: cbOrbitSpin 14s linear infinite; }
 .cb-orbit-disc { position: absolute; border-radius: 50%; pointer-events: none;
-  box-shadow: 0 2px 6px rgba(24,11,20,.35), inset 0 1px 0 rgba(255,255,255,.5); }
-.cb-orbit-disc--a { width: 10px; height: 10px; top: -2px; right: 8px; background: #dc0050; }
-.cb-orbit-disc--b { width: 7px; height: 7px; bottom: 4px; left: -2px; background: #f472b6; }
-.cb-orbit-disc--c { width: 5px; height: 5px; top: 14px; left: -4px; background: #fff; border: 1px solid rgba(92,9,47,.35); }
+  box-shadow: 0 2px 6px var(--cb-primary-dark-a35), inset 0 1px 0 rgba(255,255,255,.5); }
+.cb-orbit-disc--a { width: 10px; height: 10px; top: -2px; right: 8px; background: var(--cb-accent,#475569); }
+.cb-orbit-disc--b { width: 7px; height: 7px; bottom: 4px; left: -2px; background: var(--cb-accent-light,#94a3b8); }
+.cb-orbit-disc--c { width: 5px; height: 5px; top: 14px; left: -4px; background: #fff; border: 1px solid var(--cb-primary-a35); }
 .cb-orbit-badge { position: absolute; top: -3px; right: -3px; min-width: 20px; height: 20px;
-  padding: 0 5px; border-radius: 999px; background: #dc0050; color: #fff;
+  padding: 0 5px; border-radius: 999px; background: var(--cb-accent,#475569); color: #fff;
   border: 2px solid #fff; font-size: 11px; font-weight: 700; line-height: 16px;
-  text-align: center; box-shadow: 0 3px 8px rgba(24,11,20,.35); }
+  text-align: center; box-shadow: 0 3px 8px var(--cb-primary-dark-a35); }
 .cb-orbit--typing .cb-orbit-core { animation: cbOrbitPulse 1.1s ease-in-out infinite; }
-.cb-orbit--unread .cb-orbit-ring { animation: cbOrbitSpin 3.5s linear infinite; border-color: rgba(220,0,80,.85); border-top-color: rgba(220,0,80,.15); }
+.cb-orbit--unread .cb-orbit-ring { animation: cbOrbitSpin 3.5s linear infinite; border-color: var(--cb-accent-a85); border-top-color: var(--cb-accent-a15); }
 @keyframes cbOrbitSpin { from { transform: rotate(-18deg) scaleY(.92); } to { transform: rotate(342deg) scaleY(.92); } }
 @keyframes cbOrbitPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
 .cb-preset-row { padding: 8px 12px 10px; background: #fff; } .cb-preset { flex: none; }
-.cb-preset { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #f3c2d4;
-  background: linear-gradient(180deg,#fff,#fdf2f7); color: #5c092f; border-radius: 999px;
+.cb-preset { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--cb-accent-border,#e2e8f0);
+  background: linear-gradient(180deg,#fff,var(--cb-accent-soft,#f8fafc)); color: var(--cb-primary,#111827); border-radius: 999px;
   padding: 6px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
   transition: transform .15s ease, box-shadow .15s ease; }
-.cb-preset:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(220,0,80,.18); }
+.cb-preset:hover { transform: translateY(-1px); box-shadow: 0 4px 12px var(--cb-accent-a18); }
 .cb-preset:active { transform: scale(.96); }
-.cb-preset:focus-visible { outline: 2px solid #dc0050; outline-offset: 2px; }
+.cb-preset:focus-visible { outline: 2px solid var(--cb-accent,#475569); outline-offset: 2px; }
 /* Quick-message / preset / action rows: one scrollable line; on large
    devices overflow gets prev/next buttons (small devices swipe). */
 .cb-scrollwrap { display: flex; align-items: center; gap: 4px; }
@@ -519,7 +592,7 @@ const WIDGET_CSS = `
     border: 1px solid #d8dee7; background: #fff; color: #374151; cursor: pointer;
     align-items: center; justify-content: center; font-size: 15px; line-height: 1; padding: 0;
     box-shadow: 0 2px 6px rgba(0,0,0,.08); }
-  .cb-scrollnav:hover:not(:disabled) { border-color: #dc0050; color: #dc0050; }
+  .cb-scrollnav:hover:not(:disabled) { border-color: var(--cb-accent,#475569); color: var(--cb-accent,#475569); }
   .cb-scrollnav:disabled { opacity: .35; cursor: default; box-shadow: none; }
 }
 /* WhatsApp-style voice recording bar: pulsing red dot, timer,
@@ -543,7 +616,7 @@ const WIDGET_CSS = `
 .cb-langswitch { flex: none; border: 1px solid #e5e7eb; background: #fff; color: #6b7280;
   border-radius: 999px; padding: 1px 8px; font-size: 10px; font-weight: 700; line-height: 1.7;
   cursor: pointer; }
-.cb-langswitch:hover { border-color: #dc0050; color: #dc0050; }
+.cb-langswitch:hover { border-color: var(--cb-accent,#475569); color: var(--cb-accent,#475569); }
 /* Host fonts must not leak into the body/controls: Nunito (Latin) +
    Noto Sans Bengali (Bengali). Header/footer use .cb-chrome Galada. */
 [data-chatbot-widget], [data-chatbot-widget] button, [data-chatbot-widget] input,
@@ -555,8 +628,8 @@ const WIDGET_CSS = `
   -webkit-text-fill-color: #111; caret-color: #111; color-scheme: light; }
 .cb-input::placeholder { color: #6b7280 !important; opacity: 1;
   -webkit-text-fill-color: #6b7280; }
-.cb-input:focus { border-color: #dc0050 !important;
-  box-shadow: 0 0 0 3px rgba(220,0,80,.16); }
+.cb-input:focus { border-color: var(--cb-accent,#475569) !important;
+  box-shadow: 0 0 0 3px var(--cb-accent-a16); }
 /* Composer scrollbar: NO bar while the textarea grows through its
    first 5 lines. Only when content passes 5 lines and the box itself
    starts scrolling (.composer-scrollable, set by the auto-height
@@ -565,36 +638,36 @@ const WIDGET_CSS = `
 .cb-input { scrollbar-width: none; -ms-overflow-style: none; }
 .cb-input::-webkit-scrollbar { width: 0; height: 0; }
 .cb-input.composer-scrollable { scrollbar-width: thin;
-  scrollbar-color: rgba(220,0,80,.45) transparent; }
+  scrollbar-color: var(--cb-accent-a45) transparent; }
 .cb-input.composer-scrollable::-webkit-scrollbar { width: 4px; }
 .cb-input.composer-scrollable::-webkit-scrollbar-thumb {
-  background: rgba(220,0,80,.45); border-radius: 99px; }
+  background: var(--cb-accent-a45); border-radius: 99px; }
 .cb-input.composer-scrollable::-webkit-scrollbar-track { background: transparent; }
 .cb-reference { font-size: 11.5px; color: #6b7280; margin: 6px 0 0 38px; line-height: 1.5; }
-.cb-reference a { color: #dc0050; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.cb-reference a { color: var(--cb-accent,#475569); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .cb-rich { white-space: pre-wrap; overflow-wrap: anywhere; }
 .cb-rich-bullet { display: flex; gap: 7px; align-items: flex-start; margin-top: 3px; }
-.cb-rich-bullet > span:first-child { color: #dc0050; font-weight: 900; }
+.cb-rich-bullet > span:first-child { color: var(--cb-accent,#475569); font-weight: 900; }
 .cb-msgrow { display: flex; align-items: flex-start; gap: 8px; max-width: 94%; }
 .cb-msgrow.user { flex-direction: row-reverse; align-self: flex-end; }
 .cb-msgrow.assistant { align-self: flex-start; }
 .cb-turnavatar { flex: none; width: 30px; height: 30px; margin-top: 2px; border-radius: 50%; display: flex;
   align-items: center; justify-content: center; font-size: 12px; font-weight: 900; color: #fff;
-  background: linear-gradient(140deg,#5c092f,#dc0050); box-shadow: 0 4px 12px rgba(92,9,47,.28); }
+  background: linear-gradient(140deg,var(--cb-primary,#111827),var(--cb-accent,#475569)); box-shadow: 0 4px 12px var(--cb-primary-a28); }
 .cb-turnavatar.user { background: linear-gradient(140deg,#374151,#111827); }
 button.cb-turnavatar { border: none; padding: 0; cursor: pointer; font-family: inherit; }
 button.cb-headavatar { border: none; padding: 0; cursor: pointer; }
 /* Avatar profile modal (bot summary / your name+bio, modal only). */
 .cb-profileoverlay { position: absolute; inset: 0; z-index: 20; display: flex;
   align-items: center; justify-content: center; padding: 18px;
-  background: rgba(24,11,20,.45); backdrop-filter: blur(3px); }
+  background: var(--cb-primary-dark-a45); backdrop-filter: blur(3px); }
 .cb-profilecard { position: relative; width: 100%; max-width: 300px; background: #fff;
   border-radius: 18px; padding: 22px 18px 18px; text-align: center; color: #1f2937;
   box-shadow: 0 24px 60px rgba(0,0,0,.35); animation: cbPanelIn .22s ease-out; }
 .cb-profileavatar { width: 64px; height: 64px; margin: 0 auto 10px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center; font-size: 26px;
-  font-weight: 900; color: #fff; background: linear-gradient(140deg,#5c092f,#dc0050);
-  box-shadow: 0 10px 24px rgba(92,9,47,.35); }
+  font-weight: 900; color: #fff; background: linear-gradient(140deg,var(--cb-primary,#111827),var(--cb-accent,#475569));
+  box-shadow: 0 10px 24px var(--cb-primary-a35); }
 .cb-profileavatar.user { background: linear-gradient(140deg,#374151,#111827); }
 .cb-profilename { font-size: 17px; font-weight: 800; color: #111827; line-height: 1.3;
   overflow-wrap: anywhere; }
@@ -604,30 +677,32 @@ button.cb-headavatar { border: none; padding: 0; cursor: pointer; }
   border-radius: 50%; border: 1px solid #e5e7eb; background: #fff; color: #374151;
   cursor: pointer; font-size: 14px; line-height: 1; padding: 0; }
 .cb-profilepen { position: absolute; top: 8px; left: 8px; width: 28px; height: 28px;
-  border-radius: 50%; border: 1px solid #f3c2d4; background: #fdf2f7; color: #dc0050;
+  border-radius: 50%; border: 1px solid var(--cb-accent-border,#e2e8f0); background: var(--cb-accent-soft,#f8fafc); color: var(--cb-accent,#475569);
   cursor: pointer; display: flex; align-items: center; justify-content: center; padding: 0; }
 .cb-profilefield { display: block; text-align: left; font-size: 11.5px; font-weight: 700;
   color: #6b7280; margin-top: 10px; }
 .cb-profilefield input, .cb-profilefield textarea { width: 100%; box-sizing: border-box;
   margin-top: 4px; border: 1px solid #d8dee7; border-radius: 10px; padding: 8px 10px;
   font-size: 14px; background: #fff; color: #111; outline: none; resize: none; }
-.cb-profilefield input:focus, .cb-profilefield textarea:focus { border-color: #dc0050;
-  box-shadow: 0 0 0 3px rgba(220,0,80,.16); }
+.cb-profilefield input:focus, .cb-profilefield textarea:focus { border-color: var(--cb-accent,#475569);
+  box-shadow: 0 0 0 3px var(--cb-accent-a16); }
 .cb-profilemeta { font-size: 11px; color: #9ca3af; margin-top: 6px; text-align: right; }
 .cb-profileerr { font-size: 12px; color: #b91c1c; margin-top: 6px; }
 .cb-profilebtns { display: flex; gap: 8px; justify-content: center; margin-top: 14px; }
 .cb-profilebtns button { border-radius: 999px; padding: 7px 18px; font-size: 13px;
   font-weight: 700; cursor: pointer; border: 1px solid #d8dee7; background: #fff; color: #374151; }
-.cb-profilebtns button.primary { border: none; color: #fff; background: #dc0050; }
+.cb-profilebtns button.primary { border: none; color: #fff; background: var(--cb-accent,#475569); }
 /* Header/footer keep the earlier Galada heading style; only the
    conversation body uses Nunito + Noto Sans Bengali. */
 .cb-chrome, .cb-chrome button, .cb-chrome a {
   font-family: 'Galada', 'Noto Sans Bengali', 'Nunito', sans-serif !important; }
+.cb-footer { background: linear-gradient(180deg,#fff,var(--cb-accent-soft,#f8fafc));
+  border-top: 1px solid var(--cb-accent-border,#e2e8f0); }
 .cb-cardswipe { position: relative; touch-action: pan-y; max-width: 92%; }
 .cb-cardswipe > article, .cb-cardswipe > .cb-productcard { position: relative; z-index: 1; will-change: transform; }
 .cb-cardswipe .dragging { transition: none !important; user-select: none; -webkit-user-select: none; }
 .cb-cardswipe .springing { transition: transform .42s cubic-bezier(.2,1.45,.32,1); }
-.cb-leadprompt { margin-top: 8px; border: 1px solid #f3c2d4; background: #fdf2f7;
+.cb-leadprompt { margin-top: 8px; border: 1px solid var(--cb-accent-border,#e2e8f0); background: var(--cb-accent-soft,#f8fafc);
   border-radius: 14px; padding: 10px 12px; max-width: 92%; }
 @media (prefers-reduced-motion: reduce) {
   .cb-recdot, .cb-recwave i { animation: none !important; }
@@ -730,11 +805,11 @@ function ScrollRow({ children, style, label }: {
   );
 }
 
-export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJwt: shopJwtProp, show, title, greeting, primaryColor, defaultLanguage }: {
+export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJwt: shopJwtProp, show, title, greeting, primaryColor, accentColor, defaultLanguage }: {
   clientKey?: string; apiUrl?: string;
   /** V3.1 (§2): the shop user's JWT, passed by the shop's server layout (its access token lives in an httpOnly cookie that client JS cannot read). Preferred over the localStorage fallback below. */ shopJwt?: string;
   /** V3.2: resolved shop SiteSettings, passed by the shop's server layout from getPublicSettings(). Every prop is optional — when a prop is absent the widget uses the chatbot service's own resolved config (GET /api/license/public-config, which now carries the same public settings), then built-in defaults. `show={false}` renders nothing. */
-  show?: boolean; title?: string; greeting?: string; primaryColor?: string; defaultLanguage?: string;
+  show?: boolean; title?: string; greeting?: string; primaryColor?: string; accentColor?: string; defaultLanguage?: string;
 }) {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [licenceState, setLicenceState] = useState<any>(null);
@@ -743,9 +818,43 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   const [renderPanel, setRenderPanel] = useState(false);
   const [closing, setClosing] = useState(false);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [serverCfg, setServerCfg] = useState<{ title?: string; greeting?: string; primaryColor?: string; defaultLanguage?: string }>({});
+  const [serverCfg, setServerCfg] = useState<{ title?: string; greeting?: string; primaryColor?: string; accentColor?: string; theme?: WidgetThemeLike; defaultLanguage?: string }>({});
   const effTitle = title || serverCfg.title || "Chat with us";
-  const effColor = primaryColor || serverCfg.primaryColor || "#111827";
+  // Theme: prop > settings/host-site theme from public-config > host PAGE
+  // theme (only over a business-type default) > business-type default.
+  const [hostTheme] = useState(detectHostTheme);
+  const serverTheme = serverCfg.theme;
+  const themePrimary = normaliseThemeColor(serverTheme?.primary);
+  const themeAccent = normaliseThemeColor(serverTheme?.accent);
+  const effColor = normaliseThemeColor(primaryColor)
+    || (themePrimary && serverTheme?.primarySource !== "business-default" ? themePrimary : null)
+    || (!serverTheme ? normaliseThemeColor(serverCfg.primaryColor) : null)
+    || hostTheme.primary
+    || themePrimary
+    || "#111827";
+  const effAccent = normaliseThemeColor(accentColor)
+    || (themeAccent && serverTheme?.accentSource !== "business-default" && serverTheme?.accentSource !== "derived" ? themeAccent : null)
+    || (!serverTheme ? normaliseThemeColor(serverCfg.accentColor) : null)
+    || hostTheme.accent
+    || (effColor === themePrimary ? themeAccent : null)
+    || deriveAccentColor(effColor);
+  const themeVars = {
+    "--cb-primary": effColor,
+    "--cb-accent": effAccent,
+    "--cb-primary-dark": mixThemeColor(effColor, "#000000", 0.55),
+    "--cb-accent-light": mixThemeColor(effAccent, "#ffffff", 0.35),
+    "--cb-accent-border": mixThemeColor(effAccent, "#ffffff", 0.72),
+    "--cb-accent-soft": mixThemeColor(effAccent, "#ffffff", 0.93),
+    "--cb-primary-soft": mixThemeColor(effColor, "#ffffff", 0.92),
+    "--cb-accent-a8": alphaHex(effAccent, 0.08), "--cb-accent-a15": alphaHex(effAccent, 0.15),
+    "--cb-accent-a16": alphaHex(effAccent, 0.16), "--cb-accent-a18": alphaHex(effAccent, 0.18),
+    "--cb-accent-a38": alphaHex(effAccent, 0.38), "--cb-accent-a45": alphaHex(effAccent, 0.45),
+    "--cb-accent-a55": alphaHex(effAccent, 0.55), "--cb-accent-a85": alphaHex(effAccent, 0.85),
+    "--cb-primary-a28": alphaHex(effColor, 0.28), "--cb-primary-a35": alphaHex(effColor, 0.35),
+    "--cb-primary-a45": alphaHex(effColor, 0.45),
+    "--cb-primary-dark-a35": alphaHex(mixThemeColor(effColor, "#000000", 0.55), 0.35),
+    "--cb-primary-dark-a45": alphaHex(mixThemeColor(effColor, "#000000", 0.55), 0.45),
+  } as React.CSSProperties;
   const propLang = normaliseWidgetLanguage(defaultLanguage);
   /* Footer language switch (visitor's own choice) wins for sending;
      reply script drives the chrome labels per answer. */
@@ -891,7 +1000,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       .then((j) => { if (!cancelled) { setEnabled(!!j?.data?.enabled); setLicenceState(j?.data?.licenceState || null); setImageEnabled(!!j?.data?.imageSearchEnabled); setStockAlertsEnabled(!!j?.data?.stockAlertsEnabled); setShoppingEnabled(!!j?.data?.shoppingEnabled); setMenuItems(Array.isArray(j?.data?.menu) ? j.data.menu : []); setQuick(j?.data?.quickReplies || []);
         setPresetLines(Array.isArray(j?.data?.presetLines) ? j.data.presetLines.filter((l: any) => l && l.enabled !== false) : []);
         setClientUrls(j?.data?.clientUrls || null);
-        setServerCfg({ title: j?.data?.title, greeting: j?.data?.greeting, primaryColor: j?.data?.primaryColor, defaultLanguage: j?.data?.defaultLanguage }); } })
+        setServerCfg({ title: j?.data?.title, greeting: j?.data?.greeting, primaryColor: j?.data?.primaryColor, accentColor: j?.data?.accentColor, theme: j?.data?.theme, defaultLanguage: j?.data?.defaultLanguage }); } })
       .catch(() => { if (!cancelled) setEnabled(false); }); // fail closed, like the shop's license gates
     return () => { cancelled = true; };
   }, [apiUrl, clientKey, propLang]);
@@ -1222,7 +1331,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     // V5.5 whole-widget centred modal/message
     return (<>
       <style>{WIDGET_CSS}</style>
-      <div role="dialog" aria-modal="true" style={{ position: "fixed", inset: 0, zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(15,23,42,.45)", padding: 16, fontFamily: "'Nunito', 'Noto Sans Bengali', system-ui, -apple-system, 'Segoe UI', sans-serif" }}>
+      <div role="dialog" aria-modal="true" style={{ ...themeVars, position: "fixed", inset: 0, zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(15,23,42,.45)", padding: 16, fontFamily: "'Nunito', 'Noto Sans Bengali', system-ui, -apple-system, 'Segoe UI', sans-serif" }}>
         <div style={{ background: "#fff", borderRadius: 18, maxWidth: 420, width: "100%", padding: "28px 24px", textAlign: "center", boxShadow: "0 24px 60px rgba(0,0,0,.3)", lineHeight: 1.6 }}>
           <div style={{ fontSize: 17, fontWeight: 700, color: "#111827", marginBottom: 8 }}>{notice?.title || "This service is temporarily unavailable"}</div>
           <div style={{ fontSize: 13.5, color: "#374151", marginBottom: 14 }}>{notice?.message || "Please contact website service provider WebCraft"}</div>
@@ -1408,6 +1517,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       <button ref={fabRef} type="button" aria-label={open ? "Close chat" : "Open chat"} aria-expanded={open}
         hidden={isPhone && renderPanel && !closing}
         className={`cb-orbit${busy && !open ? " cb-orbit--typing" : ""}${unread > 0 && !open ? " cb-orbit--unread" : ""}`}
+        style={themeVars} data-chatbot-theme-primary={effColor} data-chatbot-theme-accent={effAccent}
         onClick={togglePanel}>
         <span className="cb-orbit-ring" aria-hidden="true" />
         <span className="cb-orbit-disc cb-orbit-disc--a" aria-hidden="true" />
@@ -1419,14 +1529,16 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
         {unread > 0 && !open ? <span className="cb-orbit-badge" aria-label={`${unread} unread`}>{unread}</span> : null}
       </button>
       {renderPanel && (
-        <div ref={panelRef} data-chatbot-widget={WIDGET_VERSION} style={{ ...s.panel, ...(isPhone ? {
+        <div ref={panelRef} data-chatbot-widget={WIDGET_VERSION}
+          data-chatbot-theme-primary={effColor} data-chatbot-theme-accent={effAccent}
+          style={{ ...themeVars, ...s.panel, ...(isPhone ? {
           // V5.5: as large as possible but NOT edge-to-edge — a 10px margin (more where the phone has a notch / home bar),
           // rounded corners and a soft shadow. Sized from the VISUAL viewport so the keyboard never covers the input.
           left: 10, right: 10, bottom: "auto", width: "auto", maxWidth: "none", maxHeight: "none", borderRadius: 18, boxShadow: "0 12px 40px rgba(15,23,42,.28)",
           top: `calc(${vp.top}px + max(10px, env(safe-area-inset-top, 0px)))`,
           height: `calc(${vp.h}px - max(10px, env(safe-area-inset-top, 0px)) - max(10px, env(safe-area-inset-bottom, 0px)))`,
         } : {}), animation: closing ? "cbPanelOut .23s ease-in forwards" : "cbPanelIn .28s cubic-bezier(.21,1.02,.55,1.01)" }}>
-          <div className="cb-chrome" style={{ ...s.header, background: `linear-gradient(135deg, ${effColor}, ${effColor}d9)` }}>
+          <div className="cb-chrome" style={{ ...s.header, background: `linear-gradient(135deg, ${effColor}, ${effAccent})` }}>
             <button type="button" className="cb-headavatar" style={s.avatar}
               aria-label={effTitle} title={effTitle} onClick={() => openProfile("bot")}>💬</button>
             <div style={{ minWidth: 0 }}>
@@ -1456,7 +1568,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                     {msg.quote ? (
                       <div style={msg.role === "user" ? s.quoteInBubble : s.quoteInBubbleBot} title={msg.quote.content}>↪ {msg.quote.role === "assistant" ? effTitle : (bnChrome ? "আপনি" : "You")}: {msg.quote.content}</div>
                     ) : null}
-                    {msg.text ? (msg.role === "assistant" ? <RichText text={msg.text} /> : msg.text) : (busy && i === msgs.length - 1 ? (
+                    {msg.text ? (msg.role === "assistant" ? <RichText text={msg.text} linkColor={effAccent} /> : msg.text) : (busy && i === msgs.length - 1 ? (
                       <span aria-label="Typing" style={{ display: "inline-flex", gap: 4, padding: "2px 0" }}>
                         {[0, 1, 2].map((d) => <span key={d} style={{ width: 7, height: 7, borderRadius: "50%", background: "#9ca3af", display: "inline-block", animation: `cbDot 1.1s ${d * 0.18}s infinite` }} />)}
                       </span>
@@ -1564,7 +1676,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
             </div>
           ) : null}
           {voiceNote && !listening ? (
-            <div role="status" style={{ padding: "8px 14px 0", fontSize: 12, fontWeight: 600, color: "#5c092f", background: "#fff" }}>{voiceNote}</div>
+            <div role="status" style={{ padding: "8px 14px 0", fontSize: 12, fontWeight: 600, color: "var(--cb-primary,#111827)", background: "#fff" }}>{voiceNote}</div>
           ) : null}
           <form style={s.inputRow} onSubmit={(e) => { e.preventDefault(); send(text); }}>
             {imageEnabled ? (<>
@@ -1615,10 +1727,10 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
               <button style={{ ...s.send, background: effColor }} type="submit" disabled={busy || readOnly} aria-label="Send"><IconSend /></button>
             </>)}
           </form>
-          <div className="cb-chrome" style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 12px 8px", fontFamily: "'Galada', 'Noto Sans Bengali', 'Nunito', sans-serif", fontSize: 13 }}>
+          <div className="cb-chrome cb-footer" style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 12px 8px", fontFamily: "'Galada', 'Noto Sans Bengali', 'Nunito', sans-serif", fontSize: 13 }}>
             <span style={{ flex: 1, textAlign: "center", fontSize: 11, color: "#9ca3af" }}>
               {licenceState?.showPoweredByBranding !== false
-                ? <>Developed by: <a href="https://webcraft.com.bd" target="_blank" rel="noreferrer" style={{ color: "#9ca3af" }}>webcraft.com.bd</a></>
+                ? <>Developed by: <a href="https://webcraft.com.bd" target="_blank" rel="noreferrer" style={{ color: effColor, fontWeight: 700 }}>webcraft.com.bd</a></>
                 : null}
             </span>
             <button type="button" className="cb-langswitch"
@@ -1649,7 +1761,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                   </button>
                 )}
                 {profileModal === "bot" ? (<>
-                  <div className="cb-profileavatar" style={{ background: `linear-gradient(140deg,#5c092f,${effColor})` }}>
+                  <div className="cb-profileavatar" style={{ background: `linear-gradient(140deg,${effColor},${effAccent})` }}>
                     {effTitle.trim().slice(0, 1).toUpperCase() || "W"}</div>
                   <div className="cb-profilename">{effTitle}</div>
                   <div className="cb-profilebio">{effGreeting}</div>
@@ -1658,7 +1770,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                     `আমি ${effTitle}-এর সহকারী। পণ্য, সেবা, প্যাকেজ ও দাম সম্পর্কে জিজ্ঞেস করুন — ${effTitle}-এর নিজের তথ্য থেকে দিনরাত উত্তর দিই।`,
                     `Ami ${effTitle}-er sohokari. Ponno, seba, package o daam somporke jigges korun — ${effTitle}-er nijer tottho theke dinraat uttor dii.`)}</div>
                   <div className="cb-profilebio">{t3("Built by WebCraft", "WebCraft-এর তৈরি", "WebCraft-er toiri")} ·{" "}
-                    <a href="https://webcraft.com.bd" target="_blank" rel="noreferrer" style={{ color: "#dc0050", fontWeight: 700 }}>webcraft.com.bd</a></div>
+                    <a href="https://webcraft.com.bd" target="_blank" rel="noreferrer" style={{ color: "var(--cb-accent,#475569)", fontWeight: 700 }}>webcraft.com.bd</a></div>
                 </>) : profileEditing ? (<>
                   <div className="cb-profileavatar user">{bnChrome ? "আ" : "Y"}</div>
                   <label className="cb-profilefield">{t3("Your name", "আপনার নাম", "Apnar naam")}

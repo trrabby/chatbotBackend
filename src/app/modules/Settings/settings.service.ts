@@ -40,7 +40,7 @@ export interface SettingSources { shopPublic?: Record<string, unknown>; shopSecr
    *  instead of a second, uncached live call (see contact.service.ts). */
   shopPublicRaw?: Record<string, unknown> }
 export interface ResolvedSettings {
-  show: boolean; backendUrl: string; title: string; greeting: string; primaryColor: string; defaultLanguage: string;
+  show: boolean; backendUrl: string; title: string; greeting: string; primaryColor: string; accentColor: string; defaultLanguage: string;
   aiProvider: string; aiModel: string; aiApiKey: string; aiBaseUrl: string;
   // V4.4: optional explicit vision model (blank = derive from provider/model)
   aiVisionModel: string;
@@ -110,6 +110,7 @@ export const publicConfigFrom = (r: ResolvedSettings) => ({
   title: r.title,
   greeting: r.greeting,
   primaryColor: r.primaryColor,
+  accentColor: r.accentColor,
   defaultLanguage: r.defaultLanguage,
 });
 
@@ -171,13 +172,18 @@ const pickKeys = (obj: Record<string, unknown>, keys: string[]): Record<string, 
  * never leak into another client's resolved settings. */
 const cache = new Map<string, { at: number; sources: SettingSources }>();
 export const invalidateSettingsCache = (clientKey?: string) => {
-  if (clientKey) cache.delete(settingsClientKey(clientKey));
-  else cache.clear();
+  if (clientKey) {
+    const scope = settingsClientKey(clientKey);
+    for (const k of [...cache.keys()]) if (k === scope || k.startsWith(scope + "|")) cache.delete(k);
+  } else cache.clear();
 };
 
 const loadSources = async (clientKey?: string): Promise<SettingSources> => {
   const scope = settingsClientKey(clientKey);
-  const hit = cache.get(scope);
+  // Cache per scope AND shop base: a theme/host fetch inside one client's
+  // shop context must not reuse another base's public-settings payload.
+  const cacheKey = scope + "|" + shopBase();
+  const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.at < settingsServiceConfig.cacheTtlMs) return hit.sources;
   const base = shopBase();
   const [pubJson, secJson, db] = await Promise.all([
@@ -220,7 +226,7 @@ const loadSources = async (clientKey?: string): Promise<SettingSources> => {
     // else) — the Contact module's generic branding keys live here.
     shopPublicRaw: unwrap(pubJson),
   };
-  cache.set(scope, { at: Date.now(), sources });
+  cache.set(cacheKey, { at: Date.now(), sources });
   return sources;
 };
 
@@ -309,8 +315,8 @@ export const SettingsService = {
   },
   /** V4.7: the shop's full public settings payload from the SAME cached
    *  fetch getResolved() uses — one fetch path for every consumer. */
-  async getShopPublicRaw(): Promise<Record<string, unknown>> {
-    try { return (await loadSources()).shopPublicRaw || {}; } catch { return {}; }
+  async getShopPublicRaw(clientKey?: string): Promise<Record<string, unknown>> {
+    try { return (await loadSources(clientKey)).shopPublicRaw || {}; } catch { return {}; }
   },
   async getPublicConfig(clientKey?: string) { return publicConfigFrom(await this.getResolved(clientKey)); },
   async isShown(clientKey?: string): Promise<boolean> { try { return (await this.getResolved(clientKey)).show; } catch { return true; } },
