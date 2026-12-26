@@ -29,7 +29,13 @@
  *                               sku:"sku", price:"salePrice", stock:"qty",
  *                               url:"permalink", image:"photo.url" } },
  *     auth: { headerName: "x-api-key", secretEncrypted: "enc:v1:…", secretSet: true },
- *     timeoutMs: 8000
+ *     timeoutMs: 8000,
+ *     customRoutes: [ { key, name, method, path, urlTemplate, enabled,
+ *       baseUrl, queryParams, variables, fieldMapping, purpose } ]
+ *       // owner-defined routes beyond the catalog (max 50, unique slug
+ *       // keys, no catalog collision); preset applies preserve them and
+ *       // only an explicit customRoutes payload replaces them. See
+ *       // connector.custom-routes (generateRouteTemplate from a URL).
  *   }
  *
  * The auth secret is AES-256-GCM encrypted at rest (platform.crypto) and
@@ -48,6 +54,18 @@ import {
   routeVarDefaults, type ConnectorPreset, type RouteMethod,
 } from "./connector.catalog";
 import { normaliseBusinessType, type PresetBusinessType } from "../Presets/preset-lines";
+import {
+  CUSTOM_ROUTE_DEFAULT_FIELDS, normaliseCustomRoutes, resolveCustomRouteUrl, slugifyRouteKey,
+  type CustomConnectorRoute,
+} from "./connector.custom-routes";
+export {
+  generateRouteTemplate, normaliseCustomRoute, normaliseCustomRoutes,
+  resolveCustomRouteUrl, MAX_CUSTOM_ROUTES,
+} from "./connector.custom-routes";
+export type {
+  CustomConnectorRoute, CustomRouteFieldMapping, CustomRouteMethod,
+  CustomRouteQueryParam, CustomRouteVariable,
+} from "./connector.custom-routes";
 export {
   CONNECTOR_CATALOG, CONNECTOR_PRESETS, CONNECTOR_PRESET_ALIASES, DISABLED_MODULES,
   ELITE_CATALOG, PROJECT_CATALOG, normaliseConnectorPreset,
@@ -110,6 +128,11 @@ export const ROUTE_KEY_ALIASES: Record<string, string> = {
   team: "teamList",
 };
 export const canonicalRouteKey = (k: string): string => ROUTE_KEY_ALIASES[String(k || "")] || String(k || "");
+/** Keys a custom route must never shadow (catalog + aliases + reserved). */
+export const RESERVED_ROUTE_KEYS: ReadonlySet<string> = new Set([
+  ...ROUTE_KEYS, ...Object.keys(ROUTE_KEY_ALIASES),
+  "routes", "customRoutes", "custom-routes", "pagePatterns", "page-patterns",
+]);
 export type RouteKey = (typeof ROUTE_KEYS)[number];
 
 /** Preselect helper: the connector preset a dashboard should pre-tick for
@@ -136,6 +159,8 @@ export interface ConnectorRoutesConfig {
   backendBaseUrl: string;
   websiteUrl: string;
   routes: Partial<Record<RouteKey, RouteDef>>;
+  /** Owner-defined routes beyond the catalog (see connector.custom-routes). */
+  customRoutes: CustomConnectorRoute[];
   pagePatterns: string[];
   fieldMapping: { listPath: string; itemPath: string; fields: Record<string, string> };
   auth: { headerName: string; secretEncrypted?: string; secretSet: boolean; envName?: string };
@@ -144,11 +169,7 @@ export interface ConnectorRoutesConfig {
 }
 
 const route = (path: string, method: RouteMethod = "GET", enabled = true): RouteDef => ({ path, method, enabled });
-const DEFAULT_FIELDS: Record<string, string> = {
-  id: "id", name: "name", description: "description", category: "category",
-  brand: "brand", sku: "sku", price: "price", comparePrice: "comparePrice",
-  stock: "stock", url: "url", image: "image",
-};
+const DEFAULT_FIELDS: Record<string, string> = { ...CUSTOM_ROUTE_DEFAULT_FIELDS };
 
 /** Preset route maps — starting points the owner edits per client. */
 export function presetRoutes(presetIn: ConnectorPreset | string): Pick<ConnectorRoutesConfig, "routes" | "pagePatterns" | "fieldMapping"> {
@@ -330,6 +351,12 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
   if (secretIn === null) secretEncrypted = undefined;              // explicit clear
   else if (typeof secretIn === "string" && secretIn.trim()) secretEncrypted = encryptSecret(secretIn.trim());
   const timeoutMs = Math.min(60_000, Math.max(1_000, Number(raw.timeoutMs) || existing?.timeoutMs || 8_000));
+  // Custom routes: an explicit payload (even []) replaces them; omitting
+  // the field preserves the stored ones, so older editors / preset
+  // applies can never silently wipe owner-defined routes.
+  const customRoutes = normaliseCustomRoutes(
+    raw.customRoutes !== undefined ? raw.customRoutes : existing?.customRoutes,
+    RESERVED_ROUTE_KEYS);
   return {
     preset,
     ...(businessType ? { businessType } : {}),
@@ -340,7 +367,7 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
         ? u.replace(/\/api$/, "") : u; })(),
     websiteUrl: cleanUrl(raw.websiteUrl ?? existing?.websiteUrl
       ?? (() => { try { return raw.baseUrl ? new URL(String(raw.baseUrl)).origin : ""; } catch { return ""; } })(), "websiteUrl"),
-    routes, pagePatterns,
+    routes, customRoutes, pagePatterns,
     fieldMapping: {
       listPath: String(fm.listPath ?? existing?.fieldMapping.listPath ?? "data").slice(0, 120),
       itemPath: String(fm.itemPath ?? existing?.fieldMapping.itemPath ?? "data").slice(0, 120),
@@ -390,6 +417,12 @@ export const connectorRoutesView = (
   recommendedPreset: recommendedConnectorPreset(businessType ?? cfg.businessType),
   presets: [...CONNECTOR_PRESETS], presetAliases: { ...CONNECTOR_PRESET_ALIASES },
   routes: viewRoutes(cfg),
+  customRoutes: (cfg.customRoutes || []).map((r) => ({
+    ...r, queryParams: r.queryParams.map((q) => ({ ...q })),
+    variables: r.variables.map((v) => ({ ...v })),
+    fieldMapping: { ...r.fieldMapping, fields: { ...r.fieldMapping.fields } },
+  })),
+  customRouteKeys: (cfg.customRoutes || []).map((r) => r.key),
   pagePatterns: cfg.pagePatterns, fieldMapping: cfg.fieldMapping,
   auth: { headerName: cfg.auth.headerName, secretSet: !!cfg.auth.secretSet, envName: cfg.auth.envName || null },
   timeoutMs: cfg.timeoutMs, updatedAt: cfg.updatedAt || null,
@@ -509,6 +542,8 @@ export async function applyConnectorPreset(clientKey: string, presetRaw: string,
     preset, businessType: existing?.businessType, backendBaseUrl: urls.backendBaseUrl ?? existing?.backendBaseUrl ?? "",
     websiteUrl: urls.websiteUrl ?? existing?.websiteUrl ?? "",
     routes: p.routes, pagePatterns: p.pagePatterns, fieldMapping: p.fieldMapping,
+    // Preset applies replace catalog routes only — custom routes survive.
+    customRoutes: existing?.customRoutes || [],
     auth: { headerName: existing?.auth.headerName || "Authorization" },
     timeoutMs: existing?.timeoutMs,
   }, { confirmOverwrite: urls.confirmReplace === true });
@@ -545,6 +580,8 @@ export interface RouteTestResult {
   status: number | null; ms: number; contentType: string | null;
   count: number | null; sampleKeys: string[]; sample: unknown;
   dryRun?: boolean; executed?: boolean; note?: string;
+  /** True when routeKey named an owner-defined custom route. */
+  custom?: boolean; name?: string;
   error: { code: string; message: string; messageBn: string } | null;
 }
 /** Probe one defined route: SSRF guard + timeout + honest sample/count. */
@@ -555,30 +592,51 @@ export async function testConnectorRoute(
 ): Promise<RouteTestResult> {
   const stored = await loadConnectorRoutes(clientKey);
   const cfg = input.config ? normaliseConnectorRoutes(input.config, stored) : stored;
-  const routeKey = canonicalRouteKey(String(input.routeKey || "productList")) as RouteKey;
+  const requestedKey = String(input.routeKey || "productList");
+  const routeKey = canonicalRouteKey(requestedKey) as RouteKey;
   const base: RouteTestResult = { ok: false, routeKey, url: null, method: "GET", status: null, ms: 0, contentType: null, count: null, sampleKeys: [], sample: null, error: null };
   const fail = (code: string, message: string, extra: Partial<RouteTestResult> = {}): RouteTestResult =>
     ({ ...base, ...extra, error: { code, message, messageBn: new ClassifiedError(400, message, code).messageBn } });
   if (!cfg) return fail("MEMORY_ROUTES_NOT_DEFINED", "No connector routes are defined for this client yet. Apply a preset or define routes first.");
-  if (cfg.preset === "knowledge-only") return { ...base, ok: true, error: null, sample: { mode: "knowledge-only", note: "No backend route to test — the chatbot answers from memory/knowledge only." } };
-  if (!(ROUTE_KEYS as readonly string[]).includes(routeKey))
-    return fail("CONNECTOR_ROUTES_INVALID", `routeKey must be one of ${ROUTE_KEYS.join(", ")}.`);
-  const def = cfg.routes[routeKey];
-  if (!def?.path) return fail("ROUTE_NOT_DEFINED", `Route "${routeKey}" is not defined for this client. Define it (or apply a preset) and test again.`);
-  const vars = { ...routeVarDefaults(def.path), ...(input.vars || {}) };
-  const url = resolveRouteUrl(cfg, routeKey, vars);
-  if (!url) return fail("CONNECTOR_ROUTES_INVALID", `Route "${routeKey}" has a path but no backendBaseUrl/websiteUrl to resolve it against.`);
+  // A non-catalog key may name an owner-defined custom route (keys are
+  // unique slugs that never shadow the catalog, so this is unambiguous).
+  const custom = (ROUTE_KEYS as readonly string[]).includes(routeKey) ? undefined
+    : (cfg.customRoutes || []).find((r) => r.key === requestedKey || r.key === slugifyRouteKey(requestedKey));
+  if (cfg.preset === "knowledge-only" && !custom) return { ...base, ok: true, error: null, sample: { mode: "knowledge-only", note: "No backend route to test — the chatbot answers from memory/knowledge only." } };
+  let def: { path: string; method: string; enabled?: boolean };
+  let vars: Record<string, string>;
+  let url: string | null;
+  let fieldMapping = cfg.fieldMapping;
+  if (custom) {
+    base.routeKey = custom.key; base.custom = true; base.name = custom.name;
+    def = { path: custom.path, method: custom.method, enabled: custom.enabled };
+    vars = { ...Object.fromEntries(custom.variables.map((v) => [v.name, v.example])), ...(input.vars || {}) };
+    url = resolveCustomRouteUrl(custom, input.vars || {}, cfg.backendBaseUrl || cfg.websiteUrl);
+    fieldMapping = custom.fieldMapping;
+    if (!url) return fail("CONNECTOR_ROUTES_INVALID", `Custom route "${custom.key}" has no baseUrl and the connector has no backendBaseUrl/websiteUrl to resolve it against.`);
+  } else {
+    if (!(ROUTE_KEYS as readonly string[]).includes(routeKey))
+      return fail("CONNECTOR_ROUTES_INVALID",
+        `routeKey must be a catalog route (${ROUTE_KEYS.join(", ")})${cfg.customRoutes?.length ? ` or a custom route key (${cfg.customRoutes.map((r) => r.key).join(", ")})` : ""}.`);
+    const catalogDef = cfg.routes[routeKey];
+    if (!catalogDef?.path) return fail("ROUTE_NOT_DEFINED", `Route "${routeKey}" is not defined for this client. Define it (or apply a preset) and test again.`);
+    def = catalogDef;
+    vars = { ...routeVarDefaults(def.path), ...(input.vars || {}) };
+    url = resolveRouteUrl(cfg, routeKey, vars);
+    if (!url) return fail("CONNECTOR_ROUTES_INVALID", `Route "${routeKey}" has a path but no backendBaseUrl/websiteUrl to resolve it against.`);
+  }
   base.url = url; base.method = def.method;
   // Destructive or disabled routes are NEVER executed by a test: dry-run
   // resolves the URL with placeholder vars and reports what would be called.
-  const entry = catalogByKey.get(routeKey);
+  const entry = custom ? undefined : catalogByKey.get(routeKey);
   const disabled = def.enabled === false || (def.enabled === undefined && entry?.enabled === false);
   if (disabled || entry?.destructive || def.method !== "GET") {
     const why = disabled ? "route is disabled" : "route is destructive/mutating";
     return { ...base, ok: true, dryRun: true, executed: false,
       note: `Dry-run only (${why}): ${def.method} ${url} was NOT executed.`,
       sample: { dryRun: true, executed: false, method: def.method, url, vars,
-        auth: entry?.auth || null, usage: entry?.usage || null } };
+        auth: entry?.auth || null, usage: entry?.usage || null,
+        ...(custom ? { custom: true, name: custom.name, purpose: custom.purpose } : {}) } };
   }
   const started = Date.now();
   try {
@@ -609,13 +667,14 @@ export async function testConnectorRoute(
       const title = text.match(/<title[^>]*>([^<]+)<\/title>/i)?.[1]?.trim() || null;
       return { ...base, ok: true, status: res.status, ms, contentType, count: null, sampleKeys: [], sample: { title, bytes: text.length } };
     }
-    const list = getPathValue(json, cfg.fieldMapping.listPath) ?? json?.data ?? json;
+    const list = getPathValue(json, fieldMapping.listPath) ?? json?.data ?? json;
     const arr = Array.isArray(list) ? list : Array.isArray(list?.items) ? list.items : null;
-    const first = arr?.[0] ?? getPathValue(json, cfg.fieldMapping.itemPath) ?? json;
+    const first = arr?.[0] ?? getPathValue(json, fieldMapping.itemPath)
+      ?? (list && typeof list === "object" ? list : json);
     const sampleKeys = first && typeof first === "object" && !Array.isArray(first) ? Object.keys(first).slice(0, 30) : [];
     const mappedSample: Record<string, unknown> = {};
     if (first && typeof first === "object")
-      for (const [field, path] of Object.entries(cfg.fieldMapping.fields)) {
+      for (const [field, path] of Object.entries(fieldMapping.fields)) {
         const v = getPathValue(first, path);
         if (v !== undefined && (typeof v !== "object" || v === null)) mappedSample[field] = v;
       }

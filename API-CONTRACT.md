@@ -302,7 +302,21 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   `POST /api/connector/test-route {clientKey,route,connector,query,sampleId}`
   → `{ok,routeKey,url,status,ms,count,sampleKeys,sample,error{code,message,messageBn}}`.
   `GET|POST /api/connector/config` preserves `preset`+`routes` and the
-  `endpoints` mirror. Presets: `elite-store|school|apartment|webcraft|
+  `endpoints` mirror. Custom routes: `connectorRoutes.customRoutes[]`
+  `{key,name,method,path,urlTemplate,enabled,baseUrl,queryParams[{name,
+  value,placeholder}],variables[{name,example,source}],fieldMapping
+  {listPath,itemPath,fields},purpose}` — unique slug keys, no catalog/
+  alias collision, max 50; preset applies and saves omitting the field
+  preserve them (explicit `[]` clears), config save/get pass them
+  through, test-route accepts a custom key (non-GET/disabled dry-run,
+  SSRF-guarded), and memory crawl memorises enabled custom GET
+  list/object responses under the route name (price/stock snapshot-only).
+  `POST /api/connector/routes/generate-template {url,name?,clientKey?}`
+  (auth; portal bound to own client) generates one from an example URL,
+  e.g. `https://api.nexasoft.com.bd/packages/retail-pos?tab=YEARLY` →
+  baseUrl origin, path `/packages/{slug}`, urlTemplate
+  `…/packages/{slug}?tab={tab}` (numeric/uuid segment → `{id}`, slug-like
+  after a collection → `{slug}`, query params → placeholders). Presets: `elite-store|school|apartment|webcraft|
   real-estate|generic-rest|knowledge-only|custom` (aliases
   `ecommerce|elite`→elite-store, `generic`→generic-rest,
   `knowledge`→knowledge-only, `realestate|property`→real-estate,

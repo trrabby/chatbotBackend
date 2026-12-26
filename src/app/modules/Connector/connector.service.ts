@@ -40,6 +40,7 @@ import { AppError } from "../../../shared/AppError";
 import type { ShopProduct } from "../ShopConnector/shopconnector.types";
 import { normaliseConnectorPreset, type ConnectorPreset } from "./connector.catalog";
 import { normaliseBusinessType } from "../Presets/preset-lines";
+import type { CustomConnectorRoute } from "./connector.custom-routes";
 
 export type ConnectorType = "generic-rest" | "webcraft-app" | "knowledge-only";
 export interface ConnectorConfig {
@@ -60,6 +61,9 @@ export interface ConnectorConfig {
   backendBaseUrl?: string;
   websiteUrl?: string;
   pagePatterns?: string[];
+  /** Owner-defined routes beyond the catalog (validated/normalised by
+   *  saveConnectorRoutes; the routes view is authoritative on read). */
+  customRoutes?: CustomConnectorRoute[];
   /** Normalised client business type + dashboard preselect preset. */
   businessType?: string;
   recommendedPreset?: ConnectorPreset;
@@ -109,6 +113,9 @@ export function normaliseConnectorConfig(raw: any): ConnectorConfig | null {
     backendBaseUrl: raw.backendBaseUrl ? String(raw.backendBaseUrl).replace(/\/+$/, "") : undefined,
     websiteUrl: raw.websiteUrl ? String(raw.websiteUrl).replace(/\/+$/, "") : undefined,
     pagePatterns: Array.isArray(raw.pagePatterns) ? raw.pagePatterns.map(String) : undefined,
+    // Pass-through only here; saveConnectorRoutes validates/normalises
+    // (unique slug keys, max 50) before anything is written.
+    customRoutes: raw.customRoutes !== undefined ? raw.customRoutes : undefined,
     businessType: raw.businessType ? String(raw.businessType) : undefined,
     recommendedPreset: normaliseConnectorPreset(raw.recommendedPreset) || undefined,
   };
@@ -261,25 +268,36 @@ export const ConnectorService = {
     // confirmOverwrite:true after an explicit user confirm) must refuse
     // before ANY write, so a refused save changes nothing at all.
     let savedView: any = null;
-    if (cfg.preset || cfg.routes) {
+    if (cfg.preset || cfg.routes || cfg.customRoutes !== undefined) {
       try {
-        const { saveConnectorRoutes, connectorRoutesView, presetRoutes, recommendedConnectorPreset } =
+        const { saveConnectorRoutes, connectorRoutesView, presetRoutes, recommendedConnectorPreset, loadConnectorRoutes } =
           await import("./connector.routes-config");
         cfg.recommendedPreset = recommendedConnectorPreset(cfg.businessType);
         // Preset named but no routes sent: seed the preset route map
         // instead of saving an empty route set under that preset name.
         const seed = cfg.preset && !cfg.routes ? presetRoutes(cfg.preset) : null;
+        // A customRoutes-only save must not wipe the catalog routes (and
+        // vice versa): fall back to the stored definitions for whatever
+        // this payload did not carry.
+        const existing = !cfg.routes && !seed ? await loadConnectorRoutes(clientKey) : null;
         const saved = await saveConnectorRoutes(clientKey, {
-          preset: cfg.preset || "custom", businessType: cfg.businessType,
-          backendBaseUrl: cfg.backendBaseUrl || cfg.baseUrl,
-          websiteUrl: cfg.websiteUrl, routes: cfg.routes || seed?.routes || {},
-          pagePatterns: cfg.pagePatterns ?? seed?.pagePatterns,
+          preset: cfg.preset || existing?.preset || "custom", businessType: cfg.businessType,
+          backendBaseUrl: cfg.backendBaseUrl || cfg.baseUrl || existing?.backendBaseUrl,
+          websiteUrl: cfg.websiteUrl ?? existing?.websiteUrl,
+          routes: cfg.routes || seed?.routes || existing?.routes || {},
+          // Explicit customRoutes replaces; omitted preserves stored ones.
+          ...(cfg.customRoutes !== undefined ? { customRoutes: cfg.customRoutes } : {}),
+          pagePatterns: cfg.pagePatterns ?? seed?.pagePatterns ?? existing?.pagePatterns,
           fieldMapping: cfg.fieldMap || cfg.listPath || cfg.itemPath
             ? { listPath: cfg.listPath, itemPath: cfg.itemPath, fields: cfg.fieldMap }
-            : seed?.fieldMapping,
-          auth: { headerName: cfg.authHeader, envName: cfg.authEnv }, timeoutMs: cfg.timeoutMs,
+            : seed?.fieldMapping ?? existing?.fieldMapping,
+          auth: { headerName: cfg.authHeader, envName: cfg.authEnv },
+          timeoutMs: cfg.timeoutMs ?? existing?.timeoutMs,
         }, { confirmOverwrite: raw?.confirmOverwrite === true });
         savedView = connectorRoutesView(saved);
+        // Keep the legacy connector mirror in step with the normalised
+        // custom routes actually stored.
+        cfg.customRoutes = savedView.customRoutes;
       } catch (e: any) {
         if (e?.status && e.status < 500) throw e;
       }

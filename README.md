@@ -546,7 +546,13 @@ Owner Console (or portal) → client → Connector routes:
 3. Adjust individual routes if needed: path, method, enabled on/off, auth
    header name + secret (set-not-shown, encrypted), field mapping (which
    JSON field is title/price/stock…).
-4. **Test route** before saving trust: enabled GET routes really run
+4. Uncommon route? **Add new route**: name + one example URL, e.g.
+   `https://api.nexasoft.com.bd/packages/retail-pos?tab=YEARLY` — the
+   generator makes base `https://api.nexasoft.com.bd`, path
+   `/packages/{slug}`, template `.../packages/{slug}?tab={tab}`,
+   variables slug/tab with examples, method and field mapping preview.
+   Custom routes stay selectable (enable/test/delete) and survive presets.
+5. **Test route** before saving trust: enabled GET routes really run
    (SSRF-guarded, timeout, sample shown); non-GET or disabled routes are
    dry-run only and never executed.
 

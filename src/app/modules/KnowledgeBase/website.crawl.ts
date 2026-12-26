@@ -43,7 +43,7 @@ import { prisma } from "../../../shared/prisma";
 import { normaliseDomain } from "../Platform/public.guard";
 import { contentHashOf, entryView, KbError, KnowledgeBaseService } from "./knowledgebase.service";
 import {
-  authHeadersFor, getPathValue, loadConnectorRoutes, resolveRouteUrl,
+  authHeadersFor, getPathValue, loadConnectorRoutes, resolveCustomRouteUrl, resolveRouteUrl,
   type ConnectorRoutesConfig,
 } from "../Connector/connector.routes-config";
 
@@ -146,8 +146,12 @@ export function clientSiteDomains(client: any): ClientSiteDomains {
   const allowedDomains = (Array.isArray(client?.allowedDomains) ? client.allowedDomains : Array.isArray(cfg.allowedDomains) ? cfg.allowedDomains : [])
     .map(normaliseDomain).filter(Boolean);
   const connector = client?.connector ?? cfg.connector ?? {};
+  const customRouteUrls = [
+    ...(Array.isArray(cfg.connectorRoutes?.customRoutes) ? cfg.connectorRoutes.customRoutes : []),
+    ...(Array.isArray(connector?.customRoutes) ? connector.customRoutes : []),
+  ].map((r: any) => r?.baseUrl).filter(Boolean);
   const siteUrls = [client?.shopApiBaseUrl, connector?.baseUrl, cfg.shopUrl, cfg.siteUrl, cfg.websiteUrl, cfg.shopApiBaseUrl,
-    cfg.connectorRoutes?.websiteUrl, cfg.connectorRoutes?.backendBaseUrl];
+    cfg.connectorRoutes?.websiteUrl, cfg.connectorRoutes?.backendBaseUrl, ...customRouteUrls];
   const siteDomains = [...new Set(siteUrls.map((v: any) => {
     try { return v ? new URL(String(v)).hostname.toLowerCase() : ""; } catch { return normaliseDomain(v).replace(/^\*\./, ""); }
   }).filter(Boolean))];
@@ -567,11 +571,17 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
   // silent assumption about another site's structure.
   const routesCfg: ConnectorRoutesConfig | null = input.useConnectorRoutes === false
     ? null : await loadConnectorRoutes(clientKey).catch(() => null);
+  // Enabled custom GET routes are memory sources in their own right —
+  // they work even under knowledge-only (the owner defined them
+  // explicitly) and can supply the start origin when nothing else does.
+  const enabledCustomRoutes = (routesCfg?.customRoutes || [])
+    .filter((r) => r.enabled !== false && r.method === "GET");
   let startRaw = String(input.url || "").trim();
   if (!startRaw) {
-    if (routesCfg?.preset === "knowledge-only")
+    if (routesCfg?.preset === "knowledge-only" && !enabledCustomRoutes.length)
       throw new KbError(422, "This client is in knowledge-only mode: add manual memory entries, or define connector routes / a website URL first.", "MEMORY_KNOWLEDGE_ONLY");
-    startRaw = routesCfg?.websiteUrl || routesCfg?.backendBaseUrl || "";
+    startRaw = routesCfg?.websiteUrl || routesCfg?.backendBaseUrl
+      || enabledCustomRoutes.find((r) => r.baseUrl)?.baseUrl || "";
     if (!startRaw)
       throw new KbError(422, "No connector routes or website URL are defined for this client yet. Define connector routes (preset elite-store / generic-rest / custom) or give the website URL, then run memory fetch again. Manual memory entries work without either.", "MEMORY_ROUTES_NOT_DEFINED");
   }
@@ -742,6 +752,108 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
       }
     }
 
+    // Owner-defined custom routes: enabled GET list/object responses
+    // become memory under the route's own name as the generic label
+    // (e.g. "Packages detail: Retail POS"), mapped by the route's own
+    // fieldMapping. Price/stock stay stale-snapshot metadata only.
+    // Disabled and non-GET custom routes are never fetched.
+    if (routesCfg && enabledCustomRoutes.length) {
+      for (const route of enabledCustomRoutes) {
+        if (Date.now() > deadline) break;
+        const routeUrl = resolveCustomRouteUrl(route, {}, routesCfg.backendBaseUrl || routesCfg.websiteUrl);
+        if (!routeUrl) {
+          errors.push({ url: route.key, error: `Custom route "${route.key}" has no baseUrl to fetch from.` });
+          continue;
+        }
+        try {
+          await assertUrlSafe(routeUrl, { resolver: deps.resolver, allowPrivate: deps.allowPrivate });
+          const r = await fetcher(routeUrl, { ...fetchOpts, headers: authHeadersFor(routesCfg) });
+          if (r.status !== 200) { errors.push({ url: routeUrl, error: `Custom route ${route.key}: HTTP ${r.status}` }); continue; }
+          let json: any;
+          try { json = JSON.parse(r.body); }
+          catch { errors.push({ url: routeUrl, error: `Custom route ${route.key}: response is not JSON, nothing memorised.` }); continue; }
+          fetched++;
+          const fm = route.fieldMapping;
+          const list = getPathValue(json, fm.listPath) ?? json?.data ?? json;
+          const arr = Array.isArray(list) ? list : Array.isArray(list?.items) ? list.items : null;
+          const single = arr ? null : getPathValue(json, fm.itemPath)
+            ?? (list && typeof list === "object" ? list : null);
+          const items = arr ?? (single && typeof single === "object" ? [single] : []);
+          if (!items.length) {
+            errors.push({ url: routeUrl, error: `Custom route ${route.key}: no list or object found at listPath "${fm.listPath}" / itemPath "${fm.itemPath}".` });
+            continue;
+          }
+          const routeHost = (() => { try { return new URL(routeUrl).hostname.toLowerCase(); } catch { return domain; } })();
+          let itemIndex = 0;
+          for (const item of items.slice(0, 500)) {
+            itemIndex++;
+            if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+            const f = (field: string) => getPathValue(item, fm.fields[field] || field);
+            const name = String(f("name") ?? item.title ?? item.name ?? "").trim();
+            const title = (name || route.name).slice(0, 200);
+            const itemId = String(f("id") ?? item.slug ?? name ?? itemIndex);
+            const canonicalUrl = `${routeUrl}#custom:${route.key}:${itemId}`;
+            const fetchedAt = nowIso();
+            const lines = [name ? `${route.name}: ${name}` : route.name];
+            const desc = String(f("description") ?? "").trim();
+            if (desc) lines.push(`Description: ${desc}`);
+            const represented = new Set<string>();
+            for (const [field, path] of Object.entries(fm.fields)) {
+              represented.add(path.split(".")[0]);
+              if (["name", "description", "id", "url", "image", "price", "stock", "comparePrice"].includes(field)) continue;
+              const v = f(field);
+              if (v !== undefined && v !== null && v !== "" && typeof v !== "object")
+                lines.push(`${field}: ${v}`);
+            }
+            // Unmapped top-level scalars are still facts worth memorising
+            // for a generic route; price/stock-like keys never enter the body.
+            for (const [k, v] of Object.entries(item)) {
+              if (lines.length >= 40) break;
+              if (represented.has(k) || /price|stock/i.test(k)) continue;
+              if (["name", "title", "description", "id", "slug", "url", "image"].includes(k)) continue;
+              if (v === null || v === undefined || v === "") continue;
+              if (typeof v !== "object") lines.push(`${k}: ${v}`);
+              else if (Array.isArray(v) && v.length && v.every((x) => typeof x !== "object"))
+                lines.push(`${k}: ${v.join(", ")}`);
+            }
+            lines.push(`Source: client backend custom route "${route.key}" (${route.name}) fetched at ${fetchedAt}. Live price/stock/availability always come from the client API, never from this memory.`);
+            const body = lines.join("\n\n").slice(0, 60_000);
+            const websiteHash = contentHashOf(`${title}\n${body.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, "<fetched-at>")}`);
+            const metadata: Record<string, unknown> = {
+              sourceUrl: routeUrl, canonicalUrl, sourceDomain: routeHost,
+              routeType: "custom", connectorRoute: route.key,
+              customRoute: true, customRouteName: route.name,
+              fetchedAt, slug: String(item.slug || itemId), websiteHash,
+              sourceId: String(source.id), runId: String(run.id),
+              ...(f("price") !== undefined || f("stock") !== undefined ? {
+                priceSnapshot: { price: f("price") !== undefined ? String(f("price")) : undefined,
+                  stock: f("stock") !== undefined ? String(f("stock")) : undefined, fetchedAt,
+                  label: "stale snapshot from custom route fetch — NOT live; live price/stock come from the shop API" },
+              } : {}),
+            };
+            const existing = byCanonical.get(canonicalUrl);
+            try {
+              if (existing && existing.metadata?.websiteHash === websiteHash) { unchanged++; continue; }
+              if (existing) {
+                await KnowledgeBaseService.update(clientKey, existing.id, { title, body,
+                  sourceType: "website", sourceName: domain,
+                  metadata: { ...(existing.metadata || {}), ...metadata } });
+                updated++;
+              } else {
+                const out = await KnowledgeBaseService.create(clientKey, { title, body,
+                  sourceType: "website", sourceName: domain,
+                  status: publishStatus, metadata }, input.createdBy);
+                byCanonical.set(canonicalUrl, { id: out.entry.id, metadata: out.entry.metadata });
+                created++;
+              }
+            } catch (e: any) { skipped++; errors.push({ url: canonicalUrl, error: `Entry save/index failed: ${String(e?.message || e).slice(0, 300)}` }); }
+          }
+        } catch (e: any) {
+          errors.push({ url: routeUrl, error: `Custom route ${route.key} failed: ${String(e?.message || e).slice(0, 300)}` });
+        }
+      }
+    }
+
     while (queue.length && fetched < maxPages) {
       if (Date.now() > deadline) { errors.push({ url: startUrl, error: `Run time limit (${limits.maxRunMs}ms) reached; ${queue.length} discovered page(s) not fetched.` }); break; }
       const pageUrl = queue.shift()!;
@@ -812,7 +924,8 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
       nextRunAt: scheduleHours ? new Date(Date.now() + scheduleHours * 3600_000) : null,
     });
     return { run: runView(run), source: sourceView(source),
-      connectorRoutes: routesCfg ? { preset: routesCfg.preset, definedRoutes: Object.keys(routesCfg.routes) } : null,
+      connectorRoutes: routesCfg ? { preset: routesCfg.preset, definedRoutes: Object.keys(routesCfg.routes),
+        customRouteKeys: (routesCfg.customRoutes || []).map((r) => r.key) } : null,
       limits: { maxPages, maxBytesPerPage: limits.maxBytesPerPage, timeoutMs: limits.timeoutMs } };
   } catch (e: any) {
     run = await patchRun(run, {
