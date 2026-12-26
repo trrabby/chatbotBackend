@@ -86,7 +86,7 @@ ok(w.replyActionsOf({ leadCapture: true })[0]?.kind === "lead"
 
 // source wiring: guards used on every reply path + UI corrections
 const src = fs.readFileSync("widget/ChatWidget.tsx", "utf8");
-for (const t of ["displaySources(msg.sources", "cardLayout(msg.cards.length",
+for (const t of ["referenceSource(msg.sources", "cardLayout(msg.cards.length",
   "cb-leadprompt", "noteReplyScript(data)", "noteReplyScript(j?.data)",
   "safeSources(data.sources)", "safeSources(j?.data?.sources)",
   "cb-recbar", "cb-recdot", "cb-recwave", "cancelVoice", "finishVoice",
@@ -106,7 +106,18 @@ ok(bundle.includes("cb-recbar") && bundle.includes("cb-langswitch")
 ok(src.includes("family=Galada&family=Noto+Sans+Bengali:wght@100..900&family=Nunito:ital,wght@0,200..1000;1,200..1000&display=swap")
   && src.includes("data-chatbot-fonts") && src.includes("fonts.gstatic.com")
   && src.includes("'Nunito', 'Noto Sans Bengali'")
-  && src.includes("'Nunito', 'Galada', 'Noto Sans Bengali'") && !src.includes("'Galada', 'Nunito'") && src.includes("[data-chatbot-widget] button") && !/Hind Siliguri/.test(src), "widget script-aware fonts: English Nunito, Bengali title Galada, host fonts blocked");
+  && src.includes(".cb-chrome") && src.includes("headerTitle: { fontFamily: \"'Galada'")
+  && src.includes("[data-chatbot-widget] button") && !/Hind Siliguri/.test(src), "widget header/footer Galada chrome, body Nunito/Noto, host fonts blocked");
+// avatar each turn, no Sources, reference sometimes, rich markdown
+ok(w.referenceSource(sources, [])?.url.includes("/packages/chatbot"), "reference picks useful detail link");
+ok(w.referenceSource([{title:"Only",url:"https://x.example/a"}], [{name:"Only",ctaUrl:"https://x.example/a"}]) === null, "card-repeat reference hides");
+ok(w.referenceSource([{title:"A",url:"https://x.example/a"}], [{name:"B",ctaUrl:"https://x.example/b"}]) === null, "single extra beside cards hides");
+const rich = w.parseRichText("Intro:\n• **Chatbot** – ৳500 [detail](https://webcraft.com.bd/packages/chatbot)\n• [bad](javascript:alert(1)) https://example.com/a.");
+ok(rich[1].bullet && rich[1].parts.some(x=>x.bold && x.text==="Chatbot") && rich[1].parts.some(x=>x.href?.includes("/packages/chatbot")), "bold bullet link parsed");
+ok(!JSON.stringify(rich).includes("javascript:"), "unsafe markdown link stripped");
+ok(src.includes("cb-turnavatar") && src.includes("cb-msgrow") && src.includes("<RichText text={msg.text}")
+  && src.includes("To know in detail, please visit") && !src.includes('t3("Sources:"'), "avatar/rich/reference wiring, Sources hidden");
+ok(bundle.includes("cb-turnavatar") && bundle.includes("cb-reference") && bundle.includes("cb-chrome"), "bundle carries avatar/reference/chrome");
 ok(bundle.includes("Noto+Sans+Bengali") && bundle.includes("Nunito") && bundle.includes("Galada"), "built bundle carries owner fonts");
 
 console.log(`widget-display: ${n} pass, 0 fail`);

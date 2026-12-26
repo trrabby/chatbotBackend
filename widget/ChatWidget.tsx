@@ -182,6 +182,68 @@ export const displaySources = (sources: ChatSource[], cards: MirrorCard[] = []):
   return { shown: kept.slice(0, SOURCES_SHOWN_MAX),
     extra: Math.max(0, kept.length - SOURCES_SHOWN_MAX), hidden: false };
 };
+/** No Sources wall: occasionally one useful reference link, only when
+ *  it adds a detail page beyond the cards already shown. */
+export const referenceSource = (sources: ChatSource[], cards: MirrorCard[] = []): ChatSource | null => {
+  const cardUrls = new Set<string>(); const cardNames = new Set<string>();
+  for (const c of cards || []) {
+    for (const u of [c.ctaUrl, c.demoUrl]) if (u) cardUrls.add(sourceUrlKey(u));
+    for (const n of [c.name, c.nameBn]) if (n) cardNames.add(normalizeDisplayText(n));
+  }
+  const kept = dedupeSources(sources).filter((src) => src.url
+    && !cardUrls.has(sourceUrlKey(src.url))
+    && !cardNames.has(normalizeDisplayText(src.title)));
+  if (!kept.length) return null;
+  if ((cards?.length || 0) > 0 && kept.length < 2) return null;
+  return kept[0];
+};
+export interface RichPart { text: string; bold?: boolean; italic?: boolean; href?: string }
+export interface RichLine { bullet: boolean; parts: RichPart[] }
+const safeRichHref = (v: string): string =>
+  /^(https?:\/\/[^\s)]+|mailto:[^\s)]+|tel:[+\d][\d\s-]*|\/(?!\/)[^\s)]*)$/i.test(v.trim()) ? v.trim() : "";
+/** Safe markdown subset for replies: **bold**, *italic*, bullets,
+ *  [label](url) and bare URLs. Parsed to React text nodes only —
+ *  raw HTML in a reply can never execute or inject markup. */
+export const parseRichText = (text: string): RichLine[] =>
+  String(text || "").split(/\r?\n/).map((raw) => {
+    const bullet = /^\s*(?:[•·*-]|\d+[.)])\s+/.test(raw);
+    const line = bullet ? raw.replace(/^\s*(?:[•·*-]|\d+[.)])\s+/, "") : raw;
+    const parts: RichPart[] = [];
+    const re = /\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|\*([^*\n]+)\*|(https?:\/\/[^\s<]+)/g;
+    let last = 0, m: RegExpExecArray | null;
+    while ((m = re.exec(line))) {
+      if (m.index > last) parts.push({ text: line.slice(last, m.index) });
+      if (m[1] !== undefined) {
+        const href = safeRichHref(m[2]);
+        parts.push(href ? { text: m[1], href } : { text: m[1] });
+      } else if (m[3] !== undefined) parts.push({ text: m[3], bold: true });
+      else if (m[4] !== undefined) parts.push({ text: m[4], italic: true });
+      else if (m[5]) {
+        const href = m[5].replace(/[.,;!?]+$/, "");
+        parts.push({ text: href, href });
+        if (href.length < m[5].length) parts.push({ text: m[5].slice(href.length) });
+      }
+      last = m.index + m[0].length;
+    }
+    if (last < line.length) parts.push({ text: line.slice(last) });
+    return { bullet, parts: parts.length ? parts : [{ text: "" }] };
+  });
+export function RichText({ text, linkColor }: { text: string; linkColor?: string }) {
+  const lines = parseRichText(text);
+  return <span className="cb-rich">{lines.map((line, i) => {
+    const inner = line.parts.map((p, j) => {
+      const node = p.bold ? <strong key={j}>{p.text}</strong>
+        : p.italic ? <em key={j}>{p.text}</em> : <span key={j}>{p.text}</span>;
+      return p.href
+        ? <a key={j} href={p.href} target="_blank" rel="noopener noreferrer"
+            style={{ color: linkColor || "#dc0050", textDecoration: "underline", textUnderlineOffset: 2, overflowWrap: "anywhere" }}>{node}</a>
+        : node;
+    });
+    return line.bullet
+      ? <span key={i} className="cb-rich-bullet"><span aria-hidden="true">•</span><span>{inner}</span></span>
+      : <span key={i} className="cb-rich-line">{inner}{i < lines.length - 1 ? "\n" : ""}</span>;
+  })}</span>;
+}
 const safeSources = (v: unknown): ChatSource[] => dedupeSources(
   (Array.isArray(v) ? v : []).map((raw: any) => typeof raw === "string"
     ? { title: safeCardUrl(raw) ? "" : raw.trim(), url: safeCardUrl(raw) }
@@ -462,8 +524,8 @@ const WIDGET_CSS = `
   border-radius: 999px; padding: 1px 8px; font-size: 10px; font-weight: 700; line-height: 1.7;
   cursor: pointer; }
 .cb-langswitch:hover { border-color: #dc0050; color: #dc0050; }
-/* Host fonts must not leak in: every widget control uses Nunito (Latin)
-   + Noto Sans Bengali (Bengali); only the Bengali title falls to Galada. */
+/* Host fonts must not leak into the body/controls: Nunito (Latin) +
+   Noto Sans Bengali (Bengali). Header/footer use .cb-chrome Galada. */
 [data-chatbot-widget], [data-chatbot-widget] button, [data-chatbot-widget] input,
 [data-chatbot-widget] textarea, [data-chatbot-widget] select {
   font-family: 'Nunito', 'Noto Sans Bengali', system-ui, -apple-system, 'Segoe UI', sans-serif; }
@@ -475,8 +537,22 @@ const WIDGET_CSS = `
   -webkit-text-fill-color: #6b7280; }
 .cb-input:focus { border-color: #dc0050 !important;
   box-shadow: 0 0 0 3px rgba(220,0,80,.16); }
-.cb-sources { font-size: 11px; color: #9ca3af; margin-top: 5px; line-height: 1.5; }
-.cb-sources a { color: #6b7280; text-decoration: underline; text-underline-offset: 2px; }
+.cb-reference { font-size: 11.5px; color: #6b7280; margin: 6px 0 0 38px; line-height: 1.5; }
+.cb-reference a { color: #dc0050; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.cb-rich { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cb-rich-bullet { display: flex; gap: 7px; align-items: flex-start; margin-top: 3px; }
+.cb-rich-bullet > span:first-child { color: #dc0050; font-weight: 900; }
+.cb-msgrow { display: flex; align-items: flex-end; gap: 8px; max-width: 94%; }
+.cb-msgrow.user { flex-direction: row-reverse; align-self: flex-end; }
+.cb-msgrow.assistant { align-self: flex-start; }
+.cb-turnavatar { flex: none; width: 30px; height: 30px; border-radius: 50%; display: flex;
+  align-items: center; justify-content: center; font-size: 12px; font-weight: 900; color: #fff;
+  background: linear-gradient(140deg,#5c092f,#dc0050); box-shadow: 0 4px 12px rgba(92,9,47,.28); }
+.cb-turnavatar.user { background: linear-gradient(140deg,#374151,#111827); }
+/* Header/footer keep the earlier Galada heading style; only the
+   conversation body uses Nunito + Noto Sans Bengali. */
+.cb-chrome, .cb-chrome button, .cb-chrome a {
+  font-family: 'Galada', 'Noto Sans Bengali', 'Nunito', sans-serif !important; }
 .cb-leadprompt { margin-top: 8px; border: 1px solid #f3c2d4; background: #fdf2f7;
   border-radius: 14px; padding: 10px 12px; max-width: 92%; }
 @media (prefers-reduced-motion: reduce) {
@@ -492,10 +568,10 @@ const s: Record<string, React.CSSProperties> = {
   // so small screens keep the full-screen-ish behaviour (panel bottom is
   // 88px, so 100dvh - 108px also leaves a 20px top margin).
   panel: { position: "fixed", right: 20, bottom: 88, zIndex: 9999, width: 380, maxWidth: "calc(100vw - 32px)", height: 660, maxHeight: "calc(100dvh - 108px)", display: "flex", flexDirection: "column", background: "#fff", borderRadius: 20, boxShadow: "0 24px 60px rgba(0,0,0,.30), 0 4px 16px rgba(0,0,0,.12)", overflow: "hidden", fontFamily: "'Nunito', 'Noto Sans Bengali', system-ui, -apple-system, 'Segoe UI', sans-serif", lineHeight: 1.6, transformOrigin: "bottom right" },
-  header: { color: "#fff", padding: "14px 16px", display: "flex", alignItems: "center", gap: 10 },
+  header: { color: "#fff", padding: "14px 16px", display: "flex", alignItems: "center", gap: 10, fontFamily: "'Galada', 'Noto Sans Bengali', 'Nunito', sans-serif" },
   avatar: { width: 38, height: 38, borderRadius: "50%", background: "rgba(255,255,255,.18)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 19, flexShrink: 0 },
-  headerTitle: { fontFamily: "'Nunito', 'Galada', 'Noto Sans Bengali', sans-serif", fontWeight: 800, fontSize: 16, lineHeight: 1.2 },
-  headerSub: { fontSize: 11.5, opacity: 0.85, display: "flex", alignItems: "center", gap: 5, marginTop: 2 },
+  headerTitle: { fontFamily: "'Galada', 'Noto Sans Bengali', 'Nunito', sans-serif", fontWeight: 400, fontSize: 19, lineHeight: 1.2 },
+  headerSub: { fontFamily: "'Galada', 'Noto Sans Bengali', 'Nunito', sans-serif", fontSize: 13, opacity: 0.92, display: "flex", alignItems: "center", gap: 5, marginTop: 1 },
   dot: { width: 7, height: 7, borderRadius: "50%", background: "#4ade80", display: "inline-block" },
   closeBtn: { marginLeft: "auto", background: "rgba(255,255,255,.15)", border: "none", color: "#fff", width: 28, height: 28, borderRadius: "50%", cursor: "pointer", fontSize: 15, lineHeight: 1, flexShrink: 0 },
   body: { flex: 1, overflowY: "auto", padding: "14px 12px", display: "flex", flexDirection: "column", gap: 10, background: "linear-gradient(180deg,#f8fafc,#f1f5f9)" },
@@ -1109,7 +1185,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
           top: `calc(${vp.top}px + max(10px, env(safe-area-inset-top, 0px)))`,
           height: `calc(${vp.h}px - max(10px, env(safe-area-inset-top, 0px)) - max(10px, env(safe-area-inset-bottom, 0px)))`,
         } : {}), animation: closing ? "cbPanelOut .23s ease-in forwards" : "cbPanelIn .28s cubic-bezier(.21,1.02,.55,1.01)" }}>
-          <div style={{ ...s.header, background: `linear-gradient(135deg, ${effColor}, ${effColor}d9)` }}>
+          <div className="cb-chrome" style={{ ...s.header, background: `linear-gradient(135deg, ${effColor}, ${effColor}d9)` }}>
             <div style={s.avatar}>💬</div>
             <div style={{ minWidth: 0 }}>
               <div style={s.headerTitle}>{effTitle}</div>
@@ -1121,13 +1197,17 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
           <div style={s.body} ref={bodyRef} className="cb-body">
             {msgs.map((msg, i) => (
               <div key={i} style={{ display: "flex", flexDirection: "column" }}>
-                <div className="cb-msgwrap" style={{ alignSelf: msg.role === "user" ? "flex-end" : "flex-start", maxWidth: msg.role === "user" ? "85%" : "88%" }}
+                <div className={`cb-msgrow ${msg.role}`}>
+                  <span className={`cb-turnavatar ${msg.role}`} aria-label={msg.role === "user" ? (bnChrome ? "আপনি" : "You") : effTitle} title={msg.role === "user" ? (bnChrome ? "আপনি" : "You") : effTitle}>
+                    {msg.role === "user" ? (bnChrome ? "আ" : "You".slice(0, 1)) : (effTitle.trim().slice(0, 1).toUpperCase() || "W")}
+                  </span>
+                <div className="cb-msgwrap" style={{ maxWidth: "calc(100% - 38px)", minWidth: 0 }}
                   onTouchStart={onMsgTouchStart(msg)} onTouchMove={onMsgTouchMove} onTouchEnd={onMsgTouchEnd(msg)}>
                   <div style={{ ...(msg.role === "user" ? { ...s.user, background: effColor } : s.bot), alignSelf: "auto", maxWidth: "100%" }}>
                     {msg.quote ? (
                       <div style={msg.role === "user" ? s.quoteInBubble : s.quoteInBubbleBot} title={msg.quote.content}>↪ {msg.quote.role === "assistant" ? effTitle : (bnChrome ? "আপনি" : "You")}: {msg.quote.content}</div>
                     ) : null}
-                    {msg.text ? msg.text : (busy && i === msgs.length - 1 ? (
+                    {msg.text ? (msg.role === "assistant" ? <RichText text={msg.text} /> : msg.text) : (busy && i === msgs.length - 1 ? (
                       <span aria-label="Typing" style={{ display: "inline-flex", gap: 4, padding: "2px 0" }}>
                         {[0, 1, 2].map((d) => <span key={d} style={{ width: 7, height: 7, borderRadius: "50%", background: "#9ca3af", display: "inline-block", animation: `cbDot 1.1s ${d * 0.18}s infinite` }} />)}
                       </span>
@@ -1138,6 +1218,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                       aria-label={bnChrome ? "এই মেসেজের উত্তরে লিখুন" : "Reply to this message"} title={bnChrome ? "উত্তর দিন" : "Reply"}
                       onClick={() => startReply(msg)}>↩</button>
                   ) : null}
+                </div>
                 </div>
                 {msg.cards?.length ? (() => {
                   const layout = cardLayout(msg.cards.length);
@@ -1160,14 +1241,13 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                     {msg.recommendations.map((p) => renderCard(p, 48))}
                   </div>
                 ) : null}
-                {msg.sources?.length ? (() => {
-                  const disp = displaySources(msg.sources, msg.cards || []);
-                  if (disp.hidden) return null;
-                  return (
-                    <div className="cb-sources">{t3("Sources:", "সূত্র:", "Sutra:")} {disp.shown.map((src, j) => (
-                      <span key={j}> {src.url ? <a href={src.url} target="_blank" rel="noopener noreferrer">{src.title || src.url}</a> : src.title}{j < disp.shown.length - 1 ? " ·" : ""}</span>))}
-                      {disp.extra > 0 ? <span> {t3(`+${disp.extra} more`, `আরও ${disp.extra}টি`, `aro ${disp.extra}ti`)}</span> : null}
-                    </div>);
+                {msg.role === "assistant" && msg.sources?.length ? (() => {
+                  const ref = referenceSource(msg.sources, msg.cards || []);
+                  if (!ref) return null;
+                  return <p className="cb-reference">
+                    {t3("To know in detail, please visit ", "বিস্তারিত জানতে অনুগ্রহ করে দেখুন ", "Bistarito jante onugroho kore dekhun ")}
+                    <a href={ref.url} target="_blank" rel="noopener noreferrer">{ref.title || ref.url}</a>
+                  </p>;
                 })() : null}
                 {msg.replyActions?.filter((a) => a.kind !== "lead").length ? (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
@@ -1275,7 +1355,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
               <button style={{ ...s.send, background: effColor }} type="submit" disabled={busy || readOnly} aria-label="Send"><IconSend /></button>
             </>)}
           </form>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 12px 8px" }}>
+          <div className="cb-chrome" style={{ display: "flex", alignItems: "center", gap: 8, padding: "4px 12px 8px", fontFamily: "'Galada', 'Noto Sans Bengali', 'Nunito', sans-serif", fontSize: 13 }}>
             <span style={{ flex: 1, textAlign: "center", fontSize: 11, color: "#9ca3af" }}>
               {licenceState?.showPoweredByBranding !== false
                 ? <>Developed by: <a href="https://webcraft.com.bd" target="_blank" rel="noreferrer" style={{ color: "#9ca3af" }}>webcraft.com.bd</a></>
