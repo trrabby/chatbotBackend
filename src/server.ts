@@ -5,6 +5,17 @@ import { SetupService, formatSetupReport } from "./app/modules/Setup/setup.servi
 import { startMemoryScheduler } from "./app/modules/KnowledgeBase/website.crawl";
 import { ensureOwnClient } from "./app/modules/Platform/own-client";
 import { startMirrorScheduler } from "./app/modules/Mirror/mirror.service";
+import { startupSecurityWarnings } from "./shared/durable-state";
+import { refreshRevokedTokens } from "./app/modules/Developer/dev.auth";
+
+// Phase 8: load durable owner-token revocations before accepting traffic
+// (a logged-out token must stay revoked across restarts), then keep the
+// cache fresh so revocations from another instance apply within ~30 s.
+void refreshRevokedTokens().catch(() => undefined);
+const revocationTimer = setInterval(() => { void refreshRevokedTokens().catch(() => undefined); },
+  Math.max(5_000, Number(process.env.REVOCATION_CACHE_TTL_MS || 30_000) || 30_000));
+revocationTimer.unref?.();
+for (const warning of startupSecurityWarnings()) console.warn(`[security] ${warning}`);
 
 app.listen(config.port, () => {
   // V5.0: keep the product knowledge index fresh in the background

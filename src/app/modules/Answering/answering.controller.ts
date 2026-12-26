@@ -25,6 +25,11 @@ import { ANSWERING_SETTING_DEFS, getAnsweringSettings } from "./answering.settin
 import {
   FaqStore, SynonymStore, applyFeedback, faqView, learningLogView, learningLogs, synonymView,
 } from "./answering.store";
+import {
+  answeringAnalytics, applyFixSuggestions, bulkFaq, duplicateWarningsFor,
+  faqDuplicates, getGoldenRun, goldenCatalog, goldenSetFor, listGoldenRuns,
+  ownerQualityOverview, runGoldenSet,
+} from "./quality";
 
 const db = prisma as any;
 const wrap = (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
@@ -84,7 +89,10 @@ function answeringHandlers(resolve: Resolver) {
         search: String(req.query.search || "") || undefined,
         limit: Number(req.query.limit) || undefined,
       });
-      res.json({ success: true, data: rows.map((r) => faqView(r, settings)) });
+      const all = await FaqStore.list(clientKey, { limit: 500 });
+      const synonyms = await SynonymStore.approvedMap(clientKey).catch(() => ({}));
+      res.json({ success: true, data: rows.map((r) => ({ ...faqView(r, settings),
+        duplicateWarnings: duplicateWarningsFor(r, all, 0.82, synonyms) })) });
     }),
     getFaq: wrap(async (req, res) => {
       const { clientKey } = await resolve(req);
@@ -100,7 +108,9 @@ function answeringHandlers(resolve: Resolver) {
       const row = await FaqStore.create(clientKey, req.body || {}, actor, settings, synonyms);
       void audit({ clientKey, actorType, actorId: actor, action: "faq.create",
         entity: "FaqEntry", entityId: String(row.id), metadata: { status: row.status }, ip: ipOf(req) });
-      res.status(201).json({ success: true, data: faqView(row, settings) });
+      const all = await FaqStore.list(clientKey, { limit: 500 });
+      res.status(201).json({ success: true, data: { ...faqView(row, settings),
+        duplicateWarnings: duplicateWarningsFor(row, all, 0.82, synonyms) } });
     }),
     updateFaq: wrap(async (req, res) => {
       const { clientKey, actor, actorType } = await resolve(req);
@@ -110,7 +120,9 @@ function answeringHandlers(resolve: Resolver) {
       if (!row) { notFound(res, "FAQ entry"); return; }
       void audit({ clientKey, actorType, actorId: actor, action: "faq.update",
         entity: "FaqEntry", entityId: String(row.id), metadata: { status: row.status }, ip: ipOf(req) });
-      res.json({ success: true, data: faqView(row, settings) });
+      const all = await FaqStore.list(clientKey, { limit: 500 });
+      res.json({ success: true, data: { ...faqView(row, settings),
+        duplicateWarnings: duplicateWarningsFor(row, all, 0.82, synonyms) } });
     }),
     deleteFaq: wrap(async (req, res) => {
       const { clientKey, actor, actorType } = await resolve(req);
@@ -141,6 +153,10 @@ function answeringHandlers(resolve: Resolver) {
       const { clientKey } = await resolve(req);
       const rows = await SynonymStore.list(clientKey, {
         status: String(req.query.status || "") || undefined,
+        search: String(req.query.search || req.query.q || "") || undefined,
+        language: String(req.query.language || "") || undefined,
+        source: String(req.query.source || "") || undefined,
+        canonical: String(req.query.canonical || "") || undefined,
       });
       res.json({ success: true, data: rows.map(synonymView) });
     }),
@@ -176,6 +192,76 @@ function answeringHandlers(resolve: Resolver) {
         entity: "SynonymEntry", entityId: String(row.id), ip: ipOf(req) });
       res.json({ success: true, data: synonymView(row) });
     }),
+    /* ── Phase 6 quality loop ── */
+    analytics: wrap(async (req, res) => {
+      const { clientKey } = await resolve(req);
+      const q = req.query as any;
+      res.json({ success: true, data: await answeringAnalytics(clientKey, {
+        days: q.days === undefined ? undefined : Number(q.days),
+        inputRatePer1M: q.inputRatePer1M === undefined ? undefined : Number(q.inputRatePer1M),
+        outputRatePer1M: q.outputRatePer1M === undefined ? undefined : Number(q.outputRatePer1M),
+        currency: q.currency ? String(q.currency) : undefined,
+      }) });
+    }),
+    bulkFaq: wrap(async (req, res) => {
+      const { clientKey, actor, actorType } = await resolve(req);
+      const out = await bulkFaq(clientKey, req.body || {}, actor);
+      void audit({ clientKey, actorType, actorId: actor, action: `faq.bulk.${out.action}`,
+        entity: "FaqEntry", metadata: { requested: out.requested, updated: out.updated }, ip: ipOf(req) });
+      res.json({ success: true, data: out });
+    }),
+    faqDuplicates: wrap(async (req, res) => {
+      const { clientKey } = await resolve(req);
+      res.json({ success: true, data: await faqDuplicates(clientKey,
+        Number(req.query.threshold) || undefined) });
+    }),
+    synonymsSummary: wrap(async (req, res) => {
+      const { clientKey } = await resolve(req);
+      const rows = await SynonymStore.list(clientKey);
+      const count = (f: (r: any) => string) => rows.reduce((a: any, r: any) => {
+        const k = f(r); a[k] = (a[k] || 0) + 1; return a;
+      }, {});
+      res.json({ success: true, data: { total: rows.length,
+        byStatus: count((r) => r.status),
+        byLanguage: count((r) => r.language || "auto"),
+        bySource: count((r) => r.source || "manual"),
+        canonicals: [...new Set(rows.map((r: any) => String(r.canonical)))].sort() } });
+    }),
+    goldenCatalog: wrap(async (req, res) => {
+      const { clientKey } = await resolve(req);
+      const type = String(req.query.businessType || "");
+      res.json({ success: true, data: type
+        ? { businessType: type, total: goldenSetFor(type).length, questions: goldenSetFor(type) }
+        : { clientKey, sets: goldenCatalog() } });
+    }),
+    goldenRun: wrap(async (req, res) => {
+      const { clientKey, actor, actorType } = await resolve(req);
+      const out = await runGoldenSet(clientKey, req.body || {}, actor);
+      void audit({ clientKey, actorType, actorId: actor, action: "golden.run",
+        entity: "GoldenSetRun", entityId: out.runId,
+        metadata: { businessType: out.businessType, total: out.total,
+          passed: out.passed, accuracy: out.accuracy }, ip: ipOf(req) });
+      res.status(201).json({ success: true, data: out });
+    }),
+    goldenRuns: wrap(async (req, res) => {
+      const { clientKey } = await resolve(req);
+      res.json({ success: true, data: await listGoldenRuns(clientKey,
+        Number(req.query.limit) || undefined) });
+    }),
+    goldenRunGet: wrap(async (req, res) => {
+      const { clientKey } = await resolve(req);
+      const row = await getGoldenRun(clientKey, String(req.params.runId));
+      if (!row) { notFound(res, "Golden-set run"); return; }
+      res.json({ success: true, data: row });
+    }),
+    goldenApplyFixes: wrap(async (req, res) => {
+      const { clientKey, actor, actorType } = await resolve(req);
+      const out = await applyFixSuggestions(clientKey, req.body || {}, actor);
+      void audit({ clientKey, actorType, actorId: actor, action: "golden.fix.apply",
+        entity: "GoldenSetRun", metadata: { requested: out.requested, applied: out.applied },
+        ip: ipOf(req) });
+      res.json({ success: true, data: out });
+    }),
   };
 }
 
@@ -187,6 +273,13 @@ export function portalAnsweringRoutes(): Router {
   const r = Router();
   r.use(requirePortal);
   r.get("/answering", h.summary);
+  r.get("/answering/analytics", h.analytics); // Phase 6
+  r.get("/quality/analytics", h.analytics);
+  r.get("/analytics/answering", h.analytics); // frontend alias
+  r.get("/analytics/golden-set", h.goldenCatalog);
+  r.post("/analytics/golden-set/run", staff, h.goldenRun);
+  r.get("/faq/duplicates", h.faqDuplicates); // before /faq/:faqId
+  r.post("/faq/bulk", staff, h.bulkFaq);
   r.get("/faq", h.listFaq);
   r.post("/faq", staff, h.createFaq);
   r.get("/faq/:faqId", h.getFaq);
@@ -198,6 +291,7 @@ export function portalAnsweringRoutes(): Router {
   r.post("/faq/:faqId/disable", staff, h.faqStatus("disabled"));
   r.post("/faq/:faqId/enable", staff, h.faqStatus("approved"));
   r.get("/learning-logs", h.listLearningLogs);
+  r.get("/synonyms/summary", h.synonymsSummary);
   r.get("/synonyms", h.listSynonyms);
   r.post("/synonyms", staff, h.createSynonym);
   r.put("/synonyms/:synId", staff, h.updateSynonym);
@@ -206,6 +300,11 @@ export function portalAnsweringRoutes(): Router {
   r.post("/synonyms/:synId/approve", staff, h.synonymStatus("approved"));
   r.post("/synonyms/:synId/reject", staff, h.synonymStatus("rejected"));
   r.post("/synonyms/:synId/disable", staff, h.synonymStatus("disabled"));
+  r.get("/golden-set", h.goldenCatalog); // Phase 6 (viewer reads, staff runs)
+  r.post("/golden-set/run", staff, h.goldenRun);
+  r.get("/golden-set/runs", h.goldenRuns);
+  r.get("/golden-set/runs/:runId", h.goldenRunGet);
+  r.post("/golden-set/fix-suggestions/apply", staff, h.goldenApplyFixes);
   return r;
 }
 
@@ -213,6 +312,21 @@ export function portalAnsweringRoutes(): Router {
 export function registerOwnerAnsweringRoutes(router: Router): void {
   const h = answeringHandlers(ownerResolver);
   router.get("/clients/:id/answering", h.summary);
+  router.get("/clients/:id/answering/analytics", h.analytics); // Phase 6
+  router.get("/clients/:id/quality/analytics", h.analytics);
+  router.get("/clients/:id/analytics/answering", h.analytics); // frontend alias
+  router.get("/clients/:id/analytics/golden-set", h.goldenCatalog);
+  router.post("/clients/:id/analytics/golden-set/run", h.goldenRun);
+  router.get("/quality/analytics", wrap(async (req, res) => { // owner cross-client
+    const q = req.query as any;
+    res.json({ success: true, data: await ownerQualityOverview({
+      days: q.days === undefined ? undefined : Number(q.days),
+      inputRatePer1M: q.inputRatePer1M === undefined ? undefined : Number(q.inputRatePer1M),
+      outputRatePer1M: q.outputRatePer1M === undefined ? undefined : Number(q.outputRatePer1M),
+      currency: q.currency ? String(q.currency) : undefined }) });
+  }));
+  router.get("/clients/:id/faq/duplicates", h.faqDuplicates);
+  router.post("/clients/:id/faq/bulk", h.bulkFaq);
   router.get("/clients/:id/faq", h.listFaq);
   router.post("/clients/:id/faq", h.createFaq);
   router.get("/clients/:id/faq/:faqId", h.getFaq);
@@ -224,6 +338,7 @@ export function registerOwnerAnsweringRoutes(router: Router): void {
   router.post("/clients/:id/faq/:faqId/disable", h.faqStatus("disabled"));
   router.post("/clients/:id/faq/:faqId/enable", h.faqStatus("approved"));
   router.get("/clients/:id/learning-logs", h.listLearningLogs);
+  router.get("/clients/:id/synonyms/summary", h.synonymsSummary);
   router.get("/clients/:id/synonyms", h.listSynonyms);
   router.post("/clients/:id/synonyms", h.createSynonym);
   router.put("/clients/:id/synonyms/:synId", h.updateSynonym);
@@ -232,6 +347,11 @@ export function registerOwnerAnsweringRoutes(router: Router): void {
   router.post("/clients/:id/synonyms/:synId/approve", h.synonymStatus("approved"));
   router.post("/clients/:id/synonyms/:synId/reject", h.synonymStatus("rejected"));
   router.post("/clients/:id/synonyms/:synId/disable", h.synonymStatus("disabled"));
+  router.get("/clients/:id/golden-set", h.goldenCatalog); // Phase 6
+  router.post("/clients/:id/golden-set/run", h.goldenRun);
+  router.get("/clients/:id/golden-set/runs", h.goldenRuns);
+  router.get("/clients/:id/golden-set/runs/:runId", h.goldenRunGet);
+  router.post("/clients/:id/golden-set/fix-suggestions/apply", h.goldenApplyFixes);
 }
 
 /** Public thumbs feedback — mount under /api/chat behind publicClientGuard. */

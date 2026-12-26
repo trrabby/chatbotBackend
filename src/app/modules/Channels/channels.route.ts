@@ -12,6 +12,9 @@
  *   GET|POST /api/channels/facebook/webhook    Meta webhook (per-client by entry.id)
  *   GET|POST /api/channels/whatsapp/webhook    Meta webhook (per-client by phone_number_id)
  *   POST /api/channels/whatsapp/send           {clientKey,to,type,text|template} (auth, 24h guard)
+ *   GET|PUT /api/channels/facebook/moderation/settings  per-client rules (auth)
+ *   GET  /api/channels/facebook/moderation/queue?status=  flagged comments (auth)
+ *   POST /api/channels/facebook/moderation/queue/:id/approve|hide|delete|restore (auth, staff+)
  *
  * Auth = x-admin-key == server service key CHATBOT_ADMIN_KEY (server-to-server) or Bearer portal
  * session (bound to its client). Webhooks are public but HMAC-verified;
@@ -24,6 +27,7 @@ import { boundChannelClientKey, requireChannelAuth } from "./auth";
 import { ChannelsService } from "./channels.service";
 import { claimWebhookEvent, markWebhookEvent, webhookEventIdFor } from "../Platform/platform.v7";
 import { normaliseChannel } from "./store";
+import { decideModeration, getModerationSettings, listModerationQueue, saveModerationSettings } from "./moderation";
 
 const router = Router();
 
@@ -121,6 +125,47 @@ router.post("/facebook/manual-token", wrap(async (req, res) => {
   });
   res.json({ success: true, data });
 }));
+
+/* ── Phase 5 FB comment moderation (row 89) ─────────────────────────── */
+const moderationActor = (req: Request, res: Response) => {
+  const auth = (req as any).channelAuth;
+  if (auth?.via === "portal" && auth.role === "viewer") {
+    res.status(403).json({ success: false, code: "FORBIDDEN", message: "Viewers cannot change moderation rules or decide flagged comments. Ask a staff or owner user." });
+    return null;
+  }
+  return { actorType: (auth?.via === "portal" ? "portal" : "owner") as "portal" | "owner",
+    actorId: auth?.via === "portal" ? String(auth.clientKey || "portal") : "owner" };
+};
+router.get("/facebook/moderation/settings", wrap(async (req, res) => {
+  const auth = await requireChannelAuth(req, res); if (!auth) return;
+  const clientKey = boundChannelClientKey(req, res, req.query.clientKey); if (!clientKey) return;
+  res.json({ success: true, data: await getModerationSettings(clientKey) });
+}));
+const saveModeration = wrap(async (req, res) => {
+  const auth = await requireChannelAuth(req, res); if (!auth) return;
+  const actor = moderationActor(req, res); if (!actor) return;
+  const clientKey = boundChannelClientKey(req, res, req.body?.clientKey ?? req.query.clientKey); if (!clientKey) return;
+  res.json({ success: true, data: await saveModerationSettings(clientKey, req.body || {}, actor) });
+});
+router.put("/facebook/moderation/settings", saveModeration);
+router.patch("/facebook/moderation/settings", saveModeration);
+router.post("/facebook/moderation/settings", saveModeration);
+router.get("/facebook/moderation/queue", wrap(async (req, res) => {
+  const auth = await requireChannelAuth(req, res); if (!auth) return;
+  const clientKey = boundChannelClientKey(req, res, req.query.clientKey); if (!clientKey) return;
+  const items = await listModerationQueue(clientKey,
+    req.query.status ? String(req.query.status) : undefined,
+    Number(req.query.limit || 100) || 100);
+  res.json({ success: true, data: { items, pending: items.filter((i) => i.status === "pending").length } });
+}));
+for (const decision of ["approve", "hide", "delete", "restore"] as const) {
+  router.post(`/facebook/moderation/queue/:id/${decision}`, wrap(async (req, res) => {
+    const auth = await requireChannelAuth(req, res); if (!auth) return;
+    const actor = moderationActor(req, res); if (!actor) return;
+    const clientKey = boundChannelClientKey(req, res, req.body?.clientKey ?? req.query.clientKey); if (!clientKey) return;
+    res.json({ success: true, data: await decideModeration(clientKey, String(req.params.id), decision, actor) });
+  }));
+}
 
 const webhookVerify = (kind: "facebook" | "whatsapp") => (req: Request, res: Response) => {
   const r = kind === "facebook"

@@ -62,7 +62,9 @@ const env = (key: string): string | undefined =>
   typeof process !== "undefined" ? (process.env as Record<string, string | undefined>)[key] : undefined;
 
 export function ChatbotWidget(props: ChatbotWidgetProps) {
-  const apiUrl = (props.apiUrl || env("NEXT_PUBLIC_CHATBOT_API_URL") || "").replace(/\/+$/, "");
+  const rawApi = (props.apiUrl || env("NEXT_PUBLIC_CHATBOT_API_URL") || "").replace(/\/+$/, "");
+  const apiUrl = /^https?:\/\/[^/]+$/i.test(rawApi) ? `${rawApi}/api` : rawApi; // bare origin -> /api
+  const show = props.show !== false;
   const live: ChatbotWidgetProps = {
     ...props,
     apiUrl,
@@ -73,7 +75,9 @@ export function ChatbotWidget(props: ChatbotWidgetProps) {
   const { onLoad, onError } = props;
 
   useEffect(() => {
-    if (!apiUrl || liveRef.current.show === false) return;
+    // Phase 7: show is a mount dependency — false loads/mounts nothing,
+    // toggling back to true mounts (previously it never appeared).
+    if (!apiUrl || !show) return;
     let cancelled = false;
     loadScript(`${apiUrl.replace(/\/api$/, "")}/embed/widget.js`)
       .then(() => {
@@ -87,12 +91,12 @@ export function ChatbotWidget(props: ChatbotWidgetProps) {
       (window as unknown as { ChatbotWidget?: ChatbotWidgetGlobal }).ChatbotWidget?.unmount();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiUrl]);
+  }, [apiUrl, show]);
 
   const liveJson = JSON.stringify({ ...live, onLoad: undefined, onError: undefined });
   useEffect(() => {
-    (window as unknown as { ChatbotWidget?: ChatbotWidgetGlobal }).ChatbotWidget?.update?.(liveRef.current);
-  }, [liveJson]);
+    if (show) (window as unknown as { ChatbotWidget?: ChatbotWidgetGlobal }).ChatbotWidget?.update?.(liveRef.current);
+  }, [liveJson, show]);
 
   return null;
 }

@@ -13,6 +13,7 @@ export const ImageSearchController = {
       buffer: file.buffer, originalName: file.originalname, mime: realMime,
       sessionId: req.body?.sessionId ? String(req.body.sessionId) : undefined,
       caption: req.body?.caption ? String(req.body.caption) : req.body?.text ? String(req.body.text) : undefined,
+      language: req.body?.language === "bn" || req.body?.language === "en" ? req.body.language : undefined,
     });
     res.json({ success: true, data });
   },

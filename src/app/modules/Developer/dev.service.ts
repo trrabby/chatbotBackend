@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../../../shared/prisma";
+import { buildInstallSnippet, installSnippetString } from "../../../shared/install-snippet";
 import { config } from "../../../config";
 import { SettingsService } from "../Settings/settings.service";
 import {
@@ -36,6 +37,7 @@ import { createInvite, createPortalUserWithPreset, isEmail, isUsername, normalis
 import { platformDefaults, updateSettingsRegistry } from "../Settings/settings.registry";
 import { PRESET_LINES_KEY, defaultPresetLines, validatePresetLines } from "../Presets/preset-lines";
 import { audit } from "../Platform/platform.audit";
+import { startupSecurityWarnings } from "../../../shared/durable-state";
 import { classifySettingsClient } from "../Settings/settings.connection";
 import {
   FeatureValue,
@@ -61,7 +63,7 @@ export const modeOfCommander = (c: string): ClientMode =>
 export const commanderOfMode = (m: string): string | null =>
   m === "insider" || m === "embedded" ? "embedded"
   : m === "outsider" || m === "standalone" || m === "webcraft-standalone" ? "webcraft-standalone"
-  : m === "admin-only" ? "admin-only" : null;
+  : m === "admin-only" || m === "legacy" ? "admin-only" : null;
 export const generateClientSecret = (): string => `cs_${randomBytes(24).toString("base64url")}`;
 const DOMAIN_RE = /^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/;
 export const validateDomain = (raw: unknown): string => {
@@ -108,6 +110,9 @@ export interface ClientView {
   notes: string;
   widget: { version: string; seenAt: string; outdated: boolean } | null;
   stats: { sessions: number };
+  /** Phase 8 list only: this month's usage vs cap (dashboard cap-risk). */
+  usage?: { messagesThisMonth: number; monthlyMessageCap: number | null };
+  messagesThisMonth?: number;
   createdAt?: string;
   /** V5.4: what the licence ACTUALLY resolves to right now (store-parity rules) and where it came from. */
   license: {
@@ -373,25 +378,155 @@ const licenceKeyOf = (b: any): string =>
   String(b.licenceKey || b.licenseKey || b.webcraftLicenceKey || b.parentLicenceKey || "").trim();
 
 export const DevService = {
-  async listClients(): Promise<ClientView[]> {
-    const rows = await prisma.clientConfig
-      .findMany({ orderBy: { createdAt: "desc" }, take: 500 })
-      .catch(() => [] as any[]);
-    const counts = new Map<string, number>();
-    try {
-      for (const g of await prisma.chatSession.groupBy({
-        by: ["clientKey"],
-        _count: { _all: true },
-      }))
-        counts.set(g.clientKey, (g as any)._count._all);
-    } catch {
-      /* no stats */
+  /** Phase 8: server-side pagination + search/filter for the owner client
+   *  list (500+ clients). Canonical frontend params page/pageSize/q/
+   *  status/mode and legacy aliases limit/search are both accepted by the
+   *  controller (canonical wins when both are sent). Session counts are
+   *  grouped ONLY for the page's clientKeys. Default page 1 / limit 100,
+   *  max limit 500. The legacy env client is counted in total and shown
+   *  on page 1 when it matches the filters.
+   *  counts = KPI counts over the FILTERED set (dashboard fetches
+   *  unfiltered, so its KPIs are global): {total, returned, active
+   *  (ACTIVE|TRIAL), insider, outsider, legacy, capRisk (>=80% of cap
+   *  used this month), missingDomain}. Computed from a lightweight
+   *  select of the filtered rows; the page payload stays paginated. */
+  async listClientsPage(q: { page?: number; limit?: number; search?: string; status?: string; mode?: string; businessType?: string } = {}):
+    Promise<{ items: ClientView[]; page: number; limit: number; total: number; totalPages: number; hasMore: boolean;
+      counts: { total: number; returned: number; active: number; insider: number; outsider: number; legacy: number; capRisk: number; missingDomain: number } }> {
+    const limit = Math.min(500, Math.max(1, Math.floor(q.limit || 100)));
+    const page = Math.max(1, Math.floor(q.page || 1));
+    const search = String(q.search || "").trim().slice(0, 100);
+    const status = String(q.status || "").trim().toUpperCase();
+    const where: Record<string, unknown> = {};
+    if (search) {
+      const or: Record<string, unknown>[] = ["shopName", "clientKey", "businessType", "shopApiBaseUrl"]
+        .map((f) => ({ [f]: { contains: search, mode: "insensitive" } }));
+      // Domain substring: allowedDomains is JSONB — parameterised ILIKE on
+      // its text form (never config: that holds secret hashes). Mocked /
+      // non-Postgres delegates fall back to exact array_contains.
+      let domainKeys: string[] | null = null;
+      try {
+        const raw = (prisma as any).$queryRawUnsafe;
+        // DATABASE_URL guard: mocked unit suites replace delegates but the
+        // raw client would still try a real connection; production always
+        // has DATABASE_URL set (dotenv), so live behaviour is unchanged.
+        if (process.env.DATABASE_URL && typeof raw === "function") {
+          const pat = "%" + search.replace(/[!%_]/g, (c) => "!" + c) + "%";
+          const found = await raw.call(prisma,
+            'SELECT "clientKey" FROM "client_configs" WHERE "allowedDomains"::text ILIKE $1 ESCAPE \'!\' LIMIT 1000', pat);
+          if (Array.isArray(found)) domainKeys = found.map((r: any) => String(r.clientKey)).filter(Boolean);
+        }
+      } catch { domainKeys = null; }
+      if (domainKeys?.length) or.push({ clientKey: { in: domainKeys } });
+      else if (!domainKeys) or.push({ allowedDomains: { array_contains: search.toLowerCase() } });
+      // Owner/portal email (and username) search -> that client's key.
+      try {
+        const pu = (prisma as any).portalUser;
+        if (process.env.DATABASE_URL && pu?.findMany) {
+          const users = await pu.findMany({
+            where: { OR: [{ email: { contains: search, mode: "insensitive" } },
+              { username: { contains: search, mode: "insensitive" } }] },
+            select: { clientKey: true }, take: 1000,
+          }).catch(() => []);
+          const keys = [...new Set((users || []).map((u: any) => String(u.clientKey)).filter(Boolean))];
+          if (keys.length) or.push({ clientKey: { in: keys } });
+        }
+      } catch { /* email search is best-effort */ }
+      where.OR = or;
     }
-    const items = rows.map((r: any) => viewOf(r, counts.get(r.clientKey) || 0));
-    const env = envClientView(counts.get(config.clientKey) || 0);
-    if (env && !items.some((i) => i.clientKey === env.clientKey))
-      items.unshift(env);
-    return items;
+    if (status && status !== "ALL") where.licenseStatus = status;
+    if (q.businessType) where.businessType = String(q.businessType);
+    const mode = String(q.mode || "").trim().toLowerCase();
+    const commander = mode && mode !== "all" ? (commanderOfMode(mode) || "") : "";
+    if (commander) where.licenceCommander = commander;
+    const envMatches = !!config.clientKey
+      && (!search || config.clientKey.toLowerCase().includes(search.toLowerCase()) || "legacy single-shop client (from .env)".includes(search.toLowerCase()))
+      && (!status || status === "ALL" || (process.env.LICENSE_STATUS || "ACTIVE").toUpperCase() === status)
+      && (!commander || commander === "admin-only") && !q.businessType;
+    const take = page === 1 && envMatches ? Math.max(0, limit - 1) : limit;
+    // Env client occupies one slot on page 1, so later pages shift by one
+    // (otherwise the DB row at index limit-1 would never be shown).
+    const skip = Math.max(0, (page - 1) * limit - (envMatches && page > 1 ? 1 : 0));
+    const [rows, dbTotal, light] = await Promise.all([
+      prisma.clientConfig.findMany({
+        where: where as any, orderBy: { createdAt: "desc" },
+        skip, take,
+      }).catch(() => [] as any[]),
+      (prisma.clientConfig as any).count({ where }).catch(() => null),
+      prisma.clientConfig.findMany({
+        where: where as any,
+        select: { clientKey: true, licenseStatus: true, licenceCommander: true, allowedDomains: true, config: true, features: true },
+      } as any).catch(() => null),
+    ]);
+    const keys = [...rows.map((r: any) => String(r.clientKey)), ...(envMatches && page === 1 ? [config.clientKey] : [])];
+    const sessionCounts = new Map<string, number>();
+    if (keys.length) {
+      try {
+        for (const g of await prisma.chatSession.groupBy({
+          by: ["clientKey"], where: { clientKey: { in: keys } }, _count: { _all: true },
+        })) sessionCounts.set(g.clientKey, (g as any)._count._all);
+      } catch { /* no stats */ }
+    }
+    // This month's usage (rollup channel=all) for cap-risk + page usage.
+    const lightRows: any[] = Array.isArray(light) ? light : rows;
+    const capOfRow = (r: any): number | null => {
+      const v = (r?.features || {})[MESSAGE_CAP_KEY];
+      const n = Number(v);
+      return v === null || v === undefined || !Number.isFinite(n) || n <= 0 ? null : n;
+    };
+    const cappedKeys = lightRows.filter((r) => capOfRow(r) !== null).map((r) => String(r.clientKey));
+    const usageKeys = [...new Set([...keys, ...cappedKeys])];
+    const usedByKey = new Map<string, number>();
+    if (usageKeys.length && process.env.DATABASE_URL) {
+      try {
+        const now = new Date();
+        const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+        const groups = await (prisma as any).usageMonthly.groupBy({
+          by: ["clientKey"], where: { clientKey: { in: usageKeys }, month, channel: "all" },
+          _sum: { messages: true },
+        });
+        for (const g of groups || []) usedByKey.set(String(g.clientKey), Number(g._sum?.messages) || 0);
+      } catch { /* usage rollup unavailable: capRisk stays 0, never guessed */ }
+    }
+    const items = rows.map((r: any) => {
+      const v = viewOf(r, sessionCounts.get(r.clientKey) || 0);
+      const used = usedByKey.get(String(r.clientKey)) || 0;
+      v.usage = { messagesThisMonth: used, monthlyMessageCap: v.monthlyCap };
+      v.messagesThisMonth = used;
+      return v;
+    });
+    if (envMatches && page === 1 && !items.some((i) => i.clientKey === config.clientKey)) {
+      const env = envClientView(sessionCounts.get(config.clientKey) || 0);
+      if (env) {
+        const used = usedByKey.get(config.clientKey) || 0;
+        env.usage = { messagesThisMonth: used, monthlyMessageCap: null };
+        env.messagesThisMonth = used;
+        items.unshift(env);
+      }
+    }
+    const total = (typeof dbTotal === "number" ? dbTotal : lightRows.length) + (envMatches ? 1 : 0);
+    const counts = { total, returned: items.length, active: 0, insider: 0, outsider: 0, legacy: 0, capRisk: 0, missingDomain: 0 };
+    for (const r of lightRows) {
+      const st = String(r.licenseStatus || "").toUpperCase();
+      if (st === "ACTIVE" || st === "TRIAL") counts.active++;
+      const cmd = commanderOf(r);
+      if (cmd === "embedded") counts.insider++;
+      else if (cmd === "admin-only") counts.legacy++;
+      else counts.outsider++;
+      const domains = Array.isArray(r.allowedDomains) ? r.allowedDomains.filter(Boolean) : [];
+      if (!domains.length && !cfgOf(r).domain) counts.missingDomain++;
+      const cap = capOfRow(r);
+      if (cap !== null && (usedByKey.get(String(r.clientKey)) || 0) >= cap * 0.8) counts.capRisk++;
+    }
+    if (envMatches) {
+      const st = (process.env.LICENSE_STATUS || "ACTIVE").toUpperCase();
+      if (st === "ACTIVE" || st === "TRIAL") counts.active++;
+      counts.legacy++; counts.missingDomain++;
+    }
+    return { items, page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)), hasMore: page * limit < total, counts };
+  },
+  async listClients(): Promise<ClientView[]> {
+    return (await this.listClientsPage({ page: 1, limit: 500 })).items;
   },
   /**
    * Owner wizard create (locked): {name, businessType?, mode insider|outsider,
@@ -725,6 +860,7 @@ export const DevService = {
         ),
       },
       productIndex: index,
+      securityWarnings: startupSecurityWarnings(),
     };
   },
 };
@@ -761,11 +897,19 @@ export async function noteWidgetVersion(
     /* best-effort */
   }
 }
+// Phase 4 row 6: canonical snippet (data-chatbot-key + data-api-url) —
+// single generator in shared/install-snippet, same as the portal.
 export const installSnippet = (clientKey: string, baseUrl: string): string =>
-  `<script src="${baseUrl}/embed/widget.js" data-client-key="${clientKey}" async></script>`;
-export const embedSnippets = (clientKey: string, baseUrl: string) => ({
-  env: `NEXT_PUBLIC_CHATBOT_KEY=${clientKey}`,
-  component: `<ChatbotEmbed clientKey="${clientKey}" apiUrl="${baseUrl}/api" />`,
-  script: `${baseUrl}/embed/widget.js`,
-  installSnippet: installSnippet(clientKey, baseUrl),
-});
+  installSnippetString(clientKey, baseUrl);
+export const embedSnippets = (clientKey: string, baseUrl: string) => {
+  const install = buildInstallSnippet(clientKey, baseUrl);
+  return {
+    env: install.env,
+    component: install.react,
+    script: `${String(baseUrl).replace(/\/+$/, "")}/embed/widget.js`,
+    installSnippet: install.snippet,
+    snippet: install.snippet,
+    clientId: install.clientId,
+    apiUrl: install.apiUrl,
+  };
+};

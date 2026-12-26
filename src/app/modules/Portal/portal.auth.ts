@@ -19,6 +19,7 @@ import { NextFunction, Request, Response } from "express";
 import { prisma } from "../../../shared/prisma";
 import { hashPassword, verifyPassword } from "../Developer/dev.auth";
 import { audit, ipOf } from "../Platform/platform.audit";
+import { loginLockedForDurable, noteLoginFailureDurable, noteLoginSuccessDurable } from "../../../shared/durable-state";
 import { messageBnFor } from "../../../shared/errors";
 import { config } from "../../../config";
 import { notifyInviteEmail } from "../Email/email.service";
@@ -130,30 +131,38 @@ export class PortalError extends Error {
 
 const loginAttempts = new Map<string, { n: number; first: number; lockedUntil: number }>();
 export const __resetPortalLoginGuard = (): void => loginAttempts.clear();
+// Phase 8: lockout is durable (rate_limit_buckets, scope portal-login) so
+// it survives restart and is shared across instances; the map above is the
+// DB-down fallback mirror.
+const PORTAL_MAX_FAILS = 10, PORTAL_WINDOW_MS = 15 * 60_000;
 export async function portalLogin(emailRaw: string, password: string, req?: Request, clientKeyHint?: string) {
   const identifier = String(emailRaw || "").trim().toLowerCase();
   const email = identifier;
   const guardKey = `${email}|${req ? ipOf(req) : ""}`;
   const attempt = loginAttempts.get(guardKey);
-  if (attempt && attempt.lockedUntil > Date.now())
-    throw new PortalError(429, `Too many sign-in attempts. Try again in ${Math.ceil((attempt.lockedUntil - Date.now()) / 60000)} minute(s).`);
+  const lockedSec = Math.max(
+    attempt && attempt.lockedUntil > Date.now() ? Math.ceil((attempt.lockedUntil - Date.now()) / 1000) : 0,
+    await loginLockedForDurable("portal-login", guardKey, PORTAL_MAX_FAILS).catch(() => 0));
+  if (lockedSec > 0)
+    throw new PortalError(429, `Too many sign-in attempts. Try again in ${Math.ceil(lockedSec / 60)} minute(s).`);
   if ((!isEmail(identifier) && !isUsername(identifier)) || !password)
     throw new PortalError(400, "Email and password are required (a username works instead of email).", "PORTAL_IDENTITY_REQUIRED");
   const rows = isEmail(identifier)
     ? await db.portalUser.findMany({ where: { email: identifier } }).catch(() => [])
     : await db.portalUser.findMany({ where: { username: identifier } }).catch(() => []);
   const matches = (rows || []).filter((u: any) => u.status === "active" && u.passwordHash && verifyPassword(String(password), u.passwordHash));
-  const fail = () => {
+  const fail = async (): Promise<never> => {
     const now = Date.now();
-    const a = !attempt || now - attempt.first > 15 * 60_000 ? { n: 0, first: now, lockedUntil: 0 } : attempt;
-    a.n++; if (a.n >= 10) a.lockedUntil = now + 15 * 60_000;
+    const a = !attempt || now - attempt.first > PORTAL_WINDOW_MS ? { n: 0, first: now, lockedUntil: 0 } : attempt;
+    a.n++; if (a.n >= PORTAL_MAX_FAILS) a.lockedUntil = now + PORTAL_WINDOW_MS;
     loginAttempts.set(guardKey, a);
+    await noteLoginFailureDurable("portal-login", guardKey, PORTAL_MAX_FAILS, PORTAL_WINDOW_MS).catch(() => undefined);
     throw new PortalError(401, "Wrong email/username or password. If you were invited but have not set a password yet, open your invite link first.", "INVALID_CREDENTIALS");
   };
-  if (!matches.length) fail();
+  if (!matches.length) await fail();
   let user = clientKeyHint ? matches.find((u: any) => String(u.clientKey) === String(clientKeyHint)) : matches.length === 1 ? matches[0] : null;
   if (!user) {
-    if (clientKeyHint) fail();
+    if (clientKeyHint) await fail();
     // Same email+password under several clients: password already verified,
     // so naming those clients leaks nothing new. No session yet.
     const keys = matches.map((u: any) => String(u.clientKey));
@@ -162,6 +171,7 @@ export async function portalLogin(emailRaw: string, password: string, req?: Requ
     return { needsClientChoice: true, choices: matches.map((u: any) => ({ clientKey: String(u.clientKey), shopName: nameOf(String(u.clientKey)), role: u.role })) } as any;
   }
   loginAttempts.delete(guardKey);
+  await noteLoginSuccessDurable("portal-login", guardKey).catch(() => undefined);
   await db.portalUser.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } }).catch(() => undefined);
   const session = await createPortalSession(user);
   void audit({ clientKey: String(user.clientKey), actorType: "portal", actorId: String(user.id), action: "portal.login", ip: req ? ipOf(req) : null });

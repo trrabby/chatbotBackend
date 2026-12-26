@@ -182,15 +182,15 @@ export function extractUploadText(filename: string, buf: Buffer): ExtractResult 
     return { text: cleanText(buf.toString("utf8")), format: ext };
   if (ext === "docx") {
     const xml = unzipEntry(buf, "word/document.xml");
-    if (!xml) throw new KbError(422, "Could not read this .docx file. Please export it as .txt/.md and upload again.");
+    if (!xml) throw new KbError(422, "Could not read this .docx file. Please export it as .txt/.md and upload again.", "DOCUMENT_NO_TEXT");
     return { text: xmlToText(xml.toString("utf8")), format: "docx", partial: "Text extracted from document.xml; tables/images are not included." };
   }
   if (ext === "pdf") {
     const text = pdfToText(buf);
-    if (!text) throw new KbError(422, "No extractable text in this PDF (it may be scanned images). Please upload a text PDF, .docx, .txt or .md.");
+    if (!text) throw new KbError(422, "No extractable text in this PDF (it may be scanned images). Please upload a text PDF, .docx, .txt or .md.", "DOCUMENT_NO_TEXT");
     return { text, format: "pdf", partial: "Best-effort text extraction without OCR; layout/tables may be imperfect." };
   }
-  throw new KbError(400, `Unsupported file type ".${ext}". Upload .txt, .md, .pdf or .docx.`);
+  throw new KbError(400, `Unsupported file type ".${ext}". Upload .txt, .md, .csv, .json, .pdf or .docx.`, "DOCUMENT_TYPE_UNSUPPORTED");
 }
 
 /* ── entry CRUD + indexing ──────────────────────────────────────────────── */
@@ -336,6 +336,9 @@ export const KnowledgeBaseService = {
         clientKey, language: "auto", visibility: "public", status: "draft", sourceType: "manual",
         ...data, metadata: { ...((data.metadata as any) || {}), ...(data.category ? { category: data.category } : {}), conversionStatus: "queued" },
         contentHash: contentHashOf(data.body || ""), createdBy: createdBy || null,
+        // Phase 4: normalise metadata.sourceId into the column so source
+        // entry/chunk counts are exact queries, not metadata scans.
+        sourceId: (data.metadata as any)?.sourceId ? String((data.metadata as any).sourceId) : null,
         publishedAt: data.status === "published" ? new Date() : null,
       },
     });
@@ -366,6 +369,7 @@ export const KnowledgeBaseService = {
       data.metadata = { ...prevMeta, ...((data.metadata as any) || {}), ownerEdited: true };
     }
     if (data.body !== undefined) data.contentHash = contentHashOf(data.body);
+    if ((data.metadata as any)?.sourceId) data.sourceId = String((data.metadata as any).sourceId);
     if (data.status === "published" && row.status !== "published") data.publishedAt = new Date();
     let next = await db.knowledgeEntry.update({ where: { id: row.id }, data });
     if (data.body === undefined && data.title === undefined) {
@@ -394,21 +398,41 @@ export const KnowledgeBaseService = {
   },
   async stats(clientKey: string) {
     try {
-      const [entries, published, chunks] = await Promise.all([
+      const group = async (by: string) => {
+        const rows = await db.knowledgeEntry.groupBy({ by: [by], where: { clientKey }, _count: { _all: true } }).catch(() => []);
+        return Object.fromEntries(rows.map((r: any) => [String(r[by] || "manual"), r._count._all]));
+      };
+      const [entries, published, chunks, bySource, byStatus] = await Promise.all([
         db.knowledgeEntry.count({ where: { clientKey } }),
         db.knowledgeEntry.count({ where: { clientKey, status: "published" } }),
         db.knowledgeChunk.count({ where: { clientKey } }),
+        group("sourceType"), group("status"),
       ]);
+      // Conversion/route breakdowns live in metadata; derive from a bounded
+      // sample but never present them as totals (entries/chunks above are exact).
       const rows = await db.knowledgeEntry.findMany({ where: { clientKey }, take: 1000, include: { _count: { select: { chunks: true } } } }).catch(() => []);
-      const bySource: Record<string, number> = {}; const byStatus: Record<string, number> = {}; const byConversion: Record<string, number> = {}; const byRouteType: Record<string, number> = {};
+      const byConversion: Record<string, number> = {}; const byRouteType: Record<string, number> = {};
       for (const r of rows) {
-        bySource[r.sourceType || "manual"] = (bySource[r.sourceType || "manual"] || 0) + 1;
-        byStatus[r.status] = (byStatus[r.status] || 0) + 1;
         const cs = deriveConversionStatus(r); byConversion[cs] = (byConversion[cs] || 0) + 1;
         const rt = r.metadata?.routeType; if (rt) byRouteType[rt] = (byRouteType[rt] || 0) + 1;
       }
       return { entries, published, draft: byStatus.draft || 0, chunks, embeddingId: KB_EMBEDDING_ID, bySource, byStatus, byConversion, byRouteType };
     } catch { return { entries: 0, published: 0, draft: 0, chunks: 0, embeddingId: KB_EMBEDDING_ID, bySource: {}, byStatus: {}, byConversion: {}, byRouteType: {} }; }
+  },
+  /** Phase 4 row 53: paginated list with backend total (correct >500). */
+  async listPaged(clientKey: string, q: { page?: number; pageSize?: number; status?: string; search?: string; sourceType?: string } = {}) {
+    const page = Math.max(1, Math.floor(Number(q.page) || 1));
+    const pageSize = Math.min(100, Math.max(1, Math.floor(Number(q.pageSize) || 20)));
+    const where: any = { clientKey, deletedAt: null };
+    if (q.status && STATUSES.includes(q.status)) where.status = q.status;
+    if (q.sourceType) where.sourceType = String(q.sourceType).slice(0, 40);
+    if (q.search) where.OR = [{ title: { contains: q.search, mode: "insensitive" } }, { body: { contains: q.search, mode: "insensitive" } }];
+    const [total, rows] = await Promise.all([
+      db.knowledgeEntry.count({ where }),
+      db.knowledgeEntry.findMany({ where, orderBy: { updatedAt: "desc" }, skip: (page - 1) * pageSize, take: pageSize,
+        include: { _count: { select: { chunks: true } } } }),
+    ]);
+    return { items: rows.map((r: any) => entryView(r)), total, page, pageSize };
   },
 };
 

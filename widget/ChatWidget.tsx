@@ -148,10 +148,18 @@ interface Msg { role: "user" | "assistant"; text: string; products?: ChatProduct
 
 /** Keep equal to CURRENT_WIDGET_VERSION in src/app/modules/Developer/widget.version.ts (a test asserts it). The widget reports
  *  this to the chatbot so the developer console can show which build every shop is really running. */
-export const WIDGET_VERSION = "6.3.0";
+export const WIDGET_VERSION = "6.4.0";
 const API = process.env.NEXT_PUBLIC_CHATBOT_API_URL || "http://localhost:5200/api";
 const CLIENT_KEY = process.env.NEXT_PUBLIC_CHATBOT_KEY || "";
 const ACTIONS_PREVIEW = 3; // actions shown before the "More" button
+/** Phase 7: one language normaliser for props/script attrs/server config —
+ *  "bn", "bn-BD", "bangla" -> bn; "en", "en-US" -> en; anything else = auto. */
+export const normaliseWidgetLanguage = (v: unknown): "" | "en" | "bn" => {
+  const t = String(v || "").trim().toLowerCase();
+  if (t.startsWith("bn") || t === "bangla" || t === "বাংলা") return "bn";
+  if (t.startsWith("en") || t === "english") return "en";
+  return "";
+};
 
 /**
  * V4.5: built-in suggestion chips and menu items send a structured ROUTE
@@ -312,7 +320,8 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   const [serverCfg, setServerCfg] = useState<{ title?: string; greeting?: string; primaryColor?: string; defaultLanguage?: string }>({});
   const effTitle = title || serverCfg.title || "Chat with us";
   const effColor = primaryColor || serverCfg.primaryColor || "#111827";
-  const effLang = (defaultLanguage || serverCfg.defaultLanguage || "") as "" | "en" | "bn";
+  const propLang = normaliseWidgetLanguage(defaultLanguage);
+  const effLang = propLang || normaliseWidgetLanguage(serverCfg.defaultLanguage);
   const effGreeting = greeting || serverCfg.greeting || (effLang === "bn" ? "হ্যালো! পণ্য, শিপিং, ট্র্যাকিং বা কোনো পণ্য কী কাজে লাগে — আমাকে জিজ্ঞেস করুন।" : "Hi! Ask me about products, shipping, tracking, or what a product is good for.");
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [quick, setQuick] = useState<string[]>([]);
@@ -355,6 +364,10 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   // browser, never uploaded or stored by the chatbot service. The button is
   // hidden entirely when the browser does not support it.
   const [voiceLang, setVoiceLang] = useState<"bn-BD" | "en-US">(effLang === "bn" ? "bn-BD" : "en-US");
+  const voiceLangTouched = useRef(false);
+  // Phase 7: server-config language arrives after first render — follow it
+  // for voice input until the visitor toggles the badge themselves.
+  useEffect(() => { if (!voiceLangTouched.current && effLang) setVoiceLang(effLang === "bn" ? "bn-BD" : "en-US"); }, [effLang]);
   const [listening, setListening] = useState(false);
   const voiceSupported = typeof window !== "undefined" && !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -372,7 +385,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${apiUrl}/license/public-config?clientKey=${encodeURIComponent(clientKey)}${effLang ? `&lang=${effLang}` : ""}&wv=${WIDGET_VERSION}`)
+    fetch(`${apiUrl}/license/public-config?clientKey=${encodeURIComponent(clientKey)}${propLang ? `&lang=${propLang}` : ""}&wv=${WIDGET_VERSION}`)
       .then((r) => r.json())
       .then((j) => { if (!cancelled) { setEnabled(!!j?.data?.enabled); setLicenceState(j?.data?.licenceState || null); setImageEnabled(!!j?.data?.imageSearchEnabled); setStockAlertsEnabled(!!j?.data?.stockAlertsEnabled); setShoppingEnabled(!!j?.data?.shoppingEnabled); setMenuItems(Array.isArray(j?.data?.menu) ? j.data.menu : []); setQuick(j?.data?.quickReplies || []);
         setPresetLines(Array.isArray(j?.data?.presetLines) ? j.data.presetLines.filter((l: any) => l && l.enabled !== false) : []);
@@ -380,13 +393,39 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
         setServerCfg({ title: j?.data?.title, greeting: j?.data?.greeting, primaryColor: j?.data?.primaryColor, defaultLanguage: j?.data?.defaultLanguage }); } })
       .catch(() => { if (!cancelled) setEnabled(false); }); // fail closed, like the shop's license gates
     return () => { cancelled = true; };
-  }, [apiUrl, clientKey]);
+  }, [apiUrl, clientKey, propLang]);
 
   // V5.5 §18: Galada default Bengali font (Hind Siliguri fallback)
   useEffect(() => { try { if (!document.querySelector('link[data-chatbot-galada]')) { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Galada&family=Hind+Siliguri:wght@400;600&display=swap'; l.setAttribute('data-chatbot-galada','1'); document.head.appendChild(l); } } catch { /* font is progressive enhancement */ } }, []);
   // V3.2: the greeting is the first message — set it once config is known
   // (prop, or the service's resolved settings) and the chat is still empty.
   useEffect(() => { setMsgs((prev) => (prev.length ? prev : [{ role: "assistant", text: effGreeting }])); }, [effGreeting]);
+
+  // Phase 7 history parity: a returning visitor (same browser, stored
+  // sessionId) sees their earlier conversation again — text, cards and
+  // quotes — from GET /chat/history, instead of a bare greeting. Only
+  // restores while the panel is untouched, so it can never overwrite a
+  // message the visitor just sent.
+  const interactedRef = useRef(false);
+  useEffect(() => {
+    if (!sessionId || interactedRef.current) return;
+    let cancelled = false;
+    fetch(`${apiUrl}/chat/history?sessionId=${encodeURIComponent(sessionId)}`, { headers: { "x-chatbot-client-key": clientKey } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        const rows = Array.isArray(j?.data?.messages) ? j.data.messages : [];
+        if (cancelled || interactedRef.current || !rows.length) return;
+        setMsgs((prev) => (prev.length > 1 ? prev : rows.map((m: any) => ({
+          role: m.role === "user" ? "user" : "assistant",
+          text: String(m.content || m.text || ""),
+          cards: safeCards(m.cards),
+          quote: m.quote && typeof m.quote.content === "string" ? m.quote : undefined,
+        }))));
+      })
+      .catch(() => { /* history is progressive enhancement; greeting stays */ });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apiUrl, clientKey]);
 
   useEffect(() => { bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }); }, [msgs, open, vp.h]);
 
@@ -418,6 +457,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
 
   async function send(message: string, chipAction?: ChipAction, presetId?: string) {
     const m = message.trim(); if (!m || busy) return;
+    interactedRef.current = true;
     // V5.2: a pending quote rides with THIS send (and is then cleared);
     // the sent bubble renders it, the server feeds it to the AI.
     const quote = replyTo ? { role: replyTo.role, content: replyTo.content.slice(0, 300) } : undefined;
@@ -433,7 +473,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       const res = await fetch(`${apiUrl}/chat/stream`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-chatbot-client-key": clientKey },
-        body: JSON.stringify({ message: m, sessionId, shopJwt: shopJwt(), ...actionField, ...quoteField }),
+        body: JSON.stringify({ message: m, sessionId, shopJwt: shopJwt(), ...(effLang ? { language: effLang } : {}), ...actionField, ...quoteField }),
       });
       if (!res.ok || !res.body) throw new Error("stream failed");
       const reader = res.body.getReader(); const decoder = new TextDecoder(); let buffer = "";
@@ -450,7 +490,12 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
             patchLast((msg) => ({ ...msg, products: data.products, recommendations: data.recommendations, sources: data.sources, cards: safeCards(data.cards), hasMore: !!data.hasMore, actions: Array.isArray(data.actions) ? data.actions : msg.actions })); }
           if (event === "token") patchLast((msg) => ({ ...msg, text: msg.text + data.text }));
           // V4.8: the final event carries the COMPLETE reply — reconcile so a streamed text can never end up truncated or garbled.
-          if (event === "done" && typeof data.reply === "string") patchLast((msg) => ({ ...msg, text: data.reply, cards: Array.isArray(data.cards) && data.cards.length ? safeCards(data.cards) : msg.cards }));
+          if (event === "done" && typeof data.reply === "string") patchLast((msg) => ({ ...msg, text: data.reply,
+            cards: Array.isArray(data.cards) && data.cards.length ? safeCards(data.cards) : msg.cards,
+            products: Array.isArray(data.products) && data.products.length ? data.products : msg.products,
+            recommendations: Array.isArray(data.recommendations) && data.recommendations.length ? data.recommendations : msg.recommendations,
+            sources: Array.isArray(data.sources) && data.sources.length ? data.sources : msg.sources,
+            hasMore: typeof data.hasMore === "boolean" ? data.hasMore : msg.hasMore }));
         }
       }
     } catch {
@@ -459,7 +504,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       try {
         const r = await fetch(`${apiUrl}/chat/message`, { method: "POST",
           headers: { "content-type": "application/json", "x-chatbot-client-key": clientKey },
-          body: JSON.stringify({ message: m, sessionId, shopJwt: shopJwt(), ...actionField, ...quoteField }) });
+          body: JSON.stringify({ message: m, sessionId, shopJwt: shopJwt(), ...(effLang ? { language: effLang } : {}), ...actionField, ...quoteField }) });
         const j = await r.json();
         setSessionId(j?.data?.sessionId);
         if (j?.data?.quickReplies) setQuick(j.data.quickReplies);
@@ -483,13 +528,14 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   // back on every reply so the button survives page after page).
   async function sendAction(action: { type: "add_to_cart" | "apply_coupon" | "product_details" | "see_more"; productId?: string; variantId?: number; quantity?: number; code?: string }, displayText: string) {
     const m = displayText.trim(); if (!m || busy) return;
+    interactedRef.current = true;
     setBusy(true);
     setMsgs((prev) => [...prev, { role: "user", text: m }, { role: "assistant", text: "" }]);
     const patchLast = (fn: (msg: Msg) => Msg) => setMsgs((prev) => { const c = [...prev]; c[c.length - 1] = fn(c[c.length - 1]); return c; });
     try {
       const r = await fetch(`${apiUrl}/chat/message`, { method: "POST",
         headers: { "content-type": "application/json", "x-chatbot-client-key": clientKey },
-        body: JSON.stringify({ message: m, sessionId, shopJwt: shopJwt(), action }) });
+        body: JSON.stringify({ message: m, sessionId, shopJwt: shopJwt(), ...(effLang ? { language: effLang } : {}), action }) });
       const j = await r.json();
       setSessionId(j?.data?.sessionId);
       if (j?.data?.quickReplies) setQuick(j.data.quickReplies);
@@ -530,16 +576,28 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   // V2 picture search: posts the file to /chat/image-search. The file is kept
   // only temporarily by the service (auto-delete, metadata-only in the DB).
   async function sendImage(file: File) {
-    if (busy) return; setBusy(true);
+    if (busy) return; interactedRef.current = true; setBusy(true);
     setMsgs((prev) => [...prev, { role: "user", text: `📷 ${file.name}` }, { role: "assistant", text: "" }]);
     const patchLast = (fn: (msg: Msg) => Msg) => setMsgs((prev) => { const c = [...prev]; c[c.length - 1] = fn(c[c.length - 1]); return c; });
     try {
       const form = new FormData(); form.append("image", file);
       if (sessionId) form.append("sessionId", sessionId);
       if (text.trim()) form.append("caption", text.trim());
+      if (effLang) form.append("language", effLang);
       const r = await fetch(`${apiUrl}/chat/image-search`, { method: "POST", headers: { "x-chatbot-client-key": clientKey }, body: form });
       const j = await r.json();
-      patchLast(() => ({ role: "assistant", text: j?.data?.reply || j?.message || "Sorry, I could not read that picture.", products: j?.data?.products, hasMore: !!j?.data?.hasMore }));
+      // Phase 7 photo parity: a picture reply renders exactly like a text
+      // reply — cards, sources, recommendations, actions, checkout, quick
+      // replies and the session id are all kept, not dropped.
+      if (j?.data?.sessionId) setSessionId(j.data.sessionId);
+      if (j?.data?.quickReplies) setQuick(j.data.quickReplies);
+      if (Array.isArray(j?.data?.actions)) setLastActions(j.data.actions);
+      const errText = !r.ok && j?.message ? (j.fix ? `${j.message} ${j.fix}` : j.message) : null;
+      patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || j?.message || "Sorry, I could not read that picture.",
+        products: j?.data?.products, recommendations: j?.data?.recommendations, sources: j?.data?.sources,
+        cards: safeCards(j?.data?.cards), hasMore: !!j?.data?.hasMore,
+        checkoutUrl: j?.data?.cart?.checkoutUrl,
+        actions: Array.isArray(j?.data?.actions) ? j.data.actions : undefined }));
     } catch { patchLast(() => ({ role: "assistant", text: "Sorry, the picture upload failed. Please try again." })); }
     finally { setBusy(false); }
   }
@@ -772,7 +830,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
               <span style={{ position: "relative", display: "inline-flex", flexShrink: 0 }}>
                 <button style={{ ...s.iconBtn, ...(listening ? { background: effColor, color: "#fff", borderColor: effColor } : {}) }} type="button" aria-label="Voice input" onClick={startVoice} disabled={busy}><IconMic /></button>
                 <button style={s.langBadge} type="button" aria-label="Voice language" title="Voice language: bn-BD / en"
-                  onClick={() => setVoiceLang((l) => (l === "bn-BD" ? "en-US" : "bn-BD"))}>{voiceLang === "bn-BD" ? "বাং" : "EN"}</button>
+                  onClick={() => { voiceLangTouched.current = true; setVoiceLang((l) => (l === "bn-BD" ? "en-US" : "bn-BD")); }}>{voiceLang === "bn-BD" ? "বাং" : "EN"}</button>
               </span>
             ) : null}
             <button style={{ ...s.send, background: effColor }} type="submit" disabled={busy || readOnly} aria-label="Send"><IconSend /></button>

@@ -5,12 +5,13 @@
  *  - NO default credentials. With DEV_USERNAME + (DEV_PASSWORD_HASH | DEV_PASSWORD) unset the login is disabled (503).
  *  - Prefer DEV_PASSWORD_HASH (scrypt, `npm run hash-password`); a plain DEV_PASSWORD still works but is warned about.
  *  - Owner-safe diagnostics name the failure class (username / password / mangled hash) — this is the single operator account, and the brute-force guard still applies.
- *  - Brute force: 5 failures per client IP in 15 minutes → locked for 15 minutes (in memory; resets on restart).
+ *  - Brute force: 5 failures per client IP in 15 minutes → locked for 15 minutes (Phase 8: durable in rate_limit_buckets, shared across instances/restarts; in-memory fallback if the DB is down).
  *  - The session is a stateless HMAC-signed token (default 8 h, DEV_TOKEN_TTL_HOURS), sent as `Authorization: Bearer …`
  *    (or `x-dev-token`). The browser keeps it in sessionStorage only. Only built-in node:crypto is used.
  */
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import type { Request } from "express";
+import { loadRevokedTokenHashes, loginLockedForDurable, noteLoginFailureDurable, noteLoginSuccessDurable, persistRevokedToken } from "../../../shared/durable-state";
 
 /* Env values pasted into Dokploy/compose panels often arrive quoted or
    padded; strip one pair of surrounding quotes and trim. */
@@ -114,6 +115,18 @@ export const noteLoginFailure = (ip: string): void => {
 };
 export const noteLoginSuccess = (ip: string): void => { attempts.delete(ip); };
 export const __resetLoginGuard = (): void => attempts.clear();
+/* Phase 8 durable lockout (scope dev-login): the controller uses these;
+   the sync trio above stays as the in-memory fallback layer. */
+export const loginLockedForAsync = (ip: string): Promise<number> =>
+  loginLockedForDurable("dev-login", ip, MAX_FAILS).then((d) => Math.max(d, loginLockedFor(ip)));
+export const noteLoginFailureAsync = async (ip: string): Promise<void> => {
+  noteLoginFailure(ip);
+  await noteLoginFailureDurable("dev-login", ip, MAX_FAILS, WINDOW).catch(() => undefined);
+};
+export const noteLoginSuccessAsync = async (ip: string): Promise<void> => {
+  noteLoginSuccess(ip);
+  await noteLoginSuccessDurable("dev-login", ip).catch(() => undefined);
+};
 
 /* ── signed session token ──────────────────────────────────────────── */
 const secretKey = (): string => { const e = env(); return e.secret || createHash("sha256").update(`chatbot-dev|${e.user}|${e.hash || e.plain}`).digest("hex"); };
@@ -121,12 +134,27 @@ const b64 = (s: string) => Buffer.from(s).toString("base64url");
 const sign = (body: string) => createHmac("sha256", secretKey()).update(body).digest("base64url");
 const revokedTokenHashes = new Set<string>();
 const tokenHash = (t: string): string => createHash("sha256").update(String(t)).digest("hex");
-/** Owner update: POST /api/dev/logout revokes the presented session token
- *  (in-memory denylist; tokens are short-lived and single-operator). */
-export const revokeDeveloperToken = (token: string): boolean => {
-  if (!token || !verifyDeveloperToken(token)) return false;
+/** Phase 8: refresh the in-memory revocation cache from revoked_tokens.
+ *  Called at server startup and every REVOCATION_CACHE_TTL_MS (30 s), so a
+ *  logout survives restart and propagates between instances within ~30 s.
+ *  Sync verifyDeveloperToken reads the cache (every guard stays sync);
+ *  requireDeveloper additionally checks the DB directly. */
+export const __resetRevokedCache = (): void => revokedTokenHashes.clear(); // restart simulation in tests
+export const refreshRevokedTokens = async (): Promise<boolean> => {
+  const hashes = await loadRevokedTokenHashes().catch(() => null);
+  if (!hashes) return false;
+  revokedTokenHashes.clear();
+  for (const h of hashes) revokedTokenHashes.add(h);
+  return true;
+};
+/** Owner update: POST /api/dev/logout revokes the presented session token.
+ *  Phase 8: persisted (hash only) in revoked_tokens + cached immediately;
+ *  returns whether the durable write landed. */
+export const revokeDeveloperToken = async (token: string): Promise<boolean> => {
+  const claims = token ? verifyDeveloperToken(token) : null;
+  if (!token || !claims) return false;
   revokedTokenHashes.add(tokenHash(token));
-  if (revokedTokenHashes.size > 5000) revokedTokenHashes.clear();
+  await persistRevokedToken(tokenHash(token), claims.sub, claims.exp).catch(() => false);
   return true;
 };
 export const signDeveloperToken = (now = Date.now()): { token: string; expiresAt: number } => {

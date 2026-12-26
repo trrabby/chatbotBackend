@@ -5,6 +5,7 @@ import { LicenseService } from "../License/license.service";
 import { monthlyUsed, noteMessageUsed } from "../License/license.usage";
 import { detectLanguage, txt } from "../Language/language";
 import { sendMessageSchema } from "./chat.validation";
+import { chatHistory } from "./chat.history";
 /** V3.2: chatbot_show=false (shop settings > DB overrides > .env) disables chat. */
 const checkShown = async (res: Response): Promise<boolean> => {
   if (await SettingsService.isShown()) return true;
@@ -26,6 +27,11 @@ const capReply = async (clientKey: string, body: { sessionId?: string; message: 
     reply: txt(lang, "Our assistant has reached its monthly chat limit, so it can't answer right now. Please contact the shop's support team — they will be happy to help.", "আমাদের সহকারী এই মাসের চ্যাট সীমায় পৌঁছে গেছে, তাই এখন উত্তর দিতে পারছে না। অনুগ্রহ করে শপের সাপোর্ট টিমের সাথে যোগাযোগ করুন।") };
 };
 export const ChatController = {
+  // Phase 7: history restore for a returning widget visitor (read-only).
+  history: async (req: Request, res: Response) => {
+    const data = await chatHistory((req as any).clientKey || "", String(req.query.sessionId || ""), Number(req.query.limit || 50));
+    res.json({ success: true, data });
+  },
   message: async (req: Request, res: Response) => {
     if (!(await checkShown(res))) return;
     const body = parse(req, res); if (!body) return;

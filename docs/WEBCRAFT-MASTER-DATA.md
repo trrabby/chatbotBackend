@@ -16,7 +16,7 @@ Same snippet as the chatbot site — add once in the WebCraft frontend
 layout (public clientID, domain allowlist is the guard):
 
 ```html
-<script src="https://chatbotapi.webcraft.com.bd/embed/widget.js" data-client-key="webcraft-chatbot" async></script>
+<script src="https://chatbotapi.webcraft.com.bd/embed/widget.js" data-chatbot-key="webcraft-chatbot" data-api-url="https://chatbotapi.webcraft.com.bd/api" async></script>
 ```
 
 Allowed domains: webcraft.com.bd, www.webcraft.com.bd, chatbot.webcraft.com.bd, localhost, 127.0.0.1.

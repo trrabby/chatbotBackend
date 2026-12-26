@@ -7,6 +7,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { prisma } from "../../../shared/prisma";
+import { claimDurableEvent } from "../../../shared/durable-state";
 
 const db = (): any => prisma as any;
 export const sha256Hex = (input: string | Buffer): string =>
@@ -16,31 +17,17 @@ export const sha256Hex = (input: string | Buffer): string =>
 export interface WebhookClaim { claimed: boolean; persisted: boolean; id?: string }
 
 /** Claim a webhook delivery once. Duplicate (provider,eventId) → claimed:false.
- *  DB unavailable → claimed:true, persisted:false (fail open: processing a
- *  retry twice is safer than dropping a customer message; in-memory dedupe
- *  in Channels/activity still applies downstream). */
+ *  Phase 8: delegates to the durable store — payload secret-redacted +
+ *  size-capped before storage, a FAILED delivery may be reclaimed by a
+ *  Meta retry, DB unavailable → in-memory claim, persisted:false (fail
+ *  open: processing a retry twice is safer than dropping a message). */
 export async function claimWebhookEvent(
   provider: string,
   eventId: string,
   meta: { clientKey?: string; channel?: string; eventType?: string; payload?: unknown } = {},
 ): Promise<WebhookClaim> {
-  try {
-    const row = await db().webhookEvent.create({
-      data: {
-        id: randomUUID(), provider, eventId,
-        clientKey: meta.clientKey || null, channel: meta.channel || null,
-        eventType: meta.eventType || null, status: "received",
-        payload: (meta.payload ?? null) as any,
-        payloadHash: meta.payload === undefined ? null : sha256Hex(JSON.stringify(meta.payload)),
-      },
-    });
-    return { claimed: true, persisted: true, id: row?.id };
-  } catch (e: any) {
-    if (e?.code === "P2002" || /unique/i.test(String(e?.message || ""))) {
-      return { claimed: false, persisted: true };
-    }
-    return { claimed: true, persisted: false };
-  }
+  const out = await claimDurableEvent(provider, eventId, meta);
+  return { claimed: out.claimed, persisted: out.persisted };
 }
 
 export async function markWebhookEvent(

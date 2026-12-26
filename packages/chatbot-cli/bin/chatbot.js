@@ -15,7 +15,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const VERSION = "6.0.0";
+const VERSION = "6.4.0";
 const HELP = `WebCraft Chatbot CLI v${VERSION}
 
 Usage:
@@ -27,8 +27,9 @@ Usage:
 init   Scaffold the widget install (embed snippet / React component / Next
        component + .env example + install notes). Refuses to overwrite
        existing files unless --force.
-ping   Check a chatbot service: GET /api/health, and with --client-key also
-       GET /api/license/public-config (licence/widget visibility).
+ping   Check a chatbot service live: GET /api/health, GET /embed/widget.js,
+       and with --client-key also GET /api/license/public-config
+       (licence/widget visibility on this origin).
 `;
 
 function parseArgs(argv) {
@@ -46,28 +47,36 @@ const trimSlash = (s) => String(s || "").replace(/\/+$/, "");
 
 function filesFor(framework, { clientKey, apiUrl }) {
   const origin = trimSlash(apiUrl).replace(/\/api$/, "");
-  const script = `<script src="${origin}/embed/widget.js" defer></script>
-<script>
-  window.addEventListener("load", function () {
-    window.ChatbotWidget && window.ChatbotWidget.mount({
-      clientKey: "${clientKey}",
-      apiUrl: "${trimSlash(apiUrl)}"
-    });
-  });
-</script>
-`;
+  // Canonical one-line snippet — identical to the portal/Owner Console
+  // generator (data-chatbot-key + data-api-url, async, auto-mounts).
+  const script = `<script src="${origin}/embed/widget.js" data-chatbot-key="${clientKey}" data-api-url="${origin}/api" async></script>\n`;
+  // Self-contained Next/React component: loads the widget from the chatbot
+  // service. No npm package needed (the @webcraft packages are private —
+  // this scaffold must work from the CLI alone).
   const component = `"use client";
-import { ChatbotWidget } from "@webcraft/chatbot-widget";
+// Chatbot widget — loads itself from the chatbot service (always the
+// deployed version; never copy widget source into this site).
+// Render <Chatbot /> once in the public layout (not checkout).
+// Optional: shopJwt prop for order tracking when a user is logged in.
+import { useEffect, useRef } from "react";
 
-// Render once in your public layout (not checkout).
-// Optional: pass shopJwt (logged-in user's JWT) for order tracking / cart in chat.
-export default function Chatbot() {
-  return (
-    <ChatbotWidget
-      clientKey={process.env.NEXT_PUBLIC_CHATBOT_KEY}
-      apiUrl={process.env.NEXT_PUBLIC_CHATBOT_API_URL}
-    />
-  );
+export default function Chatbot({ shopJwt, show = true, defaultLanguage } = {}) {
+  const api = (process.env.NEXT_PUBLIC_CHATBOT_API_URL || "").replace(/\\/+$/, "");
+  const live = { clientKey: process.env.NEXT_PUBLIC_CHATBOT_KEY, apiUrl: api, shopJwt, show, defaultLanguage };
+  const liveRef = useRef(live); liveRef.current = live;
+  useEffect(() => {
+    if (!api || show === false) return;
+    let cancelled = false;
+    const w = window;
+    const load = w.ChatbotWidget ? Promise.resolve() : new Promise((resolve, reject) => {
+      let el = document.getElementById("chatbot-widget-script");
+      if (!el) { el = document.createElement("script"); el.id = "chatbot-widget-script"; el.src = api.replace(/\\/api$/, "") + "/embed/widget.js"; el.async = true; document.head.appendChild(el); }
+      el.addEventListener("load", resolve); el.addEventListener("error", reject);
+    });
+    load.then(() => { if (!cancelled) w.ChatbotWidget && w.ChatbotWidget.mount(liveRef.current); }).catch(() => {});
+    return () => { cancelled = true; w.ChatbotWidget && w.ChatbotWidget.unmount(); };
+  }, [api, show]);
+  return null;
 }
 `;
   const env = `# Public embed values (not secrets). NEXT_PUBLIC_* bakes in at build time:
@@ -81,11 +90,14 @@ Framework: ${framework}
 Chatbot API: ${trimSlash(apiUrl)}
 Client key: ${clientKey} (public embed value, not a secret)
 
+Prerequisite (one time, by WebCraft / in the client portal): this website's
+domain must be on the client's allowed-domains list, or the widget is
+refused with DOMAIN_NOT_ALLOWED.
+
 ${framework === "script"
-    ? "1. Paste the contents of chatbot-embed.html before </body> on every public page.\n2. Reload — the widget loads itself from the chatbot service, so widget fixes arrive with chatbot deploys. Nothing to update here."
-    : `1. npm install @webcraft/chatbot-widget
-2. Copy .env.chatbot.example values into your frontend .env (rebuild/redeploy after changing NEXT_PUBLIC_* values).
-3. Render <Chatbot /> once in the public ${framework === "next" ? "storefront layout (not checkout)" : "app root"}.`}
+    ? "1. Paste the one line in chatbot-embed.html before </body> on every public page.\n2. Reload — the chat launcher appears. The widget loads itself from the chatbot service, so widget fixes arrive with chatbot deploys. Nothing to update here.\nOptional: add data-language=\"bn\" for Bengali first, or data-show=\"false\" to load without showing."
+    : `1. Copy Chatbot.tsx into your app (e.g. components/Chatbot.tsx) and render <Chatbot /> once in the public ${framework === "next" ? "layout (not checkout)" : "app root"}. No npm package is needed.
+2. Copy .env.chatbot.example values into your frontend .env, then rebuild/redeploy (NEXT_PUBLIC_* bakes in at build time).`}
 
 Licence, knowledge, channels and usage are managed in the client portal and
 by WebCraft — not in this codebase. Locked/maintenance notices are shown by
@@ -97,7 +109,7 @@ Developed by: webcraft.com.bd
 `;
   if (framework === "script") return { "chatbot-embed.html": script, "CHATBOT-INSTALL.md": notes };
   return {
-    [framework === "next" ? "Chatbot.tsx" : "Chatbot.tsx"]: component,
+    "Chatbot.tsx": component,
     ".env.chatbot.example": env,
     "CHATBOT-INSTALL.md": notes,
   };
@@ -150,11 +162,22 @@ async function ping(args) {
     ok = false;
     console.log(`health        FAILED (${e.cause?.code || e.message}) — is the chatbot running at ${base}?`);
   }
+  try {
+    const res = await fetch(`${base}/embed/widget.js`, { signal: AbortSignal.timeout(10000) });
+    const text = await res.text();
+    const isWidget = res.status === 200 && text.includes("ChatbotWidget");
+    console.log(`embed/widget  HTTP ${res.status}  ${isWidget ? `widget bundle ${(text.length / 1024).toFixed(0)} KB` : "NOT a widget bundle"}`);
+    if (!isWidget) ok = false;
+  } catch (e) {
+    ok = false;
+    console.log(`embed/widget  FAILED (${e.cause?.code || e.message})`);
+  }
   if (clientKey) {
     try {
       const cfg = await getJson(`${base}/api/license/public-config?clientKey=${encodeURIComponent(clientKey)}`);
       const d = (cfg.data && (cfg.data.data || cfg.data)) || {};
-      console.log(`public-config HTTP ${cfg.status}  enabled=${d.enabled ?? d.show ?? "?"}${d.locked !== undefined ? ` locked=${d.locked}` : ""}${d.message ? ` message=${d.message}` : ""}`);
+      console.log(`public-config HTTP ${cfg.status}  enabled=${d.enabled ?? d.show ?? "?"}${d.locked !== undefined ? ` locked=${d.locked}` : ""}${cfg.data?.code ? ` code=${cfg.data.code}` : ""}${cfg.data?.message || d.message ? ` message=${cfg.data?.message || d.message}` : ""}`);
+      if (cfg.data?.code === "DOMAIN_NOT_ALLOWED") console.log("              -> this origin is not on the client's allowed domains; add the website domain in the portal/Owner Console. (CLI has no browser Origin, so this means strict domain mode or a referer check — check allowed domains first.)");
       if (cfg.status !== 200) ok = false;
     } catch (e) {
       ok = false;

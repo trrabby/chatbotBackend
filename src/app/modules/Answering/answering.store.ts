@@ -442,6 +442,10 @@ export interface RecordLearningInput {
   sessionId?: string; question: string; answer: string; intent?: string;
   language?: string; confidence: number; sources: unknown[]; queries: unknown[];
   liveFacts: LiveFacts; faqHitId?: string;
+  /** Phase 6 analytics: log-only outcomes (clarify/none) — recorded for
+   *  the quality funnel, never turned into a candidate FAQ. */
+  logStatus?: "clarify" | "none";
+  metadata?: Record<string, unknown>;
 }
 /**
  * Log one answered question and feed learning: a candidate FAQ is kept
@@ -459,9 +463,10 @@ export async function recordLearning(
     language: input.language || null, confidence: input.confidence,
     sources: (input.sources || []).slice(0, 24), queries: (input.queries || []).slice(0, 12),
     faqEntryId: input.faqHitId || null,
-    status: input.faqHitId ? "faq_hit" : "logged", metadata: {},
+    status: input.logStatus || (input.faqHitId ? "faq_hit" : "logged"),
+    metadata: input.metadata || {},
   });
-  if (!settings.learningEnabled || input.faqHitId || !normalized)
+  if (input.logStatus || !settings.learningEnabled || input.faqHitId || !normalized)
     return { log, faq: null, promotion: null };
   const rows = await FaqStore.list(clientKey, { limit: 500 });
   let faq = rows.find((r) => r.normalizedQuestion === normalized
@@ -579,9 +584,20 @@ async function ensureSeedSynonyms(clientKey: string): Promise<any[]> {
   return created.filter(Boolean);
 }
 export const SynonymStore = {
-  async list(clientKey: string, q: { status?: string } = {}) {
+  async list(clientKey: string, q: {
+    status?: string; search?: string; language?: string; source?: string; canonical?: string;
+  } = {}) {
     let rows = (await ensureSeedSynonyms(clientKey)).filter((r) => r.term !== "__seeded__");
     if (q.status) rows = rows.filter((r) => r.status === q.status);
+    if (q.language) rows = rows.filter((r) => (r.language || "auto") === q.language);
+    if (q.source) rows = rows.filter((r) => (r.source || "manual") === q.source);
+    if (q.canonical) rows = rows.filter((r) =>
+      String(r.canonical).toLowerCase() === q.canonical!.toLowerCase());
+    if (q.search) {
+      const needle = q.search.toLowerCase();
+      rows = rows.filter((r) => String(r.term).toLowerCase().includes(needle)
+        || String(r.canonical).toLowerCase().includes(needle));
+    }
     return rows.sort((a, b) => String(a.term).localeCompare(String(b.term)));
   },
   async approvedMap(clientKey: string): Promise<SynonymMap> {

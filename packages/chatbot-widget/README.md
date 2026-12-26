@@ -10,9 +10,12 @@ always runs the widget version deployed with the chatbot — never copy
 
 ## Install
 
-```bash
-npm install @webcraft/chatbot-widget
-```
+This is a **private** package (not on the public npm registry): install
+the tarball/registry copy WebCraft supplies for your project
+(`npm install <webcraft-supplied-tarball-or-registry-spec>`), with `dist/`
+shipped in the repo. No package at all also works: copy the single file
+`store-integration/ChatbotEmbed.tsx` from the chatbot repo — identical
+behaviour, nothing to install.
 
 ## Use (Next.js App Router)
 
@@ -55,7 +58,7 @@ props instead of env vars.
 | `clientKey` | string | Per-client key. Falls back to `NEXT_PUBLIC_CHATBOT_KEY`. |
 | `apiUrl` | string | Chatbot API base ending in `/api`. Falls back to `NEXT_PUBLIC_CHATBOT_API_URL`. |
 | `shopJwt` | string | Optional logged-in shop JWT (order tracking / cart in chat). |
-| `show` | boolean | `false` renders nothing. |
+| `show` | boolean | `false` loads/mounts nothing; toggling back to `true` mounts. |
 | `title`, `greeting`, `primaryColor`, `defaultLanguage` | string | Optional appearance overrides; normally set in the client portal. |
 | `onLoad`, `onError` | function | Optional callbacks. A load failure never breaks the site. |
 

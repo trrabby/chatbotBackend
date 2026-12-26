@@ -28,7 +28,11 @@ export const AdminController = {
   // Responses are sanitised by the service — no plaintext client keys.
   clients: async (req: Request, res: Response) => {
     if (!checkKey(req, res)) return;
-    res.json({ success: true, data: await ClientAdminService.listClients() });
+    const page = await ClientAdminService.listClientsPage({
+        page: Number(req.query.page) || undefined, limit: Number(req.query.pageSize || req.query.limit) || undefined,
+        search: String(req.query.q || req.query.search || "") || undefined });
+      res.json({ success: true, data: page.items, total: page.total, page: page.page, pageSize: page.limit, counts: { total: page.total, returned: page.items.length },
+        pagination: { page: page.page, pageSize: page.limit, limit: page.limit, total: page.total, totalPages: page.totalPages, hasMore: page.hasMore } });
   },
   upsertClient: async (req: Request, res: Response) => {
     if (!checkKey(req, res)) return;

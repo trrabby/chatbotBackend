@@ -2,10 +2,16 @@
  *  portal at /knowledge and also at top-level /api/knowledge-base. */
 import { Router } from "express";
 import { KnowledgeBaseRoutes } from "../KnowledgeBase/knowledgebase.controller";
-import { requirePortal, requirePortalRole } from "./portal.auth";
+import { principalOf, requirePortal, requirePortalRole } from "./portal.auth";
 import { PortalController } from "./portal.controller";
+import { Phase4Controller } from "./portal-phase4";
 import { portalAnsweringRoutes } from "../Answering/answering.controller";
 import { portalOfflineSync } from "../OfflineSync/offline-sync.controller";
+import {
+  baseUrlOf, channelsStatus, dashboardAudit, dashboardModeration, dashboardQueue,
+  decideDashboardQueue, phase5Wrap, restoreDashboardAudit, saveDashboardModeration,
+  stockAlertsStatus,
+} from "../Channels/phase5-alias";
 
 const router = Router();
 // Public (credential-bearing) endpoints.
@@ -22,17 +28,61 @@ router.get("/dashboard", PortalController.dashboard);
 router.get("/usage", PortalController.usage);
 router.get("/licence", PortalController.licence);
 router.get("/license", PortalController.licence);
+router.get("/inbox", Phase4Controller.inbox); // Phase 4 tabs: leads|conversations|unanswered
 router.get("/leads", PortalController.leads);
-router.patch("/leads/:id", requirePortalRole("staff"), PortalController.updateLead);
+router.get("/leads/export.csv", Phase4Controller.leadsCsv); // before /leads/:id
+router.get("/leads/:id", Phase4Controller.lead);
+router.patch("/leads/:id", requirePortalRole("staff"), Phase4Controller.patchLead);
 router.get("/conversations", PortalController.conversations);
-router.get("/conversations/:id", PortalController.conversation);
+router.get("/conversations/:sessionId", Phase4Controller.conversation);
 router.get("/unanswered", PortalController.unanswered);
+router.post("/unanswered/:id/faq", requirePortalRole("staff"), Phase4Controller.unansweredFaq);
 router.patch("/unanswered/:id", requirePortalRole("staff"), PortalController.resolveUnanswered);
 router.post("/unanswered/:id/suggest-knowledge", requirePortalRole("staff"), PortalController.suggestKnowledge);
 router.get("/settings", PortalController.settings);
 router.put("/settings", requirePortalRole("staff"), PortalController.updateSettings);
 router.patch("/settings", requirePortalRole("staff"), PortalController.updateSettings);
-router.get("/channels", PortalController.channels);
+router.get("/channels", phase5Wrap(async (req) =>
+  channelsStatus(principalOf(req).clientKey, baseUrlOf(req)))); // Phase 4 shape + checkedAt (Phase 5 live status)
+// Phase 5 dashboard aliases (frontend contract; canonical per-rule model
+// stays at /api/channels/facebook/moderation/*). Writes need staff+.
+router.get("/facebook/comment-moderation", phase5Wrap(async (req) =>
+  dashboardModeration(principalOf(req).clientKey)));
+router.put("/facebook/comment-moderation", requirePortalRole("staff"), phase5Wrap(async (req) => {
+  const p = principalOf(req);
+  return saveDashboardModeration(p.clientKey, req.body || {}, { actorType: "portal", actorId: p.userId });
+}));
+router.patch("/facebook/comment-moderation", requirePortalRole("staff"), phase5Wrap(async (req) => {
+  const p = principalOf(req);
+  return saveDashboardModeration(p.clientKey, req.body || {}, { actorType: "portal", actorId: p.userId });
+}));
+router.get("/facebook/comment-moderation/queue", phase5Wrap(async (req) =>
+  dashboardQueue(principalOf(req).clientKey, req.query)));
+router.post("/facebook/comment-moderation/queue/:id/approve", requirePortalRole("staff"), phase5Wrap(async (req) => {
+  const p = principalOf(req);
+  return decideDashboardQueue(p.clientKey, String(req.params.id), "approve",
+    (req.body || {}).action, { actorType: "portal", actorId: p.userId });
+}));
+router.post("/facebook/comment-moderation/queue/:id/reject", requirePortalRole("staff"), phase5Wrap(async (req) => {
+  const p = principalOf(req);
+  return decideDashboardQueue(p.clientKey, String(req.params.id), "reject",
+    undefined, { actorType: "portal", actorId: p.userId });
+}));
+router.get("/facebook/comment-moderation/audit", phase5Wrap(async (req) =>
+  dashboardAudit(principalOf(req).clientKey, req.query)));
+router.post("/facebook/comment-moderation/audit/:id/restore", requirePortalRole("staff"), phase5Wrap(async (req) => {
+  const p = principalOf(req);
+  return restoreDashboardAudit(p.clientKey, String(req.params.id),
+    { actorType: "portal", actorId: p.userId });
+}));
+router.get("/stock-alerts/status", phase5Wrap(async (req) =>
+  stockAlertsStatus(principalOf(req).clientKey)));
+router.post("/channels/facebook/connect", requirePortalRole("staff"), Phase4Controller.facebookConnect);
+router.post("/channels/facebook/disconnect", requirePortalRole("staff"), Phase4Controller.facebookDisconnect);
+router.post("/channels/facebook/test", requirePortalRole("staff"), Phase4Controller.facebookTest);
+router.post("/channels/whatsapp/connect", requirePortalRole("staff"), Phase4Controller.whatsappConnect);
+router.post("/channels/whatsapp/disconnect", requirePortalRole("staff"), Phase4Controller.whatsappDisconnect);
+router.post("/channels/whatsapp/test", requirePortalRole("staff"), Phase4Controller.whatsappTest);
 router.get("/connector-routes", PortalController.connectorRoutes);
 router.put("/connector-routes", requirePortalRole("staff"), PortalController.saveConnectorRoutes);
 router.patch("/connector-routes", requirePortalRole("staff"), PortalController.saveConnectorRoutes);
@@ -50,10 +100,20 @@ router.put("/settings-registry/sections/:section", requirePortalRole("staff"), P
 router.patch("/settings-registry/sections/:section", requirePortalRole("staff"), PortalController.updateSettingsSection);
 router.post("/settings-registry/sections/:section/reset", requirePortalRole("staff"), PortalController.resetSettingsSection);
 router.post("/settings-registry/test-email", requirePortalRole("staff"), PortalController.testEmail);
+router.get("/settings-registry/email-deliveries", PortalController.emailDeliveries);
 router.post("/settings-registry/test-ai", requirePortalRole("staff"), PortalController.testAi);
 router.post("/settings-registry/test-channel", requirePortalRole("staff"), PortalController.testChannel);
 router.post("/settings-registry/test-webhook", requirePortalRole("staff"), PortalController.testWebhook);
 router.get("/memory/storage", PortalController.memoryStorage);
+router.get("/memory", Phase4Controller.memoryList); // paginated, backend totals (row 53)
+router.post("/memory/documents", requirePortalRole("staff"), ...Phase4Controller.uploadDocument);
+router.get("/memory/documents", Phase4Controller.documents);
+router.post("/memory/documents/:id/reindex", requirePortalRole("staff"), Phase4Controller.reindexDocument);
+router.delete("/memory/documents/:id", requirePortalRole("staff"), Phase4Controller.deleteDocument);
+router.get("/memory/sources", Phase4Controller.sources);
+router.post("/memory/sources", requirePortalRole("staff"), Phase4Controller.createSource);
+router.post("/memory/sources/:id/refresh", requirePortalRole("staff"), Phase4Controller.refreshSource);
+router.delete("/memory/sources/:id", requirePortalRole("staff"), Phase4Controller.deleteSource);
 router.get("/mirror/status", PortalController.mirrorStatus); // Phase 2 mirror (own client)
 router.post("/mirror/sync", requirePortalRole("staff"), PortalController.mirrorSync);
 router.get("/preset-lines", PortalController.presetLines);

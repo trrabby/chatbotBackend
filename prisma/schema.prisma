@@ -144,6 +144,7 @@ model ClientConfig {
   @@index([status, licenseStatus])
   @@index([licenceCommander])
   @@index([deletedAt])
+  @@index([createdAt])
   @@map("client_configs")
 }
 
@@ -233,6 +234,7 @@ model Lead {
   status          String   @default("NEW") // NEW | CONTACTED | CONVERTED | CLOSED
   linkedOrderRef  String? // shop order number/id when the lead led to an order
   assignedTo      String? // V7 portal user id / name
+  note            String? // Phase 4 portal handling note (staff-written)
   lastContactedAt DateTime?
   deletedAt       DateTime?
   createdAt       DateTime @default(now())
@@ -290,6 +292,13 @@ model StockAlertSubscription {
   // V7 explicit status (backfilled from the booleans, which stay for compat).
   status        String   @default("WAITING") // WAITING | READY | NOTIFIED | CANCELLED
   notifiedAt    DateTime?
+  // Phase 5 real-send tracking: attempts stamp here; notified only on a
+  // provider-accepted send (email/WhatsApp/Messenger), never on failure.
+  attemptCount    Int       @default(0)
+  lastAttemptAt   DateTime?
+  lastChannel     String? // email | whatsapp | messenger
+  lastError       String?
+  notifiedChannel String?
   deletedAt     DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -970,6 +979,11 @@ model PushSubscription {
   actorId    String? // owner username / portal user id
   userAgent  String?
   lastSeenAt DateTime @default(now())
+  // Phase 5 sender stamps: last accepted delivery / last failure.
+  // 404/410 rows are pruned, so a failure stamp means retryable.
+  lastDeliveredAt DateTime?
+  lastError       String?
+  failureCount    Int       @default(0)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -988,4 +1002,90 @@ model NotificationRead {
   @@unique([audience, actorId, notifKey])
   @@index([audience, actorId])
   @@map("notification_reads")
+}
+
+// Phase 5 (row 89): Facebook Page comment moderation queue + audit trail.
+// One row per flagged comment: matched rules, strongest mode, real Graph
+// outcome. approval rows wait for a human; failed rows stay actionable.
+model FbCommentModeration {
+  id           String    @id @default(cuid())
+  clientKey    String
+  pageId       String    @default("")
+  commentId    String
+  postId       String?
+  senderId     String?
+  senderName   String?
+  message      String    @default("")
+  matchedRules Json      @default("[]") // [{rule, mode, evidence}]
+  mode         String // approval | hide | delete (strongest matched)
+  status       String    @default("pending") // pending | approved | hidden | deleted | restored | failed
+  action       String? // queued | approved | hide | delete | restore
+  actorType    String? // system | owner | portal | developer | admin
+  actorId      String?
+  graphStatus  Int?
+  error        String?
+  decidedAt    DateTime?
+  decidedBy    String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @default(now()) @updatedAt
+
+  @@unique([clientKey, commentId])
+  @@index([clientKey, status, createdAt])
+  @@map("fb_comment_moderation")
+}
+
+// Phase 5: email delivery status — one row per send attempt (invite /
+// lead / alert / test / stock-alert). Recipient stored masked + domain
+// only; the SMTP password never lands here.
+model EmailDelivery {
+  id              String   @id @default(cuid())
+  clientKey       String?
+  kind            String   @default("test") // invite | lead | alert | test | stock-alert
+  recipientMasked String   @default("")
+  recipientDomain String   @default("")
+  status          String // sent | failed | skipped
+  code            String
+  messageId       String?
+  latencyMs       Int      @default(0)
+  detail          String?
+  createdAt       DateTime @default(now())
+
+  @@index([clientKey, createdAt])
+  @@index([kind, status, createdAt])
+  @@map("email_deliveries")
+}
+
+// Phase 6 answering quality loop: one row per golden-set run. The full
+// per-question report (results + fix suggestions) is stored as JSON so
+// owner/portal can reopen a run and apply reviewed suggestions later.
+model GoldenSetRun {
+  id           String   @id @default(cuid())
+  clientKey    String
+  businessType String // ecommerce | informative | school | apartment | webcraft | generic
+  total        Int      @default(0)
+  passed       Int      @default(0)
+  failed       Int      @default(0)
+  accuracy     Float?
+  report       Json     @default("{}")
+  createdBy    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([clientKey, createdAt])
+  @@map("golden_set_runs")
+}
+
+// Phase 8 (scale/security): durable owner session-token revocation. Only the
+// SHA-256 hash of the token is stored; rows expire with the token itself.
+// Before this, logout revocation was an in-memory denylist lost on restart.
+model RevokedToken {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  subject   String?
+  expiresAt DateTime
+  revokedAt DateTime @default(now())
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+  @@map("revoked_tokens")
 }

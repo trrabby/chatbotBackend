@@ -20,7 +20,7 @@ import {
   type RegistryScope,
 } from "../Settings/settings.registry";
 import { testAiSettings, testChannelSettings, testEmailSettings, testWebhookSettings } from "../Settings/settings.tests";
-import { emailRouting, resolveSmtpConfig, smtpPublicView } from "../Email/email.service";
+import { emailRouting, listEmailDeliveries, resolveSmtpConfig, smtpPublicView } from "../Email/email.service";
 import { ensureOwnClient, ownClientStatus } from "../Platform/own-client";
 import { memoryStorage } from "../KnowledgeBase/memory.service";
 import { getMirrorStatus, syncMirror } from "../Mirror/mirror.service";
@@ -227,8 +227,17 @@ export const OwnerUpdateController = {
   }),
   emailStatus: wrap(async (req, res) => {
     const clientKey = String(req.query.clientKey || "") || undefined;
-    const [cfg, routing] = await Promise.all([resolveSmtpConfig(), emailRouting(clientKey)]);
-    res.json({ success: true, data: { smtp: smtpPublicView(cfg), routing, clientKey: clientKey || null } });
+    const [cfg, routing, deliveries] = await Promise.all([
+      resolveSmtpConfig(), emailRouting(clientKey), listEmailDeliveries({ clientKey, limit: 20 })]);
+    res.json({ success: true, data: { smtp: smtpPublicView(cfg), routing, clientKey: clientKey || null,
+      deliveries: deliveries.summary } });
+  }),
+  emailDeliveries: wrap(async (req, res) => {
+    const clientKey = String(req.query.clientKey || "") || undefined;
+    res.json({ success: true, data: await listEmailDeliveries({
+      clientKey, kind: String(req.query.kind || "") || undefined,
+      status: String(req.query.status || "") || undefined,
+      limit: Number(req.query.limit || 50) || 50 }) });
   }),
   testAi: wrap(async (req, res) => {
     const scope = scopeOf(req); const b = (req.body || {}) as any;

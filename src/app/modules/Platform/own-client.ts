@@ -24,6 +24,7 @@
  * verbatim and lists the unknowns the owner still has to fill.
  */
 import { prisma } from "../../../shared/prisma";
+import { installSnippetString } from "../../../shared/install-snippet";
 import { config } from "../../../config";
 import { audit } from "./platform.audit";
 import { invalidateAllowedDomains, normaliseDomain } from "./public.guard";
@@ -451,7 +452,7 @@ export async function ensureOwnClient(opts: { forceKnowledge?: boolean; actor?: 
     features: (row.features as Record<string, unknown>) || { chatbot: true },
     knowledge: { seeded, updated, preserved, skipped, total: OWN_KNOWLEDGE_SEED.length, seedVersion: OWN_KNOWLEDGE_SEED_VERSION },
     settingsSeeded,
-    installSnippet: `<script src="${base}/embed/widget.js" data-client-key="${clientKey}" async></script>`,
+    installSnippet: installSnippetString(clientKey, base),
   };
 }
 
@@ -468,6 +469,6 @@ export async function ownClientStatus() {
     knowledgeEntries: entries.length,
     seededKnowledge: entries.filter((e) => e?.metadata?.seedKey).map((e) => String(e.metadata.seedKey)),
     seedVersion: OWN_KNOWLEDGE_SEED_VERSION,
-    installSnippet: `<script src="${base}/embed/widget.js" data-client-key="${clientKey}" async></script>`,
+    installSnippet: installSnippetString(clientKey, base),
   };
 }

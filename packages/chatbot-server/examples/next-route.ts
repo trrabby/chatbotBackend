@@ -1,8 +1,10 @@
 /**
  * Next.js (App Router) example — app/api/chatbot-portal/route.ts
  *   npm install @webcraft/chatbot-server
- * Env (server only, never NEXT_PUBLIC_): CHATBOT_BASE_URL, CHATBOT_CLIENT_KEY,
- * PORTAL_SSO_SECRET. Replace getCurrentOwner() with your real session check.
+ * Env (server only, never NEXT_PUBLIC_): CHATBOT_BASE_URL (backend),
+ * CHATBOT_FRONTEND_URL (portal, for SSO), CHATBOT_CLIENT_KEY (public
+ * clientID), CHATBOT_CLIENT_SECRET, PORTAL_SSO_SECRET.
+ * Replace getCurrentOwner() with your real session check.
  */
 import { NextResponse } from "next/server";
 import { chatbotConfigFromEnv, createChatbotClient, portalSsoUrl } from "@webcraft/chatbot-server";

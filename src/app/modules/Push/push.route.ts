@@ -1,7 +1,8 @@
-/* Web-push subscription storage (dashboard bell, click-only enable).
+/* Web-push subscriptions + Phase 5 sender (dashboard bell, click-only enable).
    No auto prompt anywhere: the browser permission request happens only
    when the user taps the bell in the footer. This module stores the
-   subscription; VAPID keys come from env (generate once:
+   subscription and push.sender.ts delivers lead/unanswered events;
+   VAPID keys come from env (generate once:
    `npm run generate-vapid`, keep the private key secret/stable).
    Audience binding: owner subscriptions need a developer session,
    portal subscriptions a portal session (bound to its clientKey),
@@ -11,6 +12,7 @@ import { Router, Request, Response } from "express";
 import { prisma } from "../../../shared/prisma";
 import { isDeveloperRequest, verifyDeveloperToken, developerTokenOf } from "../Developer/dev.auth";
 import { requirePortal, principalOf } from "../Portal/portal.auth";
+import { pushSenderReady, sendPushToDashboards } from "./push.sender";
 
 const db = prisma as any;
 const router = Router();
@@ -38,7 +40,8 @@ export function validateSubscription(body: any): { error?: string; value?: any }
 }
 
 router.get("/config", (_req: Request, res: Response) => {
-  res.json({ success: true, data: { enabled: pushConfigured(), publicKey: pushConfigured() ? vapidPublicKey() : null } });
+  res.json({ success: true, data: { enabled: pushConfigured(), senderReady: pushSenderReady(),
+    publicKey: pushConfigured() ? vapidPublicKey() : null } });
 });
 
 const bindAudience = async (req: Request, res: Response, audience: string):
@@ -129,6 +132,100 @@ router.post("/notifications/read", async (req: Request, res: Response) => {
     await db.notificationRead.upsert({ where: { audience_actorId_notifKey: { audience, actorId: bound.actorId || "", notifKey } },
       create: { audience, actorId: bound.actorId || "", clientKey: bound.clientKey, notifKey }, update: {} }).catch(() => null);
   res.json({ success: true, data: { read: keys.length } });
+});
+
+/* Phase 5 status/test scope: portal = its bound client's portal devices;
+   owner = owner devices, plus that client's portal devices when clientId
+   (ClientConfig id or clientKey) is given. */
+async function resolvePushClientId(raw: unknown): Promise<string | null | "not-found"> {
+  const id = String(raw || "").trim();
+  if (!id) return null;
+  const row = await db.clientConfig.findUnique({ where: { id } }).catch(() => null)
+    || await db.clientConfig.findUnique({ where: { clientKey: id } }).catch(() => null);
+  return row ? String(row.clientKey) : "not-found";
+}
+const pushScopeWhere = (audience: string, boundClientKey: string | null, clientKey: string | null) =>
+  audience === "portal" ? { audience: "portal", clientKey: boundClientKey }
+  : clientKey ? { OR: [{ audience: "owner" }, { audience: "portal", clientKey }] }
+  : { audience: "owner" };
+const lastTestKey = "push_last_test_at";
+async function readLastTestAt(clientKey: string | null): Promise<string | null> {
+  const row = await db.chatbotSetting.findFirst({
+    where: { clientKey: clientKey || "platform", key: lastTestKey } }).catch(() => null);
+  return row?.value || null;
+}
+
+/* GET /api/push/status?audience=portal|owner[&clientId=] — Phase 5
+   dashboard status: configured (strict VAPID), subscribed devices in
+   scope, last sent/test/error, lead+unanswered events wired. */
+router.get("/status", async (req: Request, res: Response) => {
+  const audience = String(req.query.audience || "");
+  if (!["owner", "portal"].includes(audience)) {
+    res.status(401).json({ success: false, code: "UNAUTHORIZED", message: "Notifications are for registered users only — sign in to a dashboard first." }); return;
+  }
+  const bound = await bindAudience(req, res, audience); if (!bound) return;
+  const clientKey = audience === "owner" ? await resolvePushClientId(req.query.clientId) : bound.clientKey;
+  if (clientKey === "not-found") {
+    res.status(404).json({ success: false, code: "CLIENT_NOT_FOUND", message: "Client not found." }); return;
+  }
+  const subs = await db.pushSubscription.findMany({
+    where: pushScopeWhere(audience, bound.clientKey, clientKey), take: 500 }).catch(() => []);
+  const delivered = subs.map((x: any) => x.lastDeliveredAt).filter(Boolean)
+    .sort((a: any, b: any) => +new Date(b) - +new Date(a));
+  const errored = subs.filter((x: any) => x.lastError)
+    .sort((a: any, b: any) => +new Date(b.updatedAt || 0) - +new Date(a.updatedAt || 0));
+  const ready = pushSenderReady();
+  res.json({ success: true, data: {
+    configured: ready, senderReady: ready, audience,
+    clientKey: clientKey || null,
+    subscriptions: subs.length,
+    lastSentAt: delivered[0] ? new Date(delivered[0]).toISOString() : null,
+    lastTestAt: await readLastTestAt(clientKey),
+    lastError: errored[0]?.lastError || "",
+    events: { lead: ready, unanswered: ready },
+    checkedAt: new Date().toISOString(),
+  } });
+});
+
+/* POST /api/push/test {audience, clientId?} — send a real test push to
+   the caller's dashboard subscriptions in scope (see above). Proves
+   VAPID + encryption + browser delivery end to end. Result is honest:
+   ok only when a push service accepted at least one delivery. */
+router.post("/test", async (req: Request, res: Response) => {
+  const audience = String(req.body?.audience || "");
+  if (!["owner", "portal"].includes(audience)) {
+    res.status(401).json({ success: false, code: "UNAUTHORIZED", message: "Notifications are for registered users only — sign in to a dashboard first." }); return;
+  }
+  const bound = await bindAudience(req, res, audience); if (!bound) return;
+  if (!pushSenderReady()) {
+    res.status(503).json({ success: false, code: "PUSH_NOT_CONFIGURED",
+      message: "Push sending is not set up yet — set valid VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT on the backend (npm run generate-vapid)." }); return;
+  }
+  const clientKey = audience === "owner" ? await resolvePushClientId(req.body?.clientId) : bound.clientKey;
+  if (clientKey === "not-found") {
+    res.status(404).json({ success: false, code: "CLIENT_NOT_FOUND", message: "Client not found." }); return;
+  }
+  const result = await sendPushToDashboards({
+    clientKey,
+    audiences: audience === "portal" ? ["portal"] : clientKey ? ["owner", "portal"] : ["owner"],
+    urlFor: (a) => (a === "portal" ? "/portal" : "/owner"),
+    payload: { title: "WebCraft Chatbot", body: "Test notification — push is working.",
+      tag: "push-test", data: { type: "test" } },
+  });
+  const testedAt = new Date().toISOString();
+  await db.chatbotSetting.upsert({
+    where: { clientKey_key: { clientKey: clientKey || "platform", key: lastTestKey } },
+    create: { clientKey: clientKey || "platform", key: lastTestKey, value: testedAt,
+      source: "push", updatedBy: bound.actorId || audience },
+    update: { value: testedAt, source: "push", updatedBy: bound.actorId || audience },
+  }).catch(() => null);
+  res.json({ success: true, data: {
+    ...result, ok: result.sent > 0, sentCount: result.sent, lastTestAt: testedAt,
+    message: result.sent > 0 ? "Test push sent."
+      : result.attempted === 0
+        ? "No device is subscribed in this scope — open the dashboard bell and enable push first."
+        : "Test push could not be delivered — check the last error in push status.",
+  } });
 });
 
 export const PushRoutes = router;

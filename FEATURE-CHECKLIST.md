@@ -259,7 +259,7 @@ owner-model 51 + owner-audit 25 + answering 90 + settings-email-own 69
 tsc clean; prisma validate ok; additive migration 20261222000000.
 Not pushed (no .git in this tree; parent handles delivery).
 Licence keys added: none.
-| PUSH-01 | Dashboard notifications + web-push SUBSCRIPTIONS only (public refused): GET /api/push/notifications, POST read (leads/unanswered per-user unread, migration 20261224000000), config/subscribe owner/portal session-bound, VAPID. NO web-push sender yet — nothing is delivered to browsers (Phase 5); no licence keys | owner 22 Dec 2026, truth-qualified Phase 0 26 Dec | src/app/modules/Push, prisma | test:push + tsc (mock) | Partial — sender missing |
+| PUSH-01 | Dashboard notifications + web-push subscriptions AND Phase 5 sender (VAPID ES256 + RFC8291 aes128gcm, lead/unanswered fan-out owner+bound portal, 410 prune, POST /api/push/test); no licence keys | owner 22 Dec 2026, sender Phase 5 26 Dec | src/app/modules/Push | test:push + test:phase5 (mock push, decrypt-verified) | Done (mock-proven; real browser receipt = owner live step) |
 | P0-01 | Phase 0 backend truth+safety: FB/WA cap+enabled+show gates (cap=0 blocks, no usage increment); stock-alert never notified without real send (pending + honest status, retried); Gemini key x-goog-api-key header (grep clean); crypto-random verbal preset password; invite single-use + INVITE_INVALID_OR_EXPIRED, SSO classified codes, change-password token:null/sessionKept contract; settings reset unknown section/key changes nothing + delete failures surface; connector preset confirmReplace + unloadable-routes confirmOverwrite guards; ports 3400/5400/5401 aligned docs/env/defaults; README Phase 0 truth section. Licence keys: none | Phase 0 26 Dec 2026 | Channels, StockAlerts, Ai, Portal, Settings, Connector, README/API-CONTRACT | tests/phase0-truth-safety.mjs + tsc + prisma validate (mock; not live-proven) | Done (backend; live proof = Phase 1) |
 | P0-02 | Phase 0 reconciliation (26 Dec): connector editor sends confirmReplace:true only after accepted dirty-preset confirm; confirmOverwrite:true only after explicit overwrite confirm on backend 409 CONNECTOR_ROUTES_LOAD_FAILED (one retry); backend saveConfig honours confirmOverwrite and runs the routes guard BEFORE any write (refused save changes nothing, legacy connector included); connector route wrap honours ClassifiedError status (409 was flattened to 500 — fixed) + BN messages for both confirm codes. Licence keys: none | Phase 0/1 26 Dec 2026 | Connector service/route, shared/errors, frontend ops.tsx/ops-logic.ts | phase0 50 + frontend test:api 248 + live corrupt-routes 409→confirm→200 | Done |
 | P1-01 | Phase 1 live proof (26 Dec, local): fresh PostgreSQL 16 temp cluster :5401, 14 migrations applied, backend prod :5400, frontend prod :3400 (NEXT_PUBLIC_CHATBOT_API_URL=http://localhost:5400 baked pre-build, verified in .next chunk). E2E 39/39 via API + served pages (/, /owner, /portal 200): owner login wrong user/password classified + right; insider+outsider create (licence key hashed/not returned, domain, cap 5000, rate 120, secret/snippet once); preset-password portal login, dashboard 403 MUST_CHANGE_PASSWORD, forced change, dashboard loads, old password dead; settings greeting save/reload, unknown-section reset 404 + nothing changed; preset multiword BN save/reload exact; connector save/reload, preset 409 without confirmReplace, applies with it, knowledge-only save; widget config allowed domain 200 enabled, wrong domain 403 DOMAIN_NOT_ALLOWED, embed/widget.js 200; problem question answered built-in/no-AI (local mock shop catalogue + seeded memory), thumbs feedback 200 with answerLogId; lead pitch→phone→portal leads list (1 lead); mock SMTP (local protocol server) test email delivered; AI own-key invalid classified AI_AUTH_FAILED (local 401 mock; real provider earlier AI_TIMEOUT). Real SMTP/AI/domain/Dokploy NOT proven — owner live steps remain. Licence keys: none | Phase 1 26 Dec 2026 | whole platform | E2E script 39/39, IDs in plan checklist | Done (local); Dokploy/real-service proof pending owner |
@@ -358,3 +358,139 @@ Licence keys added in Phase 3 integration: none. All backend test:*
 suites + smoke pass (phase3 108, preset-lines 92, phase2 62,
 master-data 150, answering 90, offline 93, phase0 50, cors 36, …);
 tsc clean; no migration.
+
+## Phase 4 — Portal completeness: inbox, channels, memory documents (26 Dec 2026, backend, no licence keys)
+Rows 21/40/51/52/53/6 (+22 lead handling) of the comprehensive checklist.
+Additive migration `20261226000000_phase4_lead_note` (`leads.note`).
+| # | Feature | Test | Status |
+|---|---|---|---|
+|P4-01|Inbox tabs leads/conversations/unanswered: search+status filters, page/pageSize, filtered total + tenant counts (unanswered=open), classified BN/EN bad tab/status, tenant isolation|phase4-portal|Done|
+|P4-02|Lead detail + PATCH status (validated)/assignedTo/note (CONTACTED stamps lastContactedAt, viewer 403, foreign 404) + tenant-scoped CSV export (formula-guarded)|phase4-portal|Done|
+|P4-03|Conversation thread by sessionId chronological + messageCount/truncated, foreign 404|phase4-portal|Done|
+|P4-04|Unanswered→FAQ candidate approval flow (answer optional/needsAnswer, idempotent per question, handled + count drops, audit)|phase4-portal|Done|
+|P4-05|Portal channels status FB+WA: connected, masked page/number, webhook url+status, lastTest/lastEvent, licensed+gate+cap, NO secrets in any response|phase4-portal|Done|
+|P4-06|FB/WA connect (staff, feature-gated chatbotMessenger/whatsappChannel, AES-GCM token at rest, FB webhook subscribe best-effort reported) / disconnect (token cleared) / test = real Graph identity call, classified token/unreachable/graph errors persisted, no fake success|phase4-portal (mock Graph)|Done (mock-proven; real Page/number = Phase 5)|
+|P4-07|Memory document upload multipart txt/md/csv/json/pdf/docx ≤5MB classified type/size/no-text, entry+chunks indexed published-searchable by default, list paginated+counts, delete, reindex, foreign 404|phase4-portal|Done|
+|P4-08|Website sources manager: list with progress (run status/pages/chunks/errors/lastFetch), POST {url} start crawl 202 (wait=true awaits), refresh, delete; approved-domain/SSRF unchanged|phase4-portal (local site)|Done|
+|P4-09|Memory counts/pagination backend totals correct >500 (memory list, documents, knowledge ?page, stats groupBy/count)|phase4-portal (520 bulk)|Done|
+|P4-10|Canonical install snippet single generator: dashboard always carries install+installSnippet, install-snippet endpoint, owner create/rotate/embed, own-client — data-chatbot-key + data-api-url matching embed auto-mount|phase4-portal|Done|
+Licence keys added in Phase 4: none. Tests: phase4-portal 76 +
+all backend test:* suites + smoke pass; tsc clean.
+Finisher 26 Dec 2026 (reconcile + FULL LIVE, LOCAL ONLY — owner: no push until end of all remaining phases): frontend aligned
+to backend canonical lead statuses NEW|CONTACTED|CONVERTED|CLOSED
+(conversations active|closed|archived, unanswered
+open|resolved|handled|ignored; unknown preserved, BN/EN labels),
+5 MB upload cap + type guard, canonical snippet
+data-chatbot-key+data-api-url="{base}/api" only, masked channel
+ids display-only, object lastMessage/occurrenceCount/conversion
+status shapes; backend blank-token reconnect keeps saved token for
+the same Page/number only. FULL LIVE fresh PostgreSQL :5401, 15
+migrations (incl. phase4 lead note; prisma generate in build),
+backend prod :5400, frontend prod :3400 (API URL baked): owner
+create (chatbotMessenger+whatsappChannel), portal login, seeded
+lead/conversation/unanswered, inbox tabs/search/pagination, lead
+detail/patch/CSV, thread, unanswered->FAQ candidate, channels
+connect/test/disconnect vs mock Graph (bad token classified),
+document txt upload searchable via test-bot + chat, documents
+pagination/search, website crawl progress/refresh/delete, canonical
+snippet in dashboard payload + frontend bundle — 71/71 live
+assertions. Real Meta = Phase 5.
+
+## Phase 5 — Channels live backend (26 Dec 2026, LOCAL ONLY, no push, no licence keys)
+Rows 68 + 89 of the comprehensive plan + stock/email/parity. Mock Meta
+Graph + mock push service + mock SMTP + mock shop; real Page/number/
+browser/App Review = owner live steps.
+| # | Feature | Test | Status |
+|---|---|---|---|
+|P5-01|Web-push sender node:crypto only: VAPID ES256 JWT, RFC8291 aes128gcm encryption, TTL/urgency/topic, https-only (loopback http for mocks), timeout|phase5 decrypt+JWT verify|Done (mock-proven)|
+|P5-02|Lead + unanswered push fan-out: owner all clients, portal bound client only, 404/410 prune, delivery/failure stamps, POST /api/push/test, config senderReady|phase5|Done (mock-proven)|
+|P5-03|Stock alert real send: email SMTP / WhatsApp template-or-24h / Messenger session, staff push heads-up only, pending-disabled/no-provider/failed, attempt stamps, retry|phase5 (mock SMTP+Graph)|Done (mock-proven)|
+|P5-04|FB moderation settings per client (spam/abuse/link/phone/competitor × off/approval/hide/delete, word lists, registry Channels section, platform defaults, own-domain link exempt, complaint ≠ abuse)|phase5 pure+HTTP|Done (mock-proven)|
+|P5-05|Moderation queue+audit+decisions approve/hide/delete/restore(unhide), Graph failure stays failed+502, deleted restore 409, viewer 403, cross-client 404|phase5 mock Graph|Done (mock-proven; real Page needs pages_manage_engagement + App Review)|
+|P5-06|Per-client FB order+photo parity + complaint priority + cap message; WhatsApp order (buttons) + photo (media download) parity; shared order-flow, client shop context, honest lead fallback|phase5 mock Graph/shop|Done (mock-proven)|
+|P5-07|Email delivery status log (invite/lead/alert/test/stock-alert, masked recipient) + owner/portal list endpoints + email-status summary|phase5 mock SMTP|Done (mock-proven)|
+|P5-08|Migration 20261227000000 additive (push stamps, stock attempt columns, fb_comment_moderation, email_deliveries); README/API-CONTRACT/.env.example sync|fresh PG16 migrate deploy 16/16, prisma validate, tsc|Done|
+|P5-09|Finisher dashboard aliases (Channels/phase5-alias.ts): owner `/api/dev/clients/:id` + portal `/api/portal` comment-moderation GET/PUT (global off/approval/auto + 5 frontend rules <-> canonical per-rule modes, snapshot preserves actions, canonical edits win), queue pending-only + approve=execute/reject=keep, audit decided-only + restore (deleted 409, Graph 502 classified), owner channels mirror + checkedAt, stock-alerts/status (failed inside pending), GET /api/push/status + scoped push test (portal test = portal devices only; owner+clientId = owner+that client) with ok/sentCount/lastTestAt|phase5-channels G2 + phase5-dashboard-live|Done (mock + fresh-DB live)|
+Licence keys added in Phase 5: **none** (rides chatbotMessenger /
+whatsappChannel / chatbotStockAlerts / chatbotImageSearch).
+Tests: phase5-channels 86 + all test:* suites + smoke pass; tsc clean.
+Finisher LIVE (26 Dec 2026, LOCAL ONLY, NO PUSH): fresh PostgreSQL 16
+on 5401, 16 migrations, backend prod 5400, frontend prod 3400 (API URL
+baked), mock Meta Graph/push/SMTP/shop — tests/phase5-dashboard-live.mjs
+36/36 (client cmy3f0d810001zsawjjyheyae / ck_MezXafCqweZclIc1zy9VDSny):
+FB/WA connect, channel status both scopes, approval queue via signed
+webhook -> approve hide -> audit -> restore, reject keep, auto
+hide/delete + deleted-restore 409, counts, 11 fb.moderation.* audit
+rows, push status/test both scopes, stock send notified + SMTP-reject
+stays pending (notified=false in DB), frontend / /owner /portal 200.
+Gaps (owner live): real FB Page message/comment + moderation permission/
+App Review, real WA session+template, real browser push receipt, real
+SMTP inbox, Dokploy deploy of migration. No SMS provider bundled.
+
+## Phase 6 — Answering quality loop (26 Dec 2026, LOCAL ONLY, no push, no licence keys)
+Locked answering process unchanged (clarify/none now log-only for the
+funnel, never candidate FAQ; golden runs skip learning).
+| # | Feature | Test | Status |
+|---|---|---|---|
+|P6-01|Analytics owner+portal: thumbs accuracy/coverage, avg confidence+buckets+low-confidence, unanswered funnel (asked/answered/faq/clarify/none, unanswered open/resolved/occurrences/top), clarify rate, FAQ candidate/approved/disabled/rejected+ready/stale/expired/duplicate counts, synonym counts, usage vs cap + rollup, 30d trend, period days|phase6-quality|Done|
+|P6-02|Own-key cost visibility per client: provider/model, keySource client-own/platform/none, estimated AI calls/tokens (pipeline-shape estimate, labelled), estimated amount ONLY with caller rates, billedByUs false, key never returned; owner cross-client overview rows+totals|phase6-quality|Done|
+|P6-03|FAQ bulk approve/reject/disable/enable by ids or where{status,promotionReady,search}, max 100, per-id results, empty where = no-op, viewer 403, audit|phase6-quality|Done|
+|P6-04|Duplicate warning detection: create/update/list duplicateWarnings (exact/high/similar, answer similarity, merge suggestion, non-blocking) + GET faq/duplicates pairs|phase6-quality|Done|
+|P6-05|Synonyms search/filter (search/status/language/source/canonical) owner+portal + synonyms/summary counts|phase6-quality|Done|
+|P6-06|Golden sets 50/type x ecommerce/informative/school/apartment/webcraft/generic (25 topics EN+BN, seeded kind+keyword expectations) + catalog endpoint|phase6-quality|Done|
+|P6-07|Golden runner through locked pipeline (skipLearning, concurrency 3, limit/custom questions), stored report golden_set_runs + migration 20261228000000, accuracy/avgScore/byTopic, runs list/get tenant-isolated|phase6-quality|Done|
+|P6-08|Wrong -> FAQ/synonym/knowledge fix suggestions; apply endpoint saves candidates only (FAQ needs written answer), viewer cannot run/apply|phase6-quality|Done|
+Licence keys added in Phase 6: **none**.
+Tests: phase6-quality 91 + answering 90 + phase4 76 + phase5 86 + smoke; tsc clean; prisma validate ok.
+
+## Phase 7 — Install surfaces, BACKEND/widget half (26 Dec 2026, LOCAL ONLY, no push, no licence keys)
+Rows 61/62/63/80/81/86 of the comprehensive checklist. Frontend PWA polish
+(precache/update prompt/offline retry/mobile nav/Playwright CI) is the
+frontend phase, not this repo.
+| # | Feature | Test | Status |
+|---|---|---|---|
+|P7-01|Embed duplicate guards: duplicate script include ignored (first window.ChatbotWidget wins), duplicate mounts ref-counted/idempotent (auto-mount + Next component + StrictMode = one host/launcher), unmount only at zero, stray host reused, state() diagnostics, no SW on client origin|phase7-install (bundle in fake DOM, script run twice)|Done|
+|P7-02|Script attrs: canonical data-chatbot-key+data-api-url auto-mount; data-language/data-default-language, data-show=false loads without mounting, data-title/greeting/primary-color; bare-origin apiUrl normalised to /api|phase7-install|Done|
+|P7-03|Next/React install guards: copy-one-file ChatbotEmbed (widget/ + store-integration/, identical) and @webcraft/chatbot-widget — show=false loads nothing, toggle back mounts, duplicate components one widget, bare-origin apiUrl, load failure silent|phase7-install (source+bundle contract)|Done|
+|P7-04|Language end-to-end: normalise bn/bn-BD/bangla/en/en-US, prop/script/server-config, config refetch on prop change, voice follows config until toggled, language sent with stream/message/action/photo; image-search explicit language wins over caption|phase7-install|Done|
+|P7-05|Cards/photo/history parity fallback (backend widget): stream done + non-stream fallback + action + photo replies all keep cards/sources/recommendations/actions/checkout/quick/session; GET /api/chat/history tenant-scoped restore (cards+quote, foreign=empty, read-only) and widget restores only while untouched|phase7-install|Done|
+|P7-06|SDK chatbot-server 6.4.0: clientSecret (config+CHATBOT_CLIENT_SECRET) as x-chatbot-client-secret, verified secret satisfies domain allowlist incl. strict no-Origin, wrong/revoked 401 classified; frontendUrl (config+env) portalSsoUrl on frontend origin, throws without it (never backend base); history()+embedSnippet(); shipped dist/ (gitignore exception + prepack build)|phase7-install (dist import + live local server)|Done|
+|P7-07|CLI 6.4.0: init script = canonical one-liner byte-shape, next/react = self-contained component (no private package needed) + env/notes with domain prerequisite; ping live = health + embed bundle + public-config with classified refusal, exit codes|phase7-install (init temp dirs + ping vs local server)|Done|
+|P7-08|Canonical snippet + README truth: one snippet shape in portal/owner/own-client/CLI/SDK/README; install <5min section with domain prerequisite stated, private-package truth (copy-one-file path), NEXT_PUBLIC rebuild warning; widget 6.4.0 everywhere; env sync incl. CHATBOT_CLIENT_SECRET|phase7-install + v7 env sync|Done|
+Licence keys added in Phase 7: **none**.
+Phase 7 counts: 8 rows — 8 Done, 0 Partial, 0 Pending (backend/widget half).
+Tests: phase7-install 80 (real headless Chromium fresh-HTML duplicate/show/
+refcount/history-card, SDK dist live local, CLI init+ping live, guard/history
+units) + typecheck + smoke + phase4 76 + phase2 62 + phase3 108 +
+preset-lines 92 + owner-model 51 + cors 36 + v54 + v7 85 + phase5 86 +
+phase6 91 + answering 90; build:widget 6.4.0 (263 KB) + build:packages;
+npm pack dry-run both packages include dist. Not pushed (owner: push once
+at end). Licence keys added: none.
+
+## Phase 8 — Scale/security hardening, BACKEND (26 Dec 2026, LOCAL ONLY, no push, no licence keys)
+| # | Feature | Test | Status |
+|---|---|---|---|
+|P8-01|Durable webhook dedupe: envelope (webhook_events) + per-event FB comment/message + WA message claims (clientKey-scoped keys) + legacy env-FB claims; failed delivery reclaimable, processed dedupes; payload secret-redacted + size-capped; 30d cleanup|phase8 restart simulation (memory cleared, DB rows remain)|Done|
+|P8-02|Durable owner-token revocation: revoked_tokens (hash only, additive migration 20261229000000), owner routes DB-check, other guards 30s cache refresh (startup + REVOCATION_CACHE_TTL_MS)|phase8 logout->401, cache-clear+refresh->still 401|Done|
+|P8-03|Durable rate buckets: public per-(client,IP) atomic DB increment (window in unique key), owner dev-login + portal portal-login lockouts in rate_limit_buckets; in-memory fallback only on DB failure|phase8 bucket restart/window/isolation + lockout restart|Done|
+|P8-04|Strict domain default: DOMAIN_ALLOWLIST_STRICT unset = strict in production, relaxed in dev; verified client secret satisfies allowlist; explicit false opts out (warned)|phase8 guard prod/dev/opt-out|Done|
+|P8-05|CORS prod warning + startup security warnings (CORS unset/*, TRUST_PROXY=true, strict opt-out, LICENSE_MODE, plain DEV_PASSWORD) in startup log + /api/dev/system securityWarnings|phase8 warning units|Done|
+|P8-06|Audit pagination/filters: canonical page/pageSize/q/action/actorType/clientKey + legacy limit/search aliases (canonical wins), actionPrefix/entity/from/to, q over action/entity/entityId/actorType/actorId/clientKey, data array + total/page/pageSize/counts/pagination; metadata redacted on write+read|phase8 audit HTTP|Done|
+|P8-07|Client list pagination/search: canonical page/pageSize/q/status/mode (insider/outsider/legacy) + legacy limit/search aliases (canonical wins), counts KPI {total,returned,active,insider,outsider,legacy,capRisk,missingDomain} over filtered set, q over name/clientKey/businessType/shop URL/domain substring/portal email, session counts scoped to page keys, secret hash never returned|phase8 500-client seed/list/search/filter/counts/perf|Done|
+|P8-08|Secrets grep/redaction: audit metadata, registry drafts (deep nested), webhook payloads, memory-audit reads redacted; README/API/.env.example/connect samples grep clean each run|phase8 redaction + sample grep|Done|
+|P8-09|Single-instance constraint removed for dedupe/revocation/rate/lockout; remaining per-instance items documented (schedulers interval=0 on extras, flow state, OAuth nonces, activity log, <=30s caches) in README Phase 8|phase8 docs assertions|Done|
+|P8-10|XFF spoof/trust proxy: TRUST_PROXY default 1 hop, trusted req.ip only (never raw x-forwarded-for/-proto) for rate/lockout/audit/base-url|phase8 spoofed-prefix lockout + clientIp unit|Done|
+|P8-11|Cross-client isolation: dedupe keys, rate buckets, client secret, domain allowlist, audit clientKey filter all client-scoped|phase8 isolation sections|Done|
+Licence keys added in Phase 8: **none**.
+Tests: phase8-scale-security 90 (mock DB + restart simulation + 500-client
+seed/list/search/filter/perf + XFF spoof + isolation + secrets grep) +
+ALL test:* suites + smoke pass; tsc/prisma validate clean. LIVE fresh
+PostgreSQL 5401 (db chatbot_phase8, 18 migrations incl. phase8), backend
+prod 5400 NODE_ENV=production, 500 clients seeded: list page1 100/total500
+in ~0.1s, search needle=1 (sessions 30), audit actionPrefix total15
+metadata redacted, CORS+plain-password startup warnings, strict no-Origin
+403 / allowed 200, rate limit 200/200/429, webhook replay = 1 row,
+logout->401, XFF-spoof lockout 429; after RESTART revoked token 401,
+lockout 429, rate bucket 429, webhook replay still 1 row. Canonical
+frontend params page/pageSize/q/status/mode + audit
+action/actorType/clientKey with total+counts verified. Not pushed.

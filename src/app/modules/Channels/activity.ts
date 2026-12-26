@@ -1,10 +1,12 @@
 /**
- * V6 (C-01/C-03) — in-memory channel activity log + webhook dedupe.
- * Mirrors the V5.5 Facebook module's approach: bounded, restart-volatile,
- * admin/debug visibility without a DB table. Dedupe matters because Meta
- * retries webhook deliveries; a restart clears it (documented Partial —
- * Meta's own private-reply-once rule still protects comment replies).
+ * V6 (C-01/C-03) — channel activity log + webhook dedupe.
+ * Activity stays a bounded in-memory debug log. Phase 8: dedupe is DURABLE
+ * (webhook_events, provider "channel-event", key includes clientKey so the
+ * same Meta id under two clients can never collide) and survives restart /
+ * is shared across instances; the sync in-memory claim remains only as the
+ * DB-down fallback inside claimDurableEvent.
  */
+import { claimDurableEvent } from "../../../shared/durable-state";
 export interface ChannelActivity { channel: string; kind: string; detail: string; clientKey?: string; at: Date }
 export const channelActivityLog: ChannelActivity[] = [];
 
@@ -25,3 +27,9 @@ export function claimChannelEvent(key: string, now = Date.now()): boolean {
   return true;
 }
 export const __resetChannelDedupe = (): void => seen.clear();
+/** Phase 8 durable per-event claim (comment id / message id). */
+export async function claimChannelEventDurable(key: string, clientKey?: string): Promise<boolean> {
+  if (!claimChannelEvent(key)) return false; // fast path, same process
+  const out = await claimDurableEvent("channel-event", key, { clientKey, channel: key.split(":")[0] });
+  return out.claimed;
+}

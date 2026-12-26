@@ -16,6 +16,7 @@ import { SETTING_KEYS } from "../Settings/settings.keys";
 import { FEATURE_CATALOG, SETTINGS_CATALOG } from "../Developer/dev.catalog";
 import { KnowledgeBaseService } from "../KnowledgeBase/knowledgebase.service";
 import { PortalError } from "./portal.auth";
+import { buildInstallSnippet } from "../../../shared/install-snippet";
 
 const db = prisma as any;
 const safe = async <T>(fn: () => Promise<T>, fallback: T): Promise<T> => { try { return await fn(); } catch { return fallback; } };
@@ -37,7 +38,7 @@ export async function licenceSummary(clientKey: string) {
   };
 }
 
-export async function dashboard(clientKey: string) {
+export async function dashboard(clientKey: string, baseUrl = "") {
   const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
   const [sessions, messages, leads, unanswered, usage, cap, kb, channels, licence] = await Promise.all([
     safe(() => prisma.chatSession.count({ where: { clientKey } }), 0),
@@ -51,8 +52,11 @@ export async function dashboard(clientKey: string) {
     licenceSummary(clientKey),
   ]);
   const sessionsThisMonth = await safe(() => prisma.chatSession.count({ where: { clientKey, createdAt: { gte: monthStart } } }), 0);
+  const install = baseUrl ? buildInstallSnippet(clientKey, baseUrl) : null;
   return {
-    clientKey, generatedAt: new Date().toISOString(),
+    clientKey, clientId: clientKey, generatedAt: new Date().toISOString(),
+    // Phase 4 row 6: canonical copyable snippet always on the dashboard payload.
+    install, installSnippet: install?.snippet || null,
     usage: { messagesThisMonth: usage, monthlyMessageCap: cap, sessions, sessionsThisMonth, messages },
     leads, unansweredOpen: unanswered, knowledge: kb, channels, licence,
   };
@@ -240,13 +244,6 @@ export async function channelsStatus(clientKey: string) {
 }
 
 export function installSnippet(clientKey: string, baseUrl: string) {
-  const base = baseUrl.replace(/\/+$/, "");
-  return {
-    clientKey,
-    script: `<script src="${base}/embed/widget.js" data-chatbot-key="${clientKey}" data-api-url="${base}/api" async></script>`,
-    react: `<ChatbotEmbed clientKey="${clientKey}" apiUrl="${base}/api" />`,
-    env: `NEXT_PUBLIC_CHATBOT_KEY=${clientKey}\nNEXT_PUBLIC_CHATBOT_API_URL=${base}/api`,
-    note: "Add your website domain to the allowlist (provisioning/portal) before going live, or the widget will be refused on unlisted domains.",
-  };
+  return buildInstallSnippet(clientKey, baseUrl);
 }
 export { SETTING_KEYS };

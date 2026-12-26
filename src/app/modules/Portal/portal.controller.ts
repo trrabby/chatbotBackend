@@ -22,6 +22,7 @@ import {
   resetSettingsSection, saveRegistryDraft, updateSettingsRegistry, updateSettingsSection,
 } from "../Settings/settings.registry";
 import { testAiSettings, testChannelSettings, testEmailSettings, testWebhookSettings } from "../Settings/settings.tests";
+import { listEmailDeliveries } from "../Email/email.service";
 import { memoryStorage } from "../KnowledgeBase/memory.service";
 import { getMirrorStatus, syncMirror } from "../Mirror/mirror.service";
 import {
@@ -40,7 +41,7 @@ const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => async (r
   }
 };
 const baseUrlOf = (req: Request): string =>
-  (config.backendPublicUrl || `${String(req.header("x-forwarded-proto") || req.protocol).split(",")[0]}://${req.get("host")}`).replace(/\/+$/, "");
+  (config.backendPublicUrl || `${req.protocol}://${req.get("host")}`).replace(/\/+$/, "");
 
 export const PortalController = {
   login: wrap(async (req, res) => {
@@ -82,7 +83,7 @@ export const PortalController = {
     const domain = String(req.query.domain || (Array.isArray(row?.allowedDomains) ? row.allowedDomains[0] : "") || "");
     res.json({ success: true, data: { suggestedPassword: suggestPresetPassword({ domain, name: row?.shopName || String(req.query.name || "") }), note: "Suggestion only — crypto-random each time (Regenerate changes it); edit it before saving; never derived from the licence key or the date." } });
   }),
-  dashboard: wrap(async (req, res) => res.json({ success: true, data: await svc.dashboard(principalOf(req).clientKey) })),
+  dashboard: wrap(async (req, res) => res.json({ success: true, data: await svc.dashboard(principalOf(req).clientKey, baseUrlOf(req)) })),
   usage: wrap(async (req, res) => res.json({ success: true, data: await svc.usage(principalOf(req).clientKey) })),
   licence: wrap(async (req, res) => res.json({ success: true, data: await svc.licenceSummary(principalOf(req).clientKey) })),
   leads: wrap(async (req, res) => res.json({ success: true, data: await svc.listLeads(principalOf(req).clientKey, { status: String(req.query.status || "") || undefined, limit: Number(req.query.limit) || undefined }) })),
@@ -173,6 +174,13 @@ export const PortalController = {
     delete overrides.smtp_password; delete overrides.password;
     res.json({ success: true, data: await testEmailSettings({ scope: "client", clientKey: p.clientKey, to: b.to, verifyOnly: b.verifyOnly, overrides,
       actor: { actorType: "portal", actorId: p.userId, ip: ipOf(req) } }) });
+  }),
+  emailDeliveries: wrap(async (req, res) => {
+    const p = principalOf(req);
+    res.json({ success: true, data: await listEmailDeliveries({
+      clientKey: p.clientKey, kind: String(req.query.kind || "") || undefined,
+      status: String(req.query.status || "") || undefined,
+      limit: Number(req.query.limit || 50) || 50 }) });
   }),
   testAi: wrap(async (req, res) => {
     const p = principalOf(req); const b = (req.body || {}) as any;

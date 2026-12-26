@@ -21,6 +21,48 @@ frontend when `FRONTEND_URL` (alias `CHATBOT_FRONTEND_URL`) is set, else answer 
 pointer message. `/health` + `/api/health` stay JSON; `/embed/*`
 widget script unchanged.
 
+## Phase 8 — scale/security (26 Dec 2026, backend, no licence keys)
+
+Additive only; `data` shapes unchanged, pagination rides alongside.
+
+- **Client list pagination/search:** `GET /api/dev/clients?page=&pageSize=&q=&status=&mode=&businessType=`
+  and `GET /api/admin/clients?page=&pageSize=&q=` (`limit`/`search` accepted
+  as aliases) — `pageSize` default 100, max 500; response `{success,
+  data: [...], total, page, pageSize, counts, pagination: {page,
+  pageSize, limit, total, totalPages, hasMore}}`. Canonical params win
+  when both forms are sent. Owner `counts` = filtered-set KPIs
+  {total, returned, active (ACTIVE|TRIAL), insider, outsider, legacy,
+  capRisk (>=80% of monthly cap used), missingDomain} — the dashboard's
+  unfiltered fetch therefore gets global KPIs; each row also carries
+  `usage.messagesThisMonth`. Search matches name/clientKey/businessType/
+  shop API URL/domain (substring) and portal owner email/username
+  (case-insensitive). `mode` = insider|outsider|legacy (admin-only alias
+  accepted; `all` = no filter); `status` = licence status (`all` = none). Frontend lists/dropdowns that need every
+  client should page or pass `limit=500`.
+- **Audit pagination/filters:** `GET /api/dev/audit?page=&pageSize=&q=&action=&actorType=&clientKey=`
+  (legacy `limit`/`search` aliases accepted, canonical wins; plus
+  actionPrefix/entity/from/to) — `pageSize` default 50, max 200; same
+  `data` array + `total`/`page`/`pageSize`/`counts`/`pagination` shape.
+  `q` searches action/entity/entityId/actorType/actorId/clientKey;
+  `action=all`/`actorType=all` = no filter.
+  Metadata is secret-redacted on read.
+- **Durable security state:** webhook/channel dedupe (`webhook_events`),
+  owner-token revocation (`revoked_tokens`, hash only; logout immediate on
+  owner routes, ≤30 s cache elsewhere), public rate buckets and
+  owner/portal login lockouts (`rate_limit_buckets`) persist across
+  restart and are shared across instances. In-memory fallback only when
+  the DB is unavailable.
+- **Client IP / XFF:** `TRUST_PROXY` default `1` (Dokploy/Traefik hop);
+  rate limits, lockouts and audit use the trusted `req.ip`, never the raw
+  `x-forwarded-for` header. `TRUST_PROXY=false` when directly exposed.
+- **Strict domain default:** `DOMAIN_ALLOWLIST_STRICT` unset = strict in
+  production (no-Origin calls on domain-allowlisted clients refused unless
+  the verified client secret is presented), relaxed in development.
+- **Production warnings:** startup log + `GET /api/dev/system`
+  `securityWarnings[]` (e.g. `CORS_ORIGINS` unset in production).
+- Migration `20261229000000_phase8_scale_security` additive; licence keys
+  added: **none**.
+
 ## Auth modes
 
 | Caller | Credential | Notes |
@@ -90,6 +132,9 @@ Memory (mounted on the knowledge router): `GET /knowledge/website/sources|runs|d
 `POST /api/channels/facebook/oauth|manual-token` ·
 `GET|POST /api/channels/facebook/webhook` ·
 `GET|POST /api/channels/whatsapp/webhook` · `POST /api/channels/whatsapp/send` ·
+`GET|PUT|PATCH|POST /api/channels/facebook/moderation/settings` ·
+`GET /api/channels/facebook/moderation/queue?status=` ·
+`POST /api/channels/facebook/moderation/queue/:id/approve|hide|delete|restore` ·
 Legacy single-page: `GET|POST /api/facebook/webhook`, `GET /api/facebook/activity` ·
 `GET|POST /api/connector/config`, `POST /api/connector/test`
 (auth: portal session bound to client, or server service key).
@@ -167,11 +212,84 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   cap; WhatsApp = master + `whatsappChannel` +
   `chatbot_whatsapp_enabled` + `chatbot_show` + monthly cap. Cap 0 (or
   usage at cap) blocks handling and never increments usage.
-- Phase 0 stock alerts: no real sender yet. Subscribe returns
-  `status:"waiting-stock", deliveryStatus:"pending-no-provider"`;
-  list status `waiting-stock|ready-pending-send|notified`; check
-  returns `{checked,ready,notified,pending[{id,status,reason}]}` and
-  `notified` is set only after a real send (never yet).
+- Phase 5 stock alerts: real send by contact — email via platform SMTP,
+  phone via client WhatsApp (template `STOCK_ALERT_WHATSAPP_TEMPLATE`
+  or 24h-window text), Messenger session via Page token; staff push is
+  heads-up only. Subscribe returns
+  `status:"waiting-stock", deliveryStatus:"waiting-stock"`; list status
+  `waiting-stock|ready-pending-send|notified` plus
+  `attemptCount/lastAttemptAt/lastChannel/lastError/notifiedChannel/
+  notifiedAt`; check returns `{checked,ready,notified,pending[{id,
+  status,reason}]}` with pending status
+  `pending-disabled|pending-no-provider|pending-failed`; `notified`
+  only after a provider accepts.
+- Phase 5 web push: `GET /api/push/config` →
+  `{enabled,senderReady,publicKey}`; subscribe/unsubscribe as before
+  (owner/portal only); `GET /api/push/status?audience=portal|owner
+  [&clientId=]` → `{configured,senderReady,subscriptions,lastSentAt,
+  lastTestAt,lastError,events{lead,unanswered},checkedAt}` (portal =
+  bound client's devices; owner = owner devices + that client's portal
+  devices when `clientId` given); `POST /api/push/test
+  {audience,clientId?}` sends a real test push in the same scope →
+  `{attempted,sent,pruned,failed,code,ok,sentCount,lastTestAt,message}`
+  (`ok` only when a push service accepted ≥1). Lead/unanswered events
+  push automatically (owner all clients, portal bound client); 404/410
+  subscriptions are pruned. Payload `{title,body,url,tag,data}`.
+- Phase 5 FB comment moderation (per client, rides `chatbotMessenger`):
+  settings `{modes:{spam,abuse,link,phone,competitor:
+  "off"|"approval"|"hide"|"delete"},competitorWords[],spamWords[],
+  abuseWords[]}` (also registry keys `fb_moderation_*` in Channels
+  settings; platform rows are defaults). Flagged comments are queued
+  before any auto-reply; approval waits for a human, hide/delete call
+  Graph, failure = status `failed` + error (retry via decision
+  endpoints, classified 502). Queue item `{id,commentId,postId,
+  senderId,senderName,message,matchedRules[{rule,mode,evidence}],mode,
+  status:pending|approved|hidden|deleted|restored|failed,action,
+  actorType,actorId,graphStatus,error,decidedAt,decidedBy,...}`.
+  Restore = unhide; deleted → 409 (Meta has no undelete). Portal
+  viewer = 403 on settings/decisions; cross-client = 404.
+- Phase 5 dashboard aliases (finisher reconciliation; frontend
+  `lib/phase5-logic.ts` contract, canonical model above unchanged):
+  base `/api/portal` (bound client, writes staff+) or
+  `/api/dev/clients/:id` (owner; `:id` = ClientConfig id or clientKey).
+  `GET|PUT {base}/facebook/comment-moderation` ↔
+  `{mode:"off"|"approval"|"auto",rules:[{key:"spam"|"abuse"|
+  "external-link"|"phone-number"|"competitor-mention",enabled,
+  action:"hide"|"delete",keywords[]}],pageConnected,
+  moderationPermission:null (unproven until Graph/App Review),
+  licensed,counts{pendingApproval,hidden,deleted,restored}}` —
+  approval maps enabled rules to canonical `approval`, auto to their
+  hide/delete, off to all-off (dashboard shape snapshotted so actions
+  survive mode switches; canonical changes elsewhere win on read).
+  `GET {base}/facebook/comment-moderation/queue?page&pageSize` →
+  pending only `{items[{id,commentId,message,authorName,permalink,
+  ruleKey,proposedAction,status,createdAt}],total,page,pageSize}`;
+  `POST …/queue/:id/approve {action}` executes hide/delete,
+  `POST …/queue/:id/reject` keeps the comment (canonical approve).
+  `GET …/audit?page&pageSize` → decided rows only
+  `{items[{…,action:hide|delete|keep|restore,actor,status,restorable,
+  error}],total,page,pageSize}`; `POST …/audit/:id/restore` unhides
+  (deleted → 409 `MODERATION_STATE_CONFLICT`, Graph failure → 502
+  `MODERATION_GRAPH_FAILED` with the Graph message).
+  `GET {base}/channels` = Phase 4 channel shape + `checkedAt`
+  (owner mirror added). `GET {base}/stock-alerts/status` →
+  `{licensed,enabled,pending,sent,failed,total,lastRunAt,lastError,
+  delivery{email,whatsapp,messenger},recentFailures[{productName,
+  channel,error,at}]}` (failed sends stay inside `pending`).
+- Phase 5 order/photo parity: per-client FB + WhatsApp run the order
+  state machine (`ORDER:<id>` postback/button, "Order this", in-flow
+  name/phone/address/confirm; lead `channel:"messenger"|"whatsapp"`,
+  real guest order only `MESSENGER_ORDER_ENABLED=true` + numeric ids)
+  and photo search (`chatbotImageSearch`-gated; WA media download via
+  Graph). Cap/toggle gates unchanged.
+- Phase 5 email delivery status: `GET
+  /api/dev/settings-registry/email-deliveries?clientKey&kind&status&
+  limit` (owner) and `GET /api/portal/settings-registry/
+  email-deliveries` (own client) →
+  `{items[{id,clientKey,kind,recipient(masked),recipientDomain,status:
+  sent|failed|skipped,code,messageId,latencyMs,detail,createdAt}],
+  summary{sent,failed,skipped,last}}`; email-status also carries
+  `deliveries` summary.
 - Connector routes: `GET|PUT /api/dev/clients/:id/connector-routes`,
   `POST …/connector-routes/preset {preset,backendBaseUrl,websiteUrl,confirmReplace?}`
   (Phase 0: preset over saved/edited routes without `confirmReplace:true`
@@ -247,7 +365,7 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   or localhost; other origins 403 `DOMAIN_NOT_ALLOWED`.
 
 ## Orbit launcher + preset lines (17 Dec 2026, no licence keys)
-- Widget 6.3.0 (Phase 3: preset tap re-resolves urlTemplate against public-config clientUrls, scheme guard; 6.2.0 mirror cards[] rendering (safe URLs, React text) + orbit launcher (`cb-orbit` plum/pink disc, ring + scatter
+- Widget 6.4.0 (Phase 7: duplicate script/mount guards, data-language/data-show attrs, language sent with chat/photo, history restore, photo-reply parity; 6.3.0 Phase 3: preset tap re-resolves urlTemplate against public-config clientUrls, scheme guard; 6.2.0 mirror cards[] rendering (safe URLs, React text) + orbit launcher (`cb-orbit` plum/pink disc, ring + scatter
   discs, hover/tap scale, typing/unread pulse + badge, safe-area,
   reduced-motion) in `widget/ChatWidget.tsx`, rebuilt `public/embed/widget.js`.
 - Preset line (canonical): `{id,labelEn,labelBn,queryEn,queryBn,icon,
@@ -478,3 +596,179 @@ features[], featuresBn[], ctaUrl, ctaLabel, ctaLabelBn, demoUrl,
 highlighted, sortOrder}`. Package/product `ctaUrl` =
 `mirror_site_base_url` + package template (default
 `https://webcraft.com.bd/packages/{slug}`).
+
+## Phase 4 — Portal inbox / channels / memory documents (26 Dec 2026, no licence keys)
+
+Portal-session auth on every route; tenant = session clientKey only.
+Writes staff+ (viewer read-only). Errors `{success:false, code, message, messageBn}`.
+
+### Inbox / leads / conversations / unanswered
+- `GET /api/portal/inbox?tab=leads|conversations|unanswered&search=&status=&page=1&pageSize=20`
+  → `data {tab, items, total, page, pageSize, counts:{leads, conversations, unanswered}}`.
+  Counts = tenant tab totals (unanswered = open); total = filtered.
+  Lead status filter NEW|CONTACTED|CONVERTED|CLOSED; conversation
+  active|closed|archived; unanswered open|resolved|handled|ignored.
+  Bad tab/status → 400 `INBOX_TAB_INVALID` / `LEAD_STATUS_INVALID`.
+- `GET /api/portal/leads/:id` → lead `{id,name,phone,email,address,channel,source,productInterest,optIn,status,assignedTo,note,linkedOrderRef,lastContactedAt,createdAt,updatedAt}`; foreign/missing → 404 `LEAD_NOT_FOUND`.
+- `PATCH /api/portal/leads/:id {status?, assignedTo? (string|null), note? (string|null, ≤2000)}`
+  (≥1 field; CONTACTED stamps lastContactedAt) → updated lead.
+- `GET /api/portal/leads/export.csv?status=&search=` → `text/csv` download
+  (columns id,name,phone,email,address,channel,source,productInterest,status,assignedTo,note,optIn,linkedOrderRef,createdAt,updatedAt; max 10,000 rows).
+- `GET /api/portal/conversations/:sessionId` → `{id, sessionId, channel, status, visitorId, userId, messageCount, truncated, createdAt, updatedAt, messages:[{id,role,content,intent,createdAt}]}` chronological (≤1,000); missing → 404 `CONVERSATION_NOT_FOUND`.
+- `POST /api/portal/unanswered/:id/faq {answer?}` → 201/200
+  `{faq, candidate, created, needsAnswer, unanswered, note}`; candidate FAQ
+  (approval flow), idempotent per question, unanswered marked handled.
+
+### Channels
+- `GET /api/portal/channels` → `{facebook, whatsapp, channels[], licensed:{facebook,whatsapp}, cap:{monthlyMessageCap,messagesThisMonth,capReached}, note}`.
+  Channel object: `{channel,id,connected,status,hasToken,pageIdMasked,pageName,phoneNumberIdMasked,displayPhoneNumberMasked,verifiedName,connectedVia,connectedAt,webhookUrl,webhookStatus,webhookSubscribed,lastTest,lastTestAt,lastError,lastEventAt,updatedAt,licensed,licenceReason,gate:{ok,reason}}`.
+  No token/secret fields ever; ids masked (`••••7890`).
+- `POST /api/portal/channels/facebook/connect {pageId, pageName?, pageAccessToken?}` → 201 channel object (+`webhookSubscribed`, `warning?`).
+  `POST /api/portal/channels/whatsapp/connect {phoneNumberId, displayPhoneNumber?, accessToken?}` → 201.
+  Blank/omitted token on reconnect keeps the saved token **only for the
+  same Page/number**; a different id without a token → 400
+  `CHANNEL_CONNECT_INVALID`. Omitted pageName/displayPhoneNumber keep
+  the saved values.
+  Feature gate → 403 `CHANNEL_FEATURE_NOT_GRANTED`; bad payload → 400
+  `CHANNEL_CONNECT_INVALID`; id on another client → 409
+  `CHANNEL_ALREADY_CONNECTED`; encryption unconfigured → 503
+  `CHANNEL_ENCRYPTION_NOT_CONFIGURED`. Tokens encrypted at rest.
+- `POST /api/portal/channels/{facebook|whatsapp}/disconnect` → channel object + `disconnected:true` (token cleared); none connected → 404 `CHANNEL_NOT_CONNECTED`.
+- `POST /api/portal/channels/{facebook|whatsapp}/test` → real Graph identity
+  call; success `{ok:true, testedAt, identity:{pageIdMasked,pageName}|{phoneNumberIdMasked,displayPhoneNumberMasked,verifiedName,qualityRating}, ...channel}`;
+  failure classified 404 `CHANNEL_NOT_CONNECTED` / 403 feature / 422
+  `CHANNEL_TOKEN_INVALID` / 502 `CHANNEL_GRAPH_UNREACHABLE|CHANNEL_GRAPH_ERROR`,
+  persisted to lastTest/lastError. Cap/toggles gate message handling
+  (reported in `gate`/`cap`), not the identity test.
+
+### Memory documents / sources / pagination
+- `POST /api/portal/memory/documents` multipart `file` (+ optional
+  title/language/visibility/category/status) txt/md/csv/json/pdf/docx ≤5 MB
+  → 201 `{document, entry, index:{chunks,reembedded,reused}, extraction}`.
+  Published (searchable) unless `status=draft`. Errors: 400
+  `DOCUMENT_REQUIRED|DOCUMENT_TYPE_UNSUPPORTED`, 413 `DOCUMENT_TOO_LARGE`,
+  422 `DOCUMENT_NO_TEXT`.
+- `GET /api/portal/memory/documents?page=&pageSize=&search=` →
+  `{items:[document (bodyPreview, filename, format, bytes, chunkCount, searchable, …)], total, page, pageSize, counts:{documents,published,draft,chunks}}`.
+- `DELETE /api/portal/memory/documents/:id` → `{id, deleted:true}`; `POST /api/portal/memory/documents/:id/reindex` → `{document, entry, index}`; missing/foreign/non-upload → 404 `DOCUMENT_NOT_FOUND`.
+- `GET /api/portal/memory/sources` → `{items:[source + {url,status,progress:{status,pagesFetched,pages,skipped,created,updated,unchanged,errors,startedAt,finishedAt},pages,entries,chunks,errors,lastError,lastFetch,latestRun}], sources, total}`.
+- `POST /api/portal/memory/sources {url, maxPages?, status?, scheduleHours?, wait?}` →
+  202 `{started:true,status:"queued",url,note}` (poll sources), or with
+  `wait:true` 201 `{started:true,status,run,source}`. Unapproved domain /
+  SSRF refusals classified as before; bad URL → 400 `MEMORY_SOURCE_URL_INVALID`.
+- `POST /api/portal/memory/sources/:id/refresh {wait?}` → 202 queued or 200 run result; `DELETE /api/portal/memory/sources/:id` → `{id,deleted:true,deletedEntries,domain}`; missing → 404 `MEMORY_SOURCE_NOT_FOUND`.
+- `GET /api/portal/memory?page=&pageSize=&search=&status=&sourceType=` →
+  `{items, entries, total, page, pageSize, counts:{entries,published,draft,documents,websiteEntries,chunks}}` (backend totals, correct >500).
+  `GET /api/portal/knowledge?page=&pageSize=` → `{items,total,page,pageSize}` (array form unchanged without pagination params).
+
+### Install
+- `GET /api/portal/dashboard` always includes `clientId`,
+  `install{clientKey,clientId,apiUrl,snippet,script,react,env,note}` and
+  `installSnippet` (== install.snippet). `GET /api/portal/install-snippet`
+  returns the same install object. Snippet is canonical everywhere
+  (portal, owner create/rotate/embed, own-client):
+  `<script src="<backend>/embed/widget.js" data-chatbot-key="<clientID>" data-api-url="<backend>/api" async></script>`.
+
+## Phase 6 — Answering quality loop (26 Dec 2026, backend, no licence keys)
+
+Locked answering process unchanged. Owner scope
+`/api/dev/clients/:id/...`, portal scope `/api/portal/...` (viewer reads,
+staff writes, tenant = session clientKey). Errors classified
+`{success:false, code, message, messageBn}`.
+
+- `GET .../answering/analytics?days=30&inputRatePer1M=&outputRatePer1M=&currency=`
+  (alias `.../quality/analytics`; days 0 = all time) →
+  `{clientKey, businessType, period, accuracy{thumbsUp, thumbsDown,
+  thumbsAccuracy, feedbackCoverage, avgConfidence, confidenceBuckets,
+  lowConfidence}, funnel{asked, answered, faqHits, pipelineAnswers,
+  clarify, none, answerRate, faqHitRate, clarifyRate, noneRate,
+  unanswered{total, occurrences, byStatus, open, resolved, ignored,
+  resolutionRate, top[]}, definitions}, clarify{count, rate, threshold},
+  faq{total, byStatus, candidates, approved, disabled, rejected,
+  candidatesReady, stale, expired, duplicatePairs, totalUses},
+  synonyms{total, byStatus, candidates, approved},
+  usage{messagesThisMonth, monthlyMessageCap, remaining, capUsedPercent,
+  periodRollup}, costVisibility{provider, model, keySource:
+  client-own|platform|none, ownKeyConfigured, estimatedAiCalls,
+  estimatedTokensIn, estimatedTokensOut, byKind, isEstimate:true,
+  billedByUs:false, estimatedCost|null}, trend[]}`.
+  `estimatedCost` is non-null only with caller-supplied provider rates —
+  own-key usage visibility, never fake billing. Clarify/none outcomes are
+  logged log-only from Phase 6 (never candidate FAQ).
+- `GET /api/dev/quality/analytics` (owner) → per-client rows + totals
+  (asked, rates, thumbs accuracy, FAQ/unanswered counts, usage/cap,
+  keySource/provider/model, estimated calls/tokens/cost).
+- `POST .../faq/bulk {action: approve|reject|disable|enable, ids[]}` or
+  `{action, where:{status: candidate|approved|disabled, promotionReady?,
+  search?}}` (max 100; empty where-match = clean no-op) →
+  `{action, status, requested, updated, failed, results[{id, ok, status?,
+  faq?, error?}]}`. Bad action → 400 `FAQ_BULK_INVALID`.
+- Duplicate warnings: FAQ create/update/list rows carry
+  `duplicateWarnings[{faqId, question, status, similarity, exact,
+  answerSimilarity, severity: exact|high|similar, suggestion}]`
+  (non-blocking). `GET .../faq/duplicates?threshold=0.82` →
+  `{threshold, total, pairs[{a, b, similarity, exact, answerSimilarity,
+  severity, suggestion}]}`.
+- `GET .../synonyms?search=&status=&language=&source=&canonical=` filtered
+  list (array, as before); `GET .../synonyms/summary` →
+  `{total, byStatus, byLanguage, bySource, canonicals[]}`.
+- Golden set (50 seeded EN+BN questions per type:
+  ecommerce/informative/school/apartment/webcraft/generic, expectations =
+  answer kind + any-of keywords, never exact wording):
+  `GET .../golden-set` → `{sets[{businessType, total:50, topics[]}]}`;
+  `GET .../golden-set?businessType=school` → `{businessType, total,
+  questions[]}`. `POST .../golden-set/run {businessType?, limit?,
+  questions?[{question, mustContainAny[], topic?, language?}]}` (staff+;
+  locked pipeline, learning skipped, concurrency 3) → 201
+  `{runId, businessType, total, passed, failed, accuracy, avgScore,
+  avgConfidence, byTopic, results[{id, topic, language, question, expected,
+  kind, reply, confidence, citations, passed, score, failures,
+  suggestions[]}], suggestions[], suggestionCounts}`.
+  Wrong → `suggestions[{type: faq|synonym|knowledge, topic, question,
+  reason, payload}]`. `GET .../golden-set/runs?limit=` +
+  `GET .../golden-set/runs/:runId` (stored report; foreign → 404).
+  `POST .../golden-set/fix-suggestions/apply {suggestions[]}` (staff+) →
+  `{requested, applied, failed, results[]}`; FAQ/synonym suggestions are
+  saved as **candidates only** (FAQ requires a written `payload.answer`),
+  knowledge suggestions are guidance only. Migration
+  `20261228000000_phase6_quality` (`golden_set_runs`, additive).
+
+## Phase 7 — Install surfaces backend (26 Dec 2026, LOCAL ONLY, no push, no licence keys)
+Rows 61/62/63/80/81/86 of the comprehensive checklist (backend/widget half;
+frontend PWA polish is the frontend phase).
+
+- **Canonical snippet everywhere** (portal, owner, own-client, CLI init,
+  SDK `embedSnippet()`, README): `<script src="<backend>/embed/widget.js"
+  data-chatbot-key="<clientID>" data-api-url="<backend>/api" async></script>`.
+  Optional `data-language="bn|en"`, `data-show="false"` (load, do not
+  mount), `data-title`, `data-greeting`, `data-primary-color`. Duplicate
+  script include is ignored; duplicate mounts are ref-counted — exactly one
+  widget; no service worker on the client origin. Bare-origin `apiUrl`
+  (no path) is normalised to `<origin>/api` by the embed/components.
+- **History restore**: `GET /api/chat/history?sessionId=&limit=` (header
+  `x-chatbot-client-key`, licence + domain guard as chat) →
+  `{sessionId, messages:[{role,content,createdAt,cards,quote}]}` (last 50,
+  max 100). Tenant-scoped to the session's client; foreign/unknown session
+  = empty list. Read-only, no usage counted.
+- **Photo parity**: `POST /api/chat/image-search` accepts `language`
+  (`bn|en`, explicit widget language wins over caption detection); the
+  widget renders picture replies with cards/sources/recommendations/
+  actions/checkout/quick replies exactly like text replies. Chat
+  stream/message/action sends carry `language` when the widget language is
+  set (prop, script attr, or server config).
+- **SDK `@webcraft/chatbot-server` 6.4.0** (private, shipped `dist/`):
+  `clientSecret` config / `CHATBOT_CLIENT_SECRET` env sent as
+  `x-chatbot-client-secret` on public calls — verified secret satisfies
+  the domain allowlist server-to-server (incl. strict no-Origin), wrong/
+  revoked = 401 `CLIENT_SECRET_INVALID`/`CLIENT_SECRET_REVOKED` (unchanged
+  codes). `frontendUrl` config / `CHATBOT_FRONTEND_URL`|`FRONTEND_URL` env;
+  `portalSsoUrl()` builds `<frontend>/portal?sso=<token>` and throws when
+  `frontendUrl` is missing (never the backend base). `history()` +
+  `embedSnippet()` added.
+- **CLI 6.4.0**: `init --framework script` writes the canonical one-liner;
+  `next|react` scaffolds a self-contained component (no private npm
+  package needed); `ping` checks health + `/embed/widget.js` bundle +
+  public-config live with classified refusal output.
+- Packages are private (not on the public registry) — docs say so; the
+  Next/React copy-one-file path (`store-integration/ChatbotEmbed.tsx`)
+  needs no package. Licence keys added: **none**.

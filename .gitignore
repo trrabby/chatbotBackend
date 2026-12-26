@@ -6,3 +6,9 @@ storage/
 *.tsbuildinfo
 .env.*
 !.env.example
+# Phase 7: SDK/widget package dist IS shipped (private packages are
+# installed from this tree/tarball; main/types point at dist/)
+!packages/chatbot-server/dist/
+!packages/chatbot-server/dist/**
+!packages/chatbot-widget/dist/
+!packages/chatbot-widget/dist/**

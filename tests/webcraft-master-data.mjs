@@ -64,7 +64,7 @@ ok(!/01[3-9]\d{8}/.test(all), "no invented phone number");
 const doc = fs.readFileSync(new URL("../docs/WEBCRAFT-MASTER-DATA.md", import.meta.url), "utf8");
 for (const e of seed) ok(doc.includes(e.body) && doc.includes(e.seedKey), "doc mirrors " + e.seedKey);
 ok(/## Unknowns/.test(doc) && /office address/i.test(doc) && /Phone/.test(doc), "doc unknowns section");
-ok(doc.includes('data-client-key="webcraft-chatbot"') && doc.includes("chatbotapi.webcraft.com.bd/embed/widget.js"),
+ok(doc.includes('data-chatbot-key="webcraft-chatbot"') && doc.includes('data-api-url="https://chatbotapi.webcraft.com.bd/api"') && doc.includes("chatbotapi.webcraft.com.bd/embed/widget.js"),
   "doc embed snippet for WebCraft frontend");
 
 /* version-aware seed decisions */

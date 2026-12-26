@@ -32,6 +32,8 @@ import { ShopProduct } from "../ShopConnector/shopconnector.types";
 import { parsePhone } from "../Verification/verification";
 import { fbConfig, isFbConfigured } from "./facebook.config";
 import { buildProductCarousel, buildQuickReplies, commentReplyFor, FbCommentEvent, FbMessageEvent } from "./facebook";
+import { moderateComment } from "../Channels/moderation";
+import { claimDurableEvent } from "../../../shared/durable-state";
 
 /** In-memory channel activity (admin/debug visibility without a DB table). */
 export const fbActivityLog: { kind: string; detail: string; at: Date }[] = [];
@@ -41,8 +43,9 @@ export function logFbActivity(kind: string, detail: string): void {
   const line = `[facebook] ${kind}: ${detail}`;
   if (/error|failed|bad|skipped|inert/.test(kind)) console.error(line); else console.log(line);
 }
-/** V5.5 webhook dedupe: bounded in-memory store, 24h expiry (Meta retries within hours).
- *  Restart clears it — documented Partial; private-reply once-per-comment is also enforced by Meta. */
+/** V5.5 webhook dedupe. Phase 8: durable via webhook_events (provider
+ *  "facebook-legacy") so a restart / second instance cannot reprocess a
+ *  Meta retry; the bounded in-memory store is the DB-down fallback. */
 const seenEvents = new Map<string, number>();
 export function claimEvent(key: string, now = Date.now()): boolean {
   for (const [k, at] of seenEvents) if (now - at > 24 * 3600_000) seenEvents.delete(k);
@@ -52,6 +55,10 @@ export function claimEvent(key: string, now = Date.now()): boolean {
   return true;
 }
 export const __resetFbDedupe = (): void => seenEvents.clear();
+export async function claimEventDurable(key: string): Promise<boolean> {
+  if (!claimEvent(key)) return false;
+  return (await claimDurableEvent("facebook-legacy", key, { channel: "facebook" })).claimed;
+}
 /** Shared Facebook gate: master licence + messenger feature + chatbot_fb_enabled + chatbot_show + cap. */
 async function fbGate(clientKey: string): Promise<{ ok: boolean; reason: string }> {
   const master = await LicenseService.isChatbotEnabled(clientKey);
@@ -141,7 +148,19 @@ export const FacebookService = {
 
   /** Page comment V5.5: private reply FIRST; public reply only claims what actually happened. */
   async handleComment(evt: FbCommentEvent, clientKey: string): Promise<void> {
-    if (!claimEvent(`comment:${evt.commentId}`)) { logFbActivity("comment-duplicate-skipped", `comment ${evt.commentId} already processed`); return; }
+    if (!(await claimEventDurable(`comment:${evt.commentId}`))) { logFbActivity("comment-duplicate-skipped", `comment ${evt.commentId} already processed`); return; }
+    // Phase 5 moderation (per-client rules) before any auto-reply; the
+    // executor resolves this env Page's token when no channel row exists.
+    const moderationLicensed = (await LicenseService.isChatbotEnabled(clientKey).catch(() => ({ enabled: false }))).enabled
+      && (await LicenseService.isFeatureEnabled(clientKey, "chatbotMessenger").catch(() => ({ enabled: false }))).enabled;
+    const moderation = moderationLicensed ? await moderateComment({
+      clientKey, pageId: fbConfig.pageId, commentId: evt.commentId,
+      postId: evt.postId, senderId: evt.senderId, senderName: evt.senderName, message: evt.message,
+    }).catch((e: any) => { logFbActivity("comment-moderation-error", String(e?.message || e).slice(0, 200)); return null; }) : null;
+    if (moderation?.suppressReply) {
+      logFbActivity("comment-moderated", `comment=${evt.commentId} mode=${moderation.mode} status=${moderation.row?.status || "?"}`);
+      return;
+    }
     if (!fbConfig.autoReplyEnabled) { logFbActivity("comment-skipped", `comment ${evt.commentId} skipped: FB_AUTO_REPLY_ENABLED=false`); return; }
     const gate = await fbGate(clientKey);
     if (!gate.ok) { logFbActivity("comment-skipped", `comment ${evt.commentId} skipped: ${gate.reason}`); return; }
@@ -164,7 +183,7 @@ export const FacebookService = {
 
   /** Messenger message: order state machine first, otherwise the normal chat brain. */
   async handleMessage(evt: FbMessageEvent, clientKey: string): Promise<void> {
-    if (evt.mid && !claimEvent(`mid:${evt.mid}`)) { logFbActivity("message-duplicate-skipped", `message ${evt.mid} already processed`); return; }
+    if (evt.mid && !(await claimEventDurable(`mid:${evt.mid}`))) { logFbActivity("message-duplicate-skipped", `message ${evt.mid} already processed`); return; }
     const gate = await fbGate(clientKey);
     if (!gate.ok) {
       logFbActivity("message-skipped", `message from ${evt.senderId} skipped: ${gate.reason}`);

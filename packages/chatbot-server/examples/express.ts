@@ -1,7 +1,8 @@
 /**
  * Express example — a shop/app backend using @webcraft/chatbot-server.
  *   npm install express @webcraft/chatbot-server
- * Env: CHATBOT_BASE_URL, CHATBOT_CLIENT_KEY, PORTAL_SSO_SECRET (server only).
+ * Env: CHATBOT_BASE_URL (backend), CHATBOT_FRONTEND_URL (portal, for SSO),
+ * CHATBOT_CLIENT_KEY (public clientID), CHATBOT_CLIENT_SECRET + PORTAL_SSO_SECRET (server only).
  */
 import express from "express";
 import { chatbotConfigFromEnv, createChatbotClient, portalSsoUrl } from "@webcraft/chatbot-server";

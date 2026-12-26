@@ -206,7 +206,7 @@ export async function testEmailSettings(input: {
       "Give a recipient for the test email, or set the notification/support/From email first.", started,
       { scope: input.scope, clientKey: input.clientKey || null }));
   const tpl = renderEmailTemplate("test", { sentAt: new Date().toISOString() });
-  const out = await sendEmail({ to, ...tpl }, input.overrides);
+  const out = await sendEmail({ to, ...tpl }, input.overrides, { clientKey: input.clientKey || null, kind: "test" });
   return done({ ...out, scope: input.scope, clientKey: input.clientKey || null, to });
 }
 export { smtpPublicView };

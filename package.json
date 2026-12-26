@@ -40,7 +40,13 @@
     "test:push": "node tests/push-subscriptions.mjs",
     "test:phase0": "node tests/phase0-truth-safety.mjs",
     "test:phase2-mirror": "node tests/phase2-mirror.mjs",
-    "test:phase3-presets": "node tests/phase3-presets-urls.mjs"
+    "test:phase3-presets": "node tests/phase3-presets-urls.mjs",
+    "test:phase4": "node tests/phase4-portal.mjs",
+    "test:phase5": "node tests/phase5-channels.mjs",
+    "test:phase6": "node tests/phase6-quality.mjs",
+    "build:packages": "tsc -p packages/chatbot-server/tsconfig.json && tsc -p packages/chatbot-widget/tsconfig.json",
+    "test:phase7": "node tests/phase7-install.mjs",
+    "test:phase8": "node tests/phase8-scale-security.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",

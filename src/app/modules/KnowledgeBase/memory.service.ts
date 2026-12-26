@@ -5,6 +5,7 @@
  * (memory.controller). Audit view reads the platform AuditLog for
  * knowledge/memory actions.
  */
+import { redactSecrets } from "../../../shared/durable-state";
 import { prisma } from "../../../shared/prisma";
 import { entryView, KnowledgeBaseService, retrieveKnowledge } from "./knowledgebase.service";
 import { MemorySourceService } from "./website.crawl";
@@ -94,7 +95,7 @@ export async function memoryAudit(q: { clientKey?: string; limit?: number } = {}
     .map((r: any) => ({
       id: String(r.id), clientKey: r.clientKey || null, actorType: r.actorType, actorId: r.actorId || null,
       action: r.action, entity: r.entity || null, entityId: r.entityId || null,
-      metadata: r.metadata || {}, ip: r.ip || null,
+      metadata: redactSecrets(r.metadata || {}), ip: r.ip || null,
       createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : null,
     }));
 }

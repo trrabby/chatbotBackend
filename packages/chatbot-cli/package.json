@@ -1,11 +1,19 @@
 {
   "name": "@webcraft/chatbot-cli",
-  "version": "6.0.0",
+  "version": "6.4.0",
   "description": "CLI for the WebCraft Chatbot Platform: scaffold a widget install (script / React / Next) and ping a chatbot service.",
   "type": "commonjs",
-  "bin": { "chatbot": "bin/chatbot.js", "webcraft-chatbot": "bin/chatbot.js" },
-  "files": ["bin", "README.md"],
-  "engines": { "node": ">=18" },
+  "bin": {
+    "chatbot": "bin/chatbot.js",
+    "webcraft-chatbot": "bin/chatbot.js"
+  },
+  "files": [
+    "bin",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
   "license": "UNLICENSED",
   "private": true
 }

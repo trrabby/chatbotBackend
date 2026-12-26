@@ -7,8 +7,15 @@ import { publicStatsHandler } from "./app/modules/Public/public.stats";
 import { onlineOnlyGuard } from "./app/modules/OfflineSync/online-only";
 import { config } from "./config";
 import { corsOptionsFromEnv, errorEnvelopeMiddleware, globalErrorHandler, notFoundHandler } from "./shared/http";
+import { trustProxySetting } from "./shared/durable-state";
 const app = express();
-app.set("trust proxy", true); // Dokploy/Hostinger reverse proxy: req.ip + protocol are the real client's
+// Phase 8 XFF-spoof fix: trust exactly ONE proxy hop by default
+// (Dokploy/Traefik). req.ip is then the XFF entry that proxy appended —
+// the real client — and attacker-supplied earlier XFF entries are ignored.
+// TRUST_PROXY=false when directly exposed; =true only behind a proxy that
+// strips inbound XFF. Rate limits/lockouts/audit read req.ip via
+// clientIp(), never the raw x-forwarded-for header.
+app.set("trust proxy", trustProxySetting());
 // CORS (17 Dec 2026 owner-login fix): reflect the request Origin (never
 // "*") with credentials allowed, so the separate frontend's
 // credentials:"include" fetches are not blocked by the browser, and

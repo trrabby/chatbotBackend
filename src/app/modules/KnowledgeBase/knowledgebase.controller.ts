@@ -20,6 +20,15 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 *
 export const KnowledgeBaseController = {
   list: wrap(async (req, res) => {
     const p = principalOf(req);
+    if (req.query.page !== undefined || req.query.pageSize !== undefined) {
+      res.json({ success: true, data: await KnowledgeBaseService.listPaged(p.clientKey, {
+        page: Number(req.query.page) || 1, pageSize: Number(req.query.pageSize) || 20,
+        status: String(req.query.status || "") || undefined,
+        search: String(req.query.search || "") || undefined,
+        sourceType: String(req.query.sourceType || req.query.source || "") || undefined,
+      }) });
+      return;
+    }
     res.json({ success: true, data: await KnowledgeBaseService.list(p.clientKey, {
       status: String(req.query.status || "") || undefined,
       visibility: String(req.query.visibility || "") || undefined,
@@ -83,7 +92,7 @@ mountPortalMemoryRoutes(router); // memory: website sources/runs/run + test retr
 router.get("/", KnowledgeBaseController.list);
 router.post("/upload", requirePortalRole("staff"), (req, res, next) =>
   upload.single("file")(req, res, (err: any) => err
-    ? res.status(400).json({ success: false, message: err.code === "LIMIT_FILE_SIZE" ? "File is too large (max 5 MB)." : `Upload failed: ${err.message}` })
+    ? res.status(err.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({ success: false, code: err.code === "LIMIT_FILE_SIZE" ? "DOCUMENT_TOO_LARGE" : "DOCUMENT_REQUIRED", message: err.code === "LIMIT_FILE_SIZE" ? "File is too large (max 5 MB)." : `Upload failed: ${err.message}`, messageBn: err.code === "LIMIT_FILE_SIZE" ? "ফাইলটি বেশি বড় (সর্বোচ্চ ৫ MB)।" : "একটি ফাইল সংযুক্ত করুন।" })
     : next()), KnowledgeBaseController.upload);
 router.post("/", requirePortalRole("staff"), KnowledgeBaseController.create);
 router.get("/:id", KnowledgeBaseController.get);

@@ -607,12 +607,29 @@ export async function runAnswering(input: AnsweringInput, deps: AnsweringDeps = 
     ? Math.max(settings.clarifyThreshold, 0.55) : settings.clarifyThreshold;
   if (settings.clarifyEnabled && items.length && confidence < clarifyBar && !input.extraFacts) {
     const reply = await composeClarify(input, extraction, items, ai);
+    // Phase 6: log-only clarify outcome for the quality funnel (reply
+    // process unchanged; never becomes a candidate FAQ).
+    if (!input.skipLearning)
+      await recordLearning(input.clientKey, {
+        sessionId: input.sessionId, question: input.message, answer: reply,
+        intent: input.intent, language: input.lang, confidence,
+        sources: citations, queries: extraction.queries, liveFacts: emptyLive,
+        logStatus: "clarify", metadata: { kind: "clarify" },
+      }, settings, synonyms).catch(() => null);
     return { kind: "clarify", reply, products: [], sources: [], citations,
       confidence, extraction, matched: items, solutionKind, liveFacts: emptyLive };
   }
-  if (!items.length)
+  if (!items.length) {
+    if (!input.skipLearning)
+      await recordLearning(input.clientKey, {
+        sessionId: input.sessionId, question: input.message, answer: "",
+        intent: input.intent, language: input.lang, confidence: 0,
+        sources: [], queries: extraction.queries, liveFacts: emptyLive,
+        logStatus: "none", metadata: { kind: "none" },
+      }, settings, synonyms).catch(() => null);
     return { kind: "none", reply: "", products: [], sources: [], citations,
       confidence: 0, extraction, matched: [], solutionKind, liveFacts: emptyLive };
+  }
 
   // 4. Unified grounded answer from ALL matched data.
   const composed = await composeUnified(input, extraction, items, ai);

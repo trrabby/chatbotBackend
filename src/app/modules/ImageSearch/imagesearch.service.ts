@@ -60,8 +60,8 @@ const cap1 = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export const ImageSearchService = {
   retentionExpiresAt, isExpired,
-  async search(clientKey: string, input: { buffer: Buffer; originalName: string; mime: string; sessionId?: string; caption?: string }): Promise<ImageSearchResult> {
-    const lang = detectLanguage(input.caption || "");
+  async search(clientKey: string, input: { buffer: Buffer; originalName: string; mime: string; sessionId?: string; caption?: string; language?: Lang }): Promise<ImageSearchResult> {
+    const lang: Lang = input.language || detectLanguage(input.caption || ""); // Phase 7: explicit widget language wins
     const stored = await ImageStorage.store(input.buffer, input.originalName, input.mime);
     // Clean up any expired local files we already know about (best-effort).
     await ImageStorage.cleanupExpired(imageSearchLogsMemory).catch(() => 0);

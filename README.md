@@ -59,23 +59,52 @@ first-class licence fields, never catalog keys. See
 **Port: 5400 (project serial 5; database 5401, frontend 3400).** Node **≥ 22**. Build:
 `prisma generate && prisma migrate deploy && tsc`.
 
-## Phase 0 truth (26 Dec 2026) — read before selling from this file
+## Phase 0 truth + Phase 5 truth (26 Dec 2026) — read before selling from this file
 
-Licence keys added in Phase 0: **none.** This backend is broad and
-mock-tested (suites run against mocked Prisma/shop/AI/SMTP/Graph), but it
-is **not yet live-proven end-to-end** on a fresh database + Dokploy
-deploy (Phase 1 gate). Claims below describe built behaviour, not live
-proof. Known not-yet-real pieces, stated plainly:
+Licence keys added in Phase 5: **none.** This backend is broad and
+mock-tested (suites run against mocked Prisma/shop/AI/SMTP/Graph/push)
+and live-proven locally on a fresh database against mock Meta Graph /
+push / SMTP / shop (Phase 5 finisher, 36/36), but real Meta
+Page/WhatsApp-number round-trips, Meta App Review, and a real browser
+push receipt are **not yet live-proven** — they remain **owner
+live-proof steps**. Claims below describe built behaviour, not real
+Meta proof.
 
-- **Stock alerts:** subscriptions + in-stock detection work; there is
-  **no real SMS/email/WhatsApp sender yet**. A ready subscription stays
-  `ready-pending-send` and is retried — it is never marked `notified`
-  without a real send (real send = Phase 5).
-- **Web push:** subscriptions + notification list/read work; there is
-  **no web-push sender yet** (no lead/unanswered push delivery).
-- **Per-client Facebook:** text + quick replies + product carousel.
-  Messenger **ordering and photo search run only on the legacy
-  single-Page env channel**, not per-client Pages yet.
+- **Stock alerts:** real send — email contact via platform SMTP, phone
+  contact via the client's WhatsApp (approved template when
+  `STOCK_ALERT_WHATSAPP_TEMPLATE` is set, else 24h-window text),
+  Messenger session via the Page token; staff web-push is a heads-up
+  only. `notified` is set only after a provider accepts; failures stay
+  `ready-pending-send` with `lastError` and retry on the next check.
+  No SMS provider is bundled (`STOCK_ALERT_NOTIFY_CHANNEL=sms` stays
+  pending-no-provider, honestly).
+- **Web push:** real sender (node:crypto VAPID ES256 + RFC 8291
+  aes128gcm, no web-push dependency). New lead + unanswered question
+  push to owner dashboards and the bound client's portal dashboards;
+  404/410 subscriptions are pruned. `POST /api/push/test` proves a
+  browser end to end. Needs `VAPID_*` set (generate once).
+- **Per-client Facebook + WhatsApp parity:** order state machine
+  (product → name → phone → address → confirm, honest lead fallback,
+  real guest order only with `MESSENGER_ORDER_ENABLED=true` + numeric
+  shop ids) and photo search run on per-client Pages/numbers, not only
+  the legacy env channel. Complaint comments get the human-priority
+  reply on per-client Pages too.
+- **FB comment moderation:** per-client rules (spam / abuse / external
+  link / phone / competitor words) each `off|approval|hide|delete`
+  (default off), approval queue + audit + restore/unhide endpoints.
+  The dashboard (owner per-client + portal) uses reconciled alias
+  endpoints — global `off|approval|auto` mode + five rules
+  (`spam|abuse|external-link|phone-number|competitor-mention`, enabled +
+  hide/delete + keywords), queue approve = execute / reject = keep,
+  audit + restore, channel live status, push status/test and
+  stock-alert status (`Channels/phase5-alias.ts` translates to the
+  canonical per-rule model; canonical endpoints unchanged).
+  Real Page use needs `pages_manage_engagement` + Meta App Review;
+  Graph failures stay in the queue as `failed`, never faked. A deleted
+  comment cannot be restored (Meta has no undelete).
+- **Email delivery status:** every invite/lead/alert/test/stock-alert
+  attempt is logged (masked recipient, code, messageId, latency);
+  owner + portal delivery list endpoints + summary in email-status.
 - **Facebook/WhatsApp gates:** master `chatbot` + channel feature +
   `chatbot_fb_enabled`/`chatbot_whatsapp_enabled` + `chatbot_show` +
   monthly cap (cap 0 blocks; blocked events never increment usage).
@@ -471,19 +500,28 @@ email/username + preset password.
 
 - **Script (any website, easiest):** paste the install snippet before
   `</body>`:
-  `<script src="https://chatbotapi.webcraft.com.bd/embed/widget.js" data-client-key="<clientID>" async></script>`
+  `<script src="https://chatbotapi.webcraft.com.bd/embed/widget.js" data-chatbot-key="<clientID>" data-api-url="https://chatbotapi.webcraft.com.bd/api" async></script>`
   The widget is always served by the chatbot, so fixes reach every site on
   chatbot deploy — never copy widget code into a client site.
-- **npm / React / Next.js:** `npm install @webcraft/chatbot-widget`, set
+- **Next.js / React (no package needed):** copy the one file
+  `store-integration/ChatbotEmbed.tsx` into the site (or run the CLI below —
+  it scaffolds the same component), set
   `NEXT_PUBLIC_CHATBOT_API_URL=https://chatbotapi.webcraft.com.bd/api` and
-  `NEXT_PUBLIC_CHATBOT_KEY=<clientID>` **before building**, render the
-  component once in the public layout. See `packages/chatbot-widget/README.md`.
+  `NEXT_PUBLIC_CHATBOT_KEY=<clientID>` **before building**, render
+  `<ChatbotEmbed />` once in the public layout. The `@webcraft/*` npm
+  packages are **private** (not on the public registry) — WebCraft supplies
+  them as a tarball/registry for a project when wanted; the copy-one-file
+  path always works. See `packages/chatbot-widget/README.md`.
 - **CLI:** `chatbot init ./my-shop --framework next --client-key <clientID> --api-url https://chatbotapi.webcraft.com.bd/api`
   scaffolds the install; `chatbot ping https://chatbotapi.webcraft.com.bd --client-key <clientID>`
   verifies health + licence. See `packages/chatbot-cli/README.md`.
-- **Server SDK:** `@webcraft/chatbot-server` for server-side chat, portal
-  SSO and WebCraft provision/licence/report calls. Licence key and SSO
-  secret stay server-only. See `packages/chatbot-server/README.md`.
+- **Server SDK:** `@webcraft/chatbot-server` (private package, shipped
+  `dist/` in this repo) for server-side chat, portal SSO and WebCraft
+  provision/licence/report calls. Per-client secret
+  (`CHATBOT_CLIENT_SECRET`), licence key and SSO secret stay server-only;
+  portal SSO redirects go to the **frontend** origin
+  (`CHATBOT_FRONTEND_URL`), never the backend. See
+  `packages/chatbot-server/README.md`.
 - **Generic REST:** non-shop businesses connect any REST API by
   configuration (Step 9) — nothing is hardcoded per client.
 - **Knowledge-only:** no backend at all; the bot answers from knowledge /
@@ -582,7 +620,7 @@ answering visitors about WebCraft — as an **admin-only** client with
   edits (`metadata.ownerEdited`); manual entries are untouched.
 - Embed on the **WebCraft frontend** (same snippet as the chatbot site,
   add once in the layout):
-  `<script src="https://chatbotapi.webcraft.com.bd/embed/widget.js" data-client-key="webcraft-chatbot" async></script>`
+  `<script src="https://chatbotapi.webcraft.com.bd/embed/widget.js" data-chatbot-key="webcraft-chatbot" data-api-url="https://chatbotapi.webcraft.com.bd/api" async></script>`
   (or `NEXT_PUBLIC_CHATBOT_KEY=webcraft-chatbot`).
 
 Every **other** client still requires a licence key at create — the wizard
@@ -954,40 +992,59 @@ lead capture on; idempotent startup seed + `GET /api/dev/own-client`,
 any client. Other clients unchanged: licence key mandatory, wizard
 admin-only refused. **Licence keys added in this round: none.**
 
-## Install (website widget)
+## Install (website widget) — under 5 minutes
 
-Any one method; the widget itself is always served by the chatbot, so
-widget fixes reach every site on chatbot deploy — never copy widget source
-into a shop.
+Prerequisite (one time, done by WebCraft / in the client portal — not part
+of the 5 minutes): the client exists, you have its public **clientID**, and
+the website's domain is on the client's allowed-domains list. Without the
+domain the widget is refused (`DOMAIN_NOT_ALLOWED`) by design.
 
-**Script embed (any website)** — from the portal Install page, or:
+**Script embed (any website, ~1 minute)** — paste the portal Install page's
+one line before `</body>` (this exact canonical shape everywhere):
 
 ```html
-<script src="https://chatbot.example.com/embed/widget.js" defer></script>
-<script>
-  window.addEventListener("load", function () {
-    window.ChatbotWidget && window.ChatbotWidget.mount({
-      clientKey: "<clientKey>",
-      apiUrl: "https://chatbot.example.com/api"
-    });
-  });
-</script>
+<script src="https://chatbotapi.example.com/embed/widget.js" data-chatbot-key="<clientID>" data-api-url="https://chatbotapi.example.com/api" async></script>
 ```
 
-**React / Next.js** — `npm install @webcraft/chatbot-widget`, set
-`NEXT_PUBLIC_CHATBOT_API_URL` + `NEXT_PUBLIC_CHATBOT_KEY`, render
-`<ChatbotWidget />` once in the public layout (not checkout). See
-`packages/chatbot-widget/README.md`.
+Reload: the launcher appears. Optional attributes:
+`data-language="bn"` (Bengali first; `en` also accepted) and
+`data-show="false"` (load the API, show nothing — mount later with
+`window.ChatbotWidget.mount({...})`). Including the script twice, or also
+rendering a React component, still mounts exactly one widget. No service
+worker is registered on the client site. The widget itself is always
+served by the chatbot, so widget fixes reach every site on chatbot deploy
+— never copy widget source into a shop.
 
-**CLI scaffold** — `chatbot init ./my-shop --framework next --client-key
-<key> --api-url https://chatbot.example.com/api`, and
-`chatbot ping https://chatbot.example.com --client-key <key>` to verify.
-See `packages/chatbot-cli/README.md`.
+**Next.js / React (~3 minutes, no package needed)** — copy the one file
+`store-integration/ChatbotEmbed.tsx` into the site, set
+`NEXT_PUBLIC_CHATBOT_API_URL=https://chatbotapi.example.com/api` +
+`NEXT_PUBLIC_CHATBOT_KEY=<clientID>` in the frontend env, render
+`<ChatbotEmbed />` once in the public layout (not checkout), then
+**rebuild/redeploy** (`NEXT_PUBLIC_*` bakes in at build time — skipping
+this is the usual reason a production widget does not appear).
+`show={false}` loads nothing; toggling it back mounts. The
+`@webcraft/chatbot-widget` npm package is private (not on the public
+registry); when WebCraft supplies it for a project it behaves identically.
+See `packages/chatbot-widget/README.md`.
 
-**Server SDK** — `@webcraft/chatbot-server`: config from env, chat/health
-client, AI tool definitions, portal SSO token/URL helpers, WebCraft
+**CLI scaffold + verify** — from this repo:
+`node packages/chatbot-cli/bin/chatbot.js init ./my-shop --framework next --client-key <clientID> --api-url https://chatbotapi.example.com/api`
+writes the component/env/notes (script framework writes the canonical
+one-liner); `chatbot ping https://chatbotapi.example.com --client-key <clientID>`
+checks health + the embed bundle + licence visibility live. The CLI package
+is likewise private. See `packages/chatbot-cli/README.md`.
+
+**Server SDK** — `@webcraft/chatbot-server` (private, `dist/` shipped in
+this repo): config from env (backend `CHATBOT_BASE_URL`, frontend
+`CHATBOT_FRONTEND_URL`, public clientID, per-client `CHATBOT_CLIENT_SECRET`
+server-only), chat/health/history client, canonical `embedSnippet()`, AI
+tool definitions, portal SSO token/URL helpers (frontend origin), WebCraft
 provisioning/licence/report helpers, with Express + Next examples. See
 `packages/chatbot-server/README.md`.
+
+A returning visitor sees their earlier conversation again (history restore
+from their stored session), and picture-search replies render the same
+cards/sources/actions as text replies.
 
 ## Channels
 
@@ -1027,7 +1084,7 @@ gates on). Missing key = feature off; no migration needed for new keys.
 | `chatbotShopping` | BOOLEAN | Add to cart & buy in chat. |
 | `chatbotReturns` | BOOLEAN | Returns & exchanges in chat. |
 | `chatbotGift` | BOOLEAN | Gift orders (wrap is paid, shop-charged). |
-| `chatbotStockAlerts` | BOOLEAN | Back-in-stock alert subscriptions (real send not wired yet — pending, never false-notified). |
+| `chatbotStockAlerts` | BOOLEAN | Back-in-stock alerts with real email/WhatsApp/Messenger send (pending on failure, never false-notified). |
 | `chatbotMessenger` | BOOLEAN | Facebook Messenger + Page comments. |
 | `whatsappChannel` | BOOLEAN | **NEW in V6** — WhatsApp channel. |
 | `chatbotMonthlyMessages` | INT | Monthly customer-message cap (null = unlimited). |
@@ -1080,7 +1137,7 @@ The widget launcher is a classy **orbit disc** (plum `#180b14`/`#5c092f` +
 pink `#dc0050`, orbit ring with scatter discs, hover/tap scale, typing and
 unread pulse with badge, mobile safe-area insets, `prefers-reduced-motion`
 respected) — source in `widget/ChatWidget.tsx`, served build
-`public/embed/widget.js` (widget 6.3.0, `npm run build:widget`).
+`public/embed/widget.js` (widget 6.4.0, `npm run build:widget`).
 
 **Preset lines** are per-client quick-query chips at chat start. Each line:
 BN/EN label + query, icon, action (`send-query` sends the query, `open-link`
@@ -1184,6 +1241,80 @@ only: no chat message is sent, no lead is created, no URL is opened or
 fetched (`sideEffects` all false in the response). Licence keys
 added: **none**.
 
+## Phase 4 — Portal completeness: inbox, channels, memory documents (26 Dec 2026, backend, no licence keys)
+
+The client portal is self-serve end to end (all routes portal-session
+auth, tenant-scoped to the session's client, classified BN/EN errors,
+writes audited; staff+ for writes, viewer read-only):
+
+- **Inbox** `GET /api/portal/inbox?tab=leads|conversations|unanswered&search=&status=&page=&pageSize=`
+  → `{tab, items, total, page, pageSize, counts:{leads, conversations, unanswered}}`
+  (counts are tenant tab totals, unanswered = still open; `total` is the
+  filtered count). Lead detail `GET /api/portal/leads/:id`, handling
+  `PATCH /api/portal/leads/:id {status NEW|CONTACTED|CONVERTED|CLOSED, assignedTo, note}`
+  (additive `leads.note` migration `20261226000000_phase4_lead_note`),
+  CSV `GET /api/portal/leads/export.csv` (tenant-scoped, formula-guarded,
+  max 10,000 rows). Conversation thread
+  `GET /api/portal/conversations/:sessionId` (chronological, max 1,000
+  messages + `truncated` flag). Unanswered → FAQ approval flow
+  `POST /api/portal/unanswered/:id/faq {answer?}` creates/reuses a
+  **candidate** FAQ (approve in Answering → FAQ before the bot uses it;
+  no answer = candidate flagged `needsAnswer`) and marks the question handled.
+- **Channels** `GET /api/portal/channels` → `facebook` + `whatsapp`
+  objects (connected/status, masked page id / phone-number id / display
+  number, `webhookUrl` + `webhookStatus`, `lastTest`/`lastTestAt`,
+  `lastEventAt`, `licensed`, `gate`, `cap`) plus the compat `channels[]`
+  row list — **secrets are never returned**. Connect/disconnect/test:
+  `POST /api/portal/channels/facebook/connect {pageId, pageName?, pageAccessToken?}` (blank token reconnects the same Page with its saved token),
+  `.../facebook/disconnect`, `.../facebook/test`, and the WhatsApp twins
+  `{phoneNumberId, displayPhoneNumber?, accessToken}`. Tokens are
+  AES-256-GCM encrypted at rest (existing mechanism; encryption must be
+  configured or connect refuses 503). Connect/test are gated by the
+  licence feature (`chatbotMessenger` / `whatsappChannel`); the monthly
+  cap + channel toggles keep gating message handling and are reported in
+  `gate`/`cap`. Facebook connect best-effort subscribes the Page to the
+  webhook and reports `webhookSubscribed`. **Test is a real Meta Graph
+  identity call** (`/me` for a Page — token/Page mismatch refused;
+  `/{phoneNumberId}` for WhatsApp): unreachable/invalid answers are
+  classified errors (`CHANNEL_GRAPH_UNREACHABLE` / `CHANNEL_TOKEN_INVALID`
+  / `CHANNEL_GRAPH_ERROR`), persisted as `lastTest`/`lastError`, never a
+  fake success. Disconnect clears the stored token.
+- **Memory documents** `POST /api/portal/memory/documents` (multipart
+  `file`, txt/md/csv/json/pdf/docx, max 5 MB, classified
+  type/size/no-text errors) → entry + chunks indexed, **published by
+  default so it is searchable at once** (`status=draft` to hold it);
+  `GET /api/portal/memory/documents?page=&pageSize=&search=` with backend
+  `total` + `counts{documents,published,draft,chunks}`;
+  `DELETE /api/portal/memory/documents/:id`;
+  `POST /api/portal/memory/documents/:id/reindex`.
+- **Website sources** `GET /api/portal/memory/sources` (progress:
+  latest-run status/pages/skipped/created/updated/unchanged/errors +
+  entry/chunk counts + `lastFetch`), `POST /api/portal/memory/sources {url}`
+  starts the crawl (202 queued; `{wait:true}` awaits the run — approved-domain
+  + SSRF rules unchanged), `POST .../sources/:id/refresh` (same async/wait),
+  `DELETE .../sources/:id`.
+- **Memory pagination** `GET /api/portal/memory?page=&pageSize=&search=&status=&sourceType=`
+  and `GET /api/portal/knowledge?page=&pageSize=` return backend totals —
+  counts stay correct above 500 entries (knowledge stats use exact
+  `groupBy`/`count`).
+- **Install snippet, one generator** (`src/shared/install-snippet.ts`):
+  portal dashboard payload always carries `install{clientId, apiUrl,
+  snippet, script, react, env}` + `installSnippet`, same canonical
+  copyable snippet as `GET /api/portal/install-snippet`, Owner Console
+  create/rotate/embed payloads and the own-client seed — always
+  `data-chatbot-key="<clientID>" data-api-url="<backend>/api"`, matching
+  the embed widget's auto-mount attributes.
+
+Licence keys added: **none** (existing `chatbotMessenger` /
+`whatsappChannel` gate the channels). Tests: `npm run test:phase4`
+(76 assertions, mock Graph + local crawl site). Finisher 26 Dec 2026:
+frontend↔backend reconciled (canonical lead statuses, 5 MB upload,
+canonical snippet, masked channel ids, blank-token reconnect) and
+FULL LIVE proven — fresh PostgreSQL :5401 (15 migrations), backend
+prod :5400, frontend prod :3400, mock Graph + local crawl site,
+71/71 live assertions. Real Meta Page/number round-trip = Phase 5.
+
+
 ## Answering process — how the bot answers (owner-locked, 17 Dec 2026)
 
 No preset/hardcoded answer wording. Every informational, problem or
@@ -1254,6 +1385,43 @@ Chat replies carry `answerLogId`/`feedbackId`, `faqEntryId` and
 `answering: {kind: faq|answer|clarify, confidence}` for the frontend
 thumbs buttons. Tests: `npm run test:answering`.
 
+### Answering quality loop (Phase 6, backend, no licence keys)
+
+Measures the locked process above; never changes it. Owner per-client
+(`/api/dev/clients/:id/...`) and portal (`/api/portal/...`, viewer reads,
+staff writes) mirrors:
+
+- `GET .../answering/analytics?days=30` (alias `.../quality/analytics`):
+  thumbs accuracy + feedback coverage, avg confidence + buckets,
+  unanswered funnel (asked/answered/faq-hit/clarify/none + unanswered
+  open/resolved/occurrences/top), clarify rate, FAQ
+  candidate/approved/disabled/rejected + ready/stale/duplicate counts,
+  synonym counts, usage vs monthly cap, daily trend, and own-key AI cost
+  visibility: provider/model, `keySource` client-own/platform/none,
+  estimated AI calls + tokens per client. It is an estimate for
+  visibility, never a bill — the client's own key is billed by their
+  provider; an estimated amount appears only when the caller passes
+  `inputRatePer1M`/`outputRatePer1M` (+`currency`). Owner cross-client:
+  `GET /api/dev/quality/analytics`. Clarify/none outcomes are now logged
+  (log-only, never candidate FAQ) so the funnel is real.
+- `POST .../faq/bulk {action: approve|reject|disable|enable, ids[]}` (or
+  `where:{status, promotionReady?, search?}`), per-id results, max 100.
+  FAQ create/update/list carry non-blocking `duplicateWarnings[]`;
+  `GET .../faq/duplicates?threshold=0.82` lists duplicate pairs.
+- `GET .../synonyms?search=&status=&language=&source=&canonical=` and
+  `GET .../synonyms/summary` (counts by status/language/source).
+- Golden set: 50 seeded questions per business type
+  (ecommerce/informative/school/apartment/webcraft/generic, EN+BN, seeded
+  kind+keyword expectations). `GET .../golden-set[?businessType=]`,
+  `POST .../golden-set/run {businessType?, limit?, questions?}` runs the
+  locked pipeline with learning skipped, stores the report
+  (`golden_set_runs`, migration `20261228000000_phase6_quality`), returns
+  accuracy + per-question results; wrong answers carry FAQ/synonym/
+  knowledge fix suggestions. `GET .../golden-set/runs[/:runId]` reopens
+  reports; `POST .../golden-set/fix-suggestions/apply {suggestions[]}`
+  saves reviewed suggestions as **candidates only** (FAQ needs a written
+  answer). Tests: `npm run test:phase6`.
+
 ## PWA offline queue sync (§18.10, backend)
 
 The frontend PWA queues draft writes offline and replays them on
@@ -1272,6 +1440,82 @@ test endpoints explicitly reject the offline-queued flag
 (`x-offline-queued: 1` / `offlineQueued:true`) with
 `409 OFFLINE_QUEUED_NOT_ALLOWED`. Full contract: API-CONTRACT.md.
 Licence keys added: none. No new env keys.
+
+
+## Phase 8 — Scale/security hardening (26 Dec 2026, backend, no licence keys)
+
+Licence keys added in Phase 8: **none.** Migration
+`20261229000000_phase8_scale_security` is additive only (new
+`revoked_tokens` table + client-list index); deploy backend-first as usual
+(migrate deploy runs in the build). No WebCraft catalog change.
+
+**Durable state (was process-memory, reset on restart / diverged per
+instance):**
+
+- **Webhook + channel dedupe** — envelope claims already used
+  `webhook_events`; Phase 8 also persists per-event claims (FB comment /
+  FB message / WhatsApp message, key includes clientKey so the same Meta
+  id under two clients never collides) and the legacy env-Facebook claims
+  there. A delivery that FAILED may be reclaimed by a Meta retry; a
+  processed one dedupes forever (rows cleaned after 30 days). Stored
+  payloads are secret-redacted and size-capped.
+- **Owner token revocation** — logout writes the token's SHA-256 hash to
+  `revoked_tokens` (never the token). Owner routes check the DB directly;
+  other guards read a cache refreshed at startup and every
+  `REVOCATION_CACHE_TTL_MS` (30 s), so revocation survives restart and
+  propagates between instances within ~30 s.
+- **Rate buckets** — public per-(client, IP) fixed-window buckets persist
+  in `rate_limit_buckets` with atomic increment (window start is part of
+  the unique key). Owner (`dev-login`) and portal (`portal-login`) login
+  lockouts persist there too. DB unavailable = bounded in-memory fallback
+  (fail-open, never lock everyone out on a DB blip).
+- **XFF spoofing** — `trust proxy` is no longer `true`: default **1 hop**
+  (`TRUST_PROXY`, Dokploy/Traefik). Rate limits, lockouts and audit read
+  the trusted `req.ip` only, never the raw `x-forwarded-for` header, so a
+  spoofed XFF prefix cannot mint a fresh identity. Set `TRUST_PROXY=false`
+  if the backend is ever exposed directly.
+- **Strict domain default** — `DOMAIN_ALLOWLIST_STRICT` unset now means
+  strict in production, relaxed in development. No-Origin calls on a
+  domain-allowlisted client are refused unless they present the verified
+  client secret (server SDK). Explicit `false` opts out (warned).
+  A client with an EMPTY allowlist still allows all origins (legacy
+  back-compat) — owner-created clients always carry a domain; check the
+  client list for `domain: null` rows and set one.
+- **CORS production warning** — with `CORS_ORIGINS` unset in production,
+  startup logs and Owner Console system status (`securityWarnings`) warn
+  that any Origin is reflected with credentials (widget requirement;
+  public surfaces stay domain-guarded). Set `CORS_ORIGINS` to frontend +
+  widget origins to restrict. Warnings also cover `TRUST_PROXY=true`,
+  strict opt-out, `LICENSE_MODE` not enforce, plain `DEV_PASSWORD`.
+- **Audit pagination/filters** — `GET /api/dev/audit` accepts `page`,
+  `pageSize`/`limit` (default 50, max 200), `clientKey`, `actorType`, `action`,
+  `actionPrefix`, `entity`, `search`, `from`, `to`; `data` stays an array,
+  `pagination` (+ top-level `total`/`counts`) rides alongside. Audit metadata is secret-redacted before
+  storage and on read.
+- **Client list pagination/search** — `GET /api/dev/clients` (and admin
+  `GET /api/admin/clients`) accept canonical `page`, `pageSize`/`limit`
+  (default 100, max 500), `q`/`search` (name/clientKey/businessType),
+  plus owner-side `status`, `mode`, `businessType`; `data` stays an array
+  with `pagination` (+ top-level `total`/`counts`) alongside. Session counts group only the page's clients. Verified at
+  500 seeded clients (search/filter/page timings in `test:phase8`).
+- **Secrets** — audit metadata, settings-registry drafts (deep, nested
+  values included), stored webhook payloads and memory-audit reads are
+  secret-redacted (secret-named keys + Bearer/`sk-`/JWT/query-token
+  shapes). Sample docs (README/API contract/`.env.example`/connect guides)
+  grep clean for real-looking secrets; the suite re-checks every run.
+
+**Single-instance constraint — removed where it mattered, documented where
+it remains.** Dedupe, revocation, rate buckets and lockouts are DB-backed,
+so multiple API instances behind the proxy are safe for those. Still
+per-instance (run ONE instance for these, or accept the noted effect):
+background schedulers (mirror poll, website-memory refresh, product-index
+sync — set their interval env to `0` on extra instances or they duplicate
+sync work); in-flight conversational flow state (order/gift/returns
+steps, listing/session context — a mid-flow customer landing on another
+instance restarts that flow, no data loss); OAuth state nonces (15 min,
+connect flow must return to the same instance); channel activity debug
+log; and short caches (licence/settings/guard-info ≤30 s, revocation
+≤30 s on non-owner guards).
 
 ## ENV KEYS (complete)
 
@@ -1304,7 +1548,9 @@ failures:
 | `CHATBOT_FRONTEND_URL` | Optional | Chatbot server .env | Operator | Legacy alias of `FRONTEND_URL` | Public | `(blank)` | Legacy alias only — prefer `FRONTEND_URL`. |
 | `CORS_ORIGINS` | Optional | Chatbot server .env | Operator | Frontend origin + every client site running the widget | Public | `(blank)` | Unset = reflect any browser Origin with credentials (never `*`), so frontend `credentials:"include"` and widgets on arbitrary client sites work. Set = only listed origins (+ `FRONTEND_URL` + loopback) reflected; a forgotten widget/frontend origin is blocked by the browser ("failed to fetch"). |
 | `PUBLIC_RATE_LIMIT_PER_MIN` | Optional | Chatbot server .env | Operator | — | Public | `300` | Default 300/min per client/IP. Too low = real customers get 429; too high = weaker abuse guard. |
-| `DOMAIN_ALLOWLIST_STRICT` | Optional | Chatbot server .env | Operator | — | Public | `false` | Default off: unknown Origin is logged/allowed for non-browser callers. On = stricter, may block server-side callers without Origin. |
+| `DOMAIN_ALLOWLIST_STRICT` | Optional | Chatbot server .env | Operator | — | Public | `(unset)` | Phase 8 strict-by-default: unset = strict in production, relaxed in development. Strict refuses no-Origin/Referer calls on domain-allowlisted clients unless the verified client secret is presented (SDK). Explicit `false` opts out (production startup warns); `true` forces strict anywhere. |
+| `TRUST_PROXY` | Optional | Chatbot server .env | Operator | — | Public | `1` | Reverse-proxy hops trusted for client IP (rate limits, login lockouts, audit). `1` = Dokploy/Traefik: IP is the XFF entry that proxy appended; spoofed earlier entries ignored. `false` = directly exposed (XFF ignored). `true` = trust whole XFF chain (production warns). Number = hops; or IP/CIDR list. |
+| `REVOCATION_CACHE_TTL_MS` | Optional | Chatbot server .env | Operator | — | Public | `30000` | How often each instance reloads durable owner-token revocations (`revoked_tokens`) into cache. Owner routes also check the DB directly (logout immediate there). |
 | `CHATBOT_TIMEZONE` | Optional | Chatbot server .env | Operator | — | Public | `Asia/Dhaka` | Default Asia/Dhaka. Wrong zone = flash-sale/delivery dates quoted in the wrong timezone. |
 | `SUPPORT_CONTACT_TEXT` | Optional | Chatbot server .env | Operator | — | Public | `Please contact our support team for help with this.` | Fallback human-handoff text is generic/empty. |
 | `SUPPORT_CONTACT_URL` | Optional | Chatbot server .env | Operator | — | Public | `(blank)` | Handoff message has no contact link. |
@@ -1321,7 +1567,8 @@ failures:
 | `DEV_TOKEN_SECRET` | Conditional | Chatbot server .env | Operator | — | Secret | `<long-random-secret>` | Developer session tokens cannot be signed/verified = developer login off. |
 | `DEV_TOKEN_TTL_HOURS` | Optional | Chatbot server .env | Operator | — | Public | `8` | Default 8h developer session lifetime. |
 | `SETTINGS_ENCRYPTION_KEY` | Conditional | Chatbot server .env | Operator | Pair: same value must stay for the life of stored secrets; back it up separately | Secret | `<64-hex-chars-or-long-random-secret>` | Production refuses to store channel/settings secrets without it (or CHANNEL_ENCRYPTION_KEY). Changing it later = previously stored secrets cannot be decrypted; re-enter them. |
-| `VAPID_PUBLIC_KEY` | Conditional | Chatbot server .env | Operator | Pair: `VAPID_PRIVATE_KEY` (generate once: `npm run generate-vapid`) | Public | `` | Footer notification bell push; unset = bell shows "not set up yet", nothing breaks. |
+| `VAPID_PUBLIC_KEY` | Conditional | Chatbot server .env | Operator | Pair: `VAPID_PRIVATE_KEY` (generate once: `npm run generate-vapid`) | Public | `` | Web-push sender + dashboard bell; unset = bell shows "not set up yet", no push delivered. |
+| `PUSH_TIMEOUT_MS` | Optional | Chatbot server .env | Operator | — | Public | `10000` | Push-service request timeout (clamped 1000–30000). |
 | `VAPID_PRIVATE_KEY` | Conditional | Chatbot server .env | Operator | Pair: `VAPID_PUBLIC_KEY`; keep stable | Secret | `` | Changing it invalidates existing push subscriptions. |
 | `VAPID_SUBJECT` | Optional | Chatbot server .env | Operator | — | Public | `mailto:you@example.com` | Contact shown to push services. |
 | `CHANNEL_ENCRYPTION_KEY` | Conditional | Chatbot server .env | Operator | Pair: keep stable; back up separately from DB | Secret | `<64-hex-chars-or-long-random-secret>` | Per-client Facebook/WhatsApp tokens cannot be stored (never plaintext). Falls back to SETTINGS_ENCRYPTION_KEY. Changing it = stored channel tokens undecryptable; reconnect channels. |
@@ -1393,8 +1640,10 @@ failures:
 | `RETURN_CREATE_ENABLED` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `false` | Default false: returns recorded locally for support. True only when the shop endpoint + licence feature are live. |
 | `SHOP_MY_ORDERS_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/orders/my-orders` | Reorder/my-orders lookup fails. |
 | `SHOP_STOREFRONT_URL` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `(blank)` | Product-page links in reorder summaries are missing/relative. |
-| `STOCK_ALERT_NOTIFY_ENABLED` | Optional | Chatbot server .env | Operator | — | Public | `false` | No real sender is wired yet (Phase 5): either way alerts stay `ready-pending-send`, never marked notified. |
-| `STOCK_ALERT_NOTIFY_CHANNEL` | Optional | Chatbot server .env | Operator | — | Public | `log` | Intended channel label (log|sms|email); no provider sends yet. |
+| `STOCK_ALERT_NOTIFY_ENABLED` | Optional | Chatbot server .env | Operator | — | Public | `true` | Real stock-alert sending; set `false` to hold every alert at `ready-pending-send`. |
+| `STOCK_ALERT_NOTIFY_CHANNEL` | Optional | Chatbot server .env | Operator | — | Public | `auto` | auto/email/whatsapp/messenger by contact type; legacy log=auto, sms=no provider (stays pending). |
+| `STOCK_ALERT_WHATSAPP_TEMPLATE` | Optional | Chatbot server .env | Operator | Approved WA template, one body parameter (product name) | Public | `` | Phone-contact stock alerts use this template (works outside 24h window); unset = 24h text only. |
+| `STOCK_ALERT_WHATSAPP_TEMPLATE_LANG` | Optional | Chatbot server .env | Operator | — | Public | `en` | Template language code. |
 | `SHOP_CART_GET_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/cart` | Cart-in-chat cannot read the cart. |
 | `SHOP_CART_ADD_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/cart/addItems` | Cart-in-chat cannot add items. |
 | `SHOP_REVIEWS_PATH` | Optional | Chatbot server .env; values from the shop API | Operator | Shop backend API | Public | `/reviews/product/{id}` | Review-based answers unavailable (bot says so, never invents). |
@@ -1517,6 +1766,7 @@ failures:
 | `NEXT_PUBLIC_CHATBOT_API_URL` | Required | Shop frontend .env (or portal settings) | Operator / client developer | Pair: chatbot origin + `/api` | Public | `https://chatbot.example.com/api` | Shop frontend: widget cannot find the chatbot. Bakes in at build time — rebuild/redeploy after changing. |
 | `NEXT_PUBLIC_CHATBOT_KEY` | Required | Shop frontend .env (or portal settings) | Operator / client developer | **Pair: equals the client's clientKey (CHATBOT_CLIENT_KEY / portal client key)** | Public | `<clientKey-from-webcraft-or-portal>` | Shop frontend: widget refused / wrong client. Bakes in at build time — rebuild/redeploy after changing. |
 | `CHATBOT_BASE_URL` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `https://chatbot.example.com` | Server SDK/CLI base origin (no /api). Wrong = SDK calls the wrong host. |
+| `CHATBOT_CLIENT_SECRET` | Conditional | Host app server .env (SDK only) | Operator / client developer | Per-client secret shown once at creation | Secret | `cs_replace-with-shown-once-secret` | Server-to-server only, sent as `x-chatbot-client-secret`; never `NEXT_PUBLIC_*`/browser. Wrong/revoked = 401 `CLIENT_SECRET_INVALID`/`CLIENT_SECRET_REVOKED`. A verified secret satisfies the domain allowlist for SDK calls. |
 | `CHATBOT_SHOW` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `true` | .env fallback for widget visibility; false hides the widget. |
 | `CHATBOT_BACKEND_URL` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | .env fallback for the chatbot backend URL the widget uses. |
 | `CHATBOT_TITLE` | Optional | Shop frontend .env (or portal settings) | Operator / client developer | Chatbot service | Public | `(blank)` | .env fallback chat window title. |

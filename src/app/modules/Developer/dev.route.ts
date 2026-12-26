@@ -3,6 +3,11 @@ import { DevController, requireDeveloper } from "./dev.controller";
 import { OwnerUpdateController } from "./owner-update.controller";
 import { registerOwnerAnsweringRoutes } from "../Answering/answering.controller";
 import { ownerOfflineSync } from "../OfflineSync/offline-sync.controller";
+import {
+  baseUrlOf, channelsStatus, dashboardAudit, dashboardModeration, dashboardQueue,
+  decideDashboardQueue, phase5Wrap, resolveClientKey, restoreDashboardAudit,
+  saveDashboardModeration, stockAlertsStatus,
+} from "../Channels/phase5-alias";
 const router = Router();
 router.post("/login", DevController.login);                       // the only public route
 router.use(requireDeveloper);                                     // everything below needs a valid developer session
@@ -60,6 +65,7 @@ router.post("/settings-registry/test-email", OwnerUpdateController.testEmail);
 router.post("/settings-registry/test-ai", OwnerUpdateController.testAi);
 router.post("/settings-registry/test-webhook", OwnerUpdateController.testWebhook);
 router.get("/settings-registry/email-status", OwnerUpdateController.emailStatus);
+router.get("/settings-registry/email-deliveries", OwnerUpdateController.emailDeliveries);
 router.get("/clients/:id/settings-registry/sections/:section", OwnerUpdateController.getClientSection);
 router.put("/clients/:id/settings-registry/sections/:section", OwnerUpdateController.updateClientSection);
 router.patch("/clients/:id/settings-registry/sections/:section", OwnerUpdateController.updateClientSection);
@@ -82,6 +88,35 @@ router.patch("/clients/:id/client-urls", OwnerUpdateController.updateClientUrls)
 router.patch("/clients/:id/preset-lines/:presetId", OwnerUpdateController.updatePresetLine);
 router.put("/clients/:id/preset-lines/:presetId", OwnerUpdateController.updatePresetLine);
 router.delete("/clients/:id/preset-lines/:presetId", OwnerUpdateController.deletePresetLine);
+// Phase 5 dashboard aliases, owner per-client mirror of the portal scope
+// (:id = ClientConfig id or clientKey, existing convention).
+router.get("/clients/:id/channels", phase5Wrap(async (req) =>
+  channelsStatus(await resolveClientKey(String(req.params.id)), baseUrlOf(req))));
+router.get("/clients/:id/facebook/comment-moderation", phase5Wrap(async (req) =>
+  dashboardModeration(await resolveClientKey(String(req.params.id)))));
+router.put("/clients/:id/facebook/comment-moderation", phase5Wrap(async (req) =>
+  saveDashboardModeration(await resolveClientKey(String(req.params.id)), req.body || {},
+    { actorType: "owner", actorId: "owner" })));
+router.patch("/clients/:id/facebook/comment-moderation", phase5Wrap(async (req) =>
+  saveDashboardModeration(await resolveClientKey(String(req.params.id)), req.body || {},
+    { actorType: "owner", actorId: "owner" })));
+router.get("/clients/:id/facebook/comment-moderation/queue", phase5Wrap(async (req) =>
+  dashboardQueue(await resolveClientKey(String(req.params.id)), req.query)));
+router.post("/clients/:id/facebook/comment-moderation/queue/:itemId/approve", phase5Wrap(async (req) =>
+  decideDashboardQueue(await resolveClientKey(String(req.params.id)),
+    String(req.params.itemId), "approve", (req.body || {}).action,
+    { actorType: "owner", actorId: "owner" })));
+router.post("/clients/:id/facebook/comment-moderation/queue/:itemId/reject", phase5Wrap(async (req) =>
+  decideDashboardQueue(await resolveClientKey(String(req.params.id)),
+    String(req.params.itemId), "reject", undefined,
+    { actorType: "owner", actorId: "owner" })));
+router.get("/clients/:id/facebook/comment-moderation/audit", phase5Wrap(async (req) =>
+  dashboardAudit(await resolveClientKey(String(req.params.id)), req.query)));
+router.post("/clients/:id/facebook/comment-moderation/audit/:itemId/restore", phase5Wrap(async (req) =>
+  restoreDashboardAudit(await resolveClientKey(String(req.params.id)),
+    String(req.params.itemId), { actorType: "owner", actorId: "owner" })));
+router.get("/clients/:id/stock-alerts/status", phase5Wrap(async (req) =>
+  stockAlertsStatus(await resolveClientKey(String(req.params.id)))));
 router.get("/clients/:id/mirror/status", OwnerUpdateController.mirrorStatus); // Phase 2 mirror
 router.post("/clients/:id/mirror/sync", OwnerUpdateController.mirrorSync);
 router.get("/own-client", OwnerUpdateController.ownClient);

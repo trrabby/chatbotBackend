@@ -1,6 +1,7 @@
 import { prisma } from "../../../shared/prisma";
 import { mergeLeadFields, normalisePhone } from "./leads";
 import { notifyLeadEmail } from "../Email/email.service";
+import { notifyLeadPush } from "../Push/push.sender";
 /**
  * V4 leads — permanent, per-shop (clientKey) records of customers who
  * chose to share their details after a value-first offer.
@@ -12,12 +13,12 @@ import { notifyLeadEmail } from "../Email/email.service";
  */
 export interface Lead {
   id: string; clientKey: string; name: string; phone: string; email: string;
-  address?: string; channel: "web" | "messenger"; source?: string; productInterest?: string;
+  address?: string; channel: "web" | "messenger" | "whatsapp"; source?: string; productInterest?: string;
   optIn: boolean; status: string; linkedOrderRef?: string; createdAt: Date; updatedAt: Date;
 }
 export interface LeadInput {
   name?: string; phone?: string; email?: string; address?: string;
-  channel: "web" | "messenger"; source?: string; productInterest?: string;
+  channel: "web" | "messenger" | "whatsapp"; source?: string; productInterest?: string;
   optIn?: boolean; status?: string; linkedOrderRef?: string;
 }
 export const leadsMemory: Lead[] = [];
@@ -31,7 +32,7 @@ const samePerson = (a: { phone?: string; email?: string }, b: { phone?: string; 
 };
 const toLead = (r: any): Lead => ({
   id: String(r.id), clientKey: String(r.clientKey), name: String(r.name || ""), phone: String(r.phone || ""), email: String(r.email || ""),
-  address: r.address || undefined, channel: r.channel === "messenger" ? "messenger" : "web", source: r.source || undefined,
+  address: r.address || undefined, channel: r.channel === "messenger" ? "messenger" : r.channel === "whatsapp" ? "whatsapp" : "web", source: r.source || undefined,
   productInterest: r.productInterest || undefined, optIn: r.optIn !== false, status: String(r.status || "NEW"),
   linkedOrderRef: r.linkedOrderRef || undefined, createdAt: new Date(r.createdAt), updatedAt: new Date(r.updatedAt || r.createdAt),
 });
@@ -72,9 +73,13 @@ export const LeadsService = {
       const row = await (prisma as any).lead.create({ data: { clientKey, name: base.name, phone: base.phone, email: base.email, address: base.address,
         channel: base.channel, source: base.source, productInterest: base.productInterest, optIn: base.optIn, status: base.status, linkedOrderRef: base.linkedOrderRef } });
       void notifyLeadEmail({ clientKey, lead: { ...base } }).catch(() => null); // new lead only
+      void notifyLeadPush({ clientKey, leadId: String(row.id), name: base.name, phone: base.phone, productInterest: base.productInterest }).catch(() => null);
       return toLead(row);
     } catch {
-      if (memIdx < 0) void notifyLeadEmail({ clientKey, lead: { ...base } }).catch(() => null);
+      if (memIdx < 0) {
+        void notifyLeadEmail({ clientKey, lead: { ...base } }).catch(() => null);
+        void notifyLeadPush({ clientKey, leadId: mem.id, name: base.name, phone: base.phone, productInterest: base.productInterest }).catch(() => null);
+      }
       return mem; /* DB not migrated yet — memory record stands */
     }
   },

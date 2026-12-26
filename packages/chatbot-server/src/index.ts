@@ -15,10 +15,17 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 
 /* ── config ── */
 export interface ChatbotConfig {
-  /** Chatbot service origin, e.g. https://chatbot.example.com (no trailing /api). */
+  /** Chatbot BACKEND origin, e.g. https://chatbotapi.example.com (a trailing /api is stripped). */
   baseUrl: string;
-  /** Per-client key (public embed value). */
+  /** Chatbot FRONTEND origin, e.g. https://chatbot.example.com — the portal
+   *  lives here, NOT on the backend. Required only for portalSsoUrl(). */
+  frontendUrl?: string;
+  /** Per-client key / clientID (public embed value). */
   clientKey: string;
+  /** Per-client secret shown once at client creation (cs_…). SECRET — server
+   *  only, never in a browser. Sent as x-chatbot-client-secret on public
+   *  calls; a verified secret satisfies the domain allowlist server-to-server. */
+  clientSecret?: string;
   /** WebCraft licence key for internal calls. SECRET — server only. */
   licenceKey?: string;
   /** Shared secret for portal SSO tokens. SECRET — must equal PORTAL_SSO_SECRET on the chatbot. */
@@ -30,17 +37,36 @@ export interface ChatbotConfig {
 
 const trim = (s: string) => s.replace(/\/+$/, "");
 
-/** Read config from env (CHATBOT_BASE_URL / NEXT_PUBLIC_CHATBOT_API_URL, CHATBOT_CLIENT_KEY / NEXT_PUBLIC_CHATBOT_KEY, WEBCRAFT_LICENSE_KEY, PORTAL_SSO_SECRET). */
+/** Read config from env: CHATBOT_BASE_URL (backend origin; or
+ *  CHATBOT_API_URL / NEXT_PUBLIC_CHATBOT_API_URL ending /api),
+ *  CHATBOT_FRONTEND_URL / FRONTEND_URL (portal origin, for SSO),
+ *  CHATBOT_CLIENT_KEY / NEXT_PUBLIC_CHATBOT_KEY (public clientID),
+ *  CHATBOT_CLIENT_SECRET (per-client secret, server only),
+ *  WEBCRAFT_LICENSE_KEY, PORTAL_SSO_SECRET. */
 export function chatbotConfigFromEnv(env: Record<string, string | undefined> = process.env): ChatbotConfig {
   const api = env.CHATBOT_API_URL || env.NEXT_PUBLIC_CHATBOT_API_URL || "";
-  const baseUrl = trim(env.CHATBOT_BASE_URL || api.replace(/\/api$/, "") || "http://localhost:5400");
+  const baseUrl = trim((env.CHATBOT_BASE_URL || api || "http://localhost:5400").replace(/\/api$/, ""));
+  const frontendUrl = trim(env.CHATBOT_FRONTEND_URL || env.FRONTEND_URL || "");
   return {
     baseUrl,
+    frontendUrl: frontendUrl || undefined,
     clientKey: env.CHATBOT_CLIENT_KEY || env.NEXT_PUBLIC_CHATBOT_KEY || "",
+    clientSecret: env.CHATBOT_CLIENT_SECRET || undefined,
     licenceKey: env.WEBCRAFT_LICENSE_KEY || undefined,
     portalSsoSecret: env.PORTAL_SSO_SECRET || undefined,
   };
 }
+
+/** The canonical one-line website install snippet (same generator contract
+ *  as the portal/Owner Console): data-chatbot-key + data-api-url, async.
+ *  Optional data-language="bn|en" / data-show="false" guards. */
+export function embedSnippet(config: Pick<ChatbotConfig, "baseUrl" | "clientKey">, opts: { language?: "bn" | "en"; show?: boolean } = {}): string {
+  const base = trim(config.baseUrl).replace(/\/api$/, "");
+  const attr = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  const extra = `${opts.language ? ` data-language="${opts.language}"` : ""}${opts.show === false ? ` data-show="false"` : ""}`;
+  return `<script src="${attr(base)}/embed/widget.js" data-chatbot-key="${attr(config.clientKey)}" data-api-url="${attr(base)}/api"${extra} async></script>`;
+}
+export const installSnippet = embedSnippet;
 
 export function assertChatbotConfig(c: ChatbotConfig, need: Array<keyof ChatbotConfig> = ["baseUrl", "clientKey"]): void {
   for (const k of need) if (!c[k]) throw new Error(`chatbot config missing: ${String(k)}`);
@@ -55,6 +81,8 @@ export interface ChatbotClient {
   health(): Promise<unknown>;
   publicConfig(lang?: string): Promise<unknown>;
   sendMessage(input: { message: string; sessionId?: string; shopJwt?: string; language?: string }): Promise<unknown>;
+  /** Earlier messages of one session (widget history restore). */
+  history(sessionId: string, limit?: number): Promise<unknown>;
   /** WebCraft → chatbot: create/ensure a client (idempotent). Needs licenceKey. */
   provisionClient(input: Record<string, unknown>): Promise<unknown>;
   /** WebCraft → chatbot: push the full flat licence state. Needs licenceKey. */
@@ -77,6 +105,8 @@ export function createChatbotClient(config: ChatbotConfig): ChatbotClient {
   async function call(path: string, init: { method?: string; body?: unknown; internal?: boolean; headers?: Record<string, string> } = {}): Promise<unknown> {
     const headers: Record<string, string> = { "content-type": "application/json", ...(init.headers || {}) };
     if (config.clientKey) headers["x-chatbot-client-key"] = config.clientKey;
+    // Per-client secret on public (non-internal) calls only.
+    if (config.clientSecret && !init.internal) headers["x-chatbot-client-secret"] = config.clientSecret;
     if (init.internal) {
       if (!config.licenceKey) throw new Error("licenceKey is required for internal WebCraft calls (WEBCRAFT_LICENSE_KEY)");
       headers.authorization = `Bearer ${config.licenceKey}`;
@@ -99,6 +129,7 @@ export function createChatbotClient(config: ChatbotConfig): ChatbotClient {
   return {
     health: () => call("/api/health"),
     publicConfig: (lang) => call(`/api/license/public-config?clientKey=${encodeURIComponent(config.clientKey)}${lang ? `&lang=${encodeURIComponent(lang)}` : ""}`),
+    history: (sessionId, limit) => call(`/api/chat/history?sessionId=${encodeURIComponent(sessionId)}${limit ? `&limit=${Math.floor(limit)}` : ""}`),
     sendMessage: (input) => call("/api/chat/message", {
       method: "POST",
       body: { message: input.message, sessionId: input.sessionId, language: input.language },
@@ -150,7 +181,10 @@ export async function executeChatbotTool(client: ChatbotClient, name: string, ar
    Payload: { clientKey, email, role, name?, nonce, exp } — exp in seconds,
    max 15 minutes ahead; nonce is single-use (replay guard on the server).
    The host app signs a token for its already-logged-in owner and redirects
-   to `<chatbot>/portal?sso=<token>`. Never put the secret in a browser. */
+   to `<chatbot-frontend>/portal?sso=<token>` (frontend origin — the portal
+   is not served by the backend API). The frontend exchanges it once via
+   POST /api/portal/sso {token} and strips it from the URL; the token is
+   single-use and short-lived. Never put the secret in a browser. */
 const b64url = (input: Buffer | string) => Buffer.from(input).toString("base64url");
 
 export interface PortalSsoClaims {
@@ -177,8 +211,14 @@ export function createPortalSsoToken(secret: string, claims: PortalSsoClaims): s
 
 export function portalSsoUrl(config: ChatbotConfig, claims: PortalSsoClaims): string {
   if (!config.portalSsoSecret) throw new Error("portalSsoSecret is required (PORTAL_SSO_SECRET)");
+  // Phase 7 fix: the portal lives on the FRONTEND origin. The old SDK built
+  // this on baseUrl (the backend API), which only bounced via a redirect
+  // when FRONTEND_URL happened to be set on the backend. Fail loudly here
+  // instead of sending owners to the wrong host.
+  const frontend = trim(config.frontendUrl || "");
+  if (!frontend) throw new Error("frontendUrl is required for portal SSO (CHATBOT_FRONTEND_URL / FRONTEND_URL) — the portal is on the chatbot frontend, not the backend baseUrl");
   const token = createPortalSsoToken(config.portalSsoSecret, claims);
-  return `${trim(config.baseUrl)}/portal?sso=${encodeURIComponent(token)}`;
+  return `${frontend}/portal?sso=${encodeURIComponent(token)}`;
 }
 
 /** Verify a portal SSO token (for hosts that also accept tokens). Throws on any problem. */

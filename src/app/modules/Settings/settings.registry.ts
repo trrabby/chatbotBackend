@@ -18,6 +18,7 @@
  * extras (cap/rate/routes) are not site settings and stay editable.
  * Draft autosave stores NON-SECRET values only (secrets stripped+reported).
  */
+import { redactSecrets } from "../../../shared/durable-state";
 import { prisma } from "../../../shared/prisma";
 import { ClassifiedError } from "../../../shared/errors";
 import { audit } from "../Platform/platform.audit";
@@ -100,6 +101,21 @@ export const REGISTRY_ENTRIES: RegistryEntryDef[] = [
   ...CHATBOT_ENTRIES,
   ...ANSWERING_ENTRIES,
   ...MIRROR_ENTRIES,
+  // ── Phase 5 FB comment moderation (per client; platform = defaults) ──
+  ...(["spam", "abuse", "link", "phone", "competitor"] as const).map((rule) => ({
+    key: `fb_moderation_${rule}_mode`,
+    label: `FB comment moderation — ${rule}`,
+    group: "Channels", type: "select" as const, scopes: ["platform", "client"] as RegistryScope[],
+    secret: false, defaultValue: "off",
+    help: `What happens to a Facebook comment matching the ${rule} rule: off, queue for human approval, auto-hide, or auto-delete. Needs pages_manage_engagement + Meta App Review on the real Page.`,
+    options: [
+      { value: "off", label: "Off" }, { value: "approval", label: "Queue for approval" },
+      { value: "hide", label: "Auto-hide" }, { value: "delete", label: "Auto-delete" },
+    ],
+  })),
+  { key: "fb_moderation_competitor_words", label: "FB moderation — competitor words", group: "Channels", type: "textarea", scopes: ["platform", "client"], secret: false, help: "Competitor names/words, one per line or comma-separated. Comments containing them follow the competitor rule. Nothing is guessed — only your list." },
+  { key: "fb_moderation_spam_words", label: "FB moderation — extra spam phrases", group: "Channels", type: "textarea", scopes: ["platform", "client"], secret: false, help: "Extra spam phrases (one per line), added to the built-in spam signals." },
+  { key: "fb_moderation_abuse_words", label: "FB moderation — extra abuse words", group: "Channels", type: "textarea", scopes: ["platform", "client"], secret: false, help: "Extra abuse words (one per line), added to the built-in list. Complaints (refund/fraud) are never treated as abuse." },
   { key: "chatbot_whatsapp_enabled", label: "WhatsApp replies", group: "Channels", type: "boolean", scopes: ["platform", "client"], secret: false, help: "Answer WhatsApp messages (also needs the whatsappChannel licence feature)." },
   { key: "platform_default_monthly_cap", label: "Default monthly message cap", group: "Defaults", type: "number", scopes: ["platform"], secret: false, help: "Applied to new clients when the wizard cap is left blank. Blank = unlimited." },
   { key: "platform_default_rate_limit", label: "Default rate limit (per minute)", group: "Defaults", type: "number", scopes: ["platform"], secret: false, help: "Applied to new clients when the wizard rate is left blank." },
@@ -421,11 +437,14 @@ export async function platformDefaults(): Promise<{ monthlyCap: number | null; r
 }
 
 /* ── draft autosave (secrets NEVER stored server-side) ─────────────────── */
+// Phase 8: top-level secret keys are stripped whole AND kept values are
+// deep-redacted, so a secret nested inside an object/array value or pasted
+// into a text field (Bearer …, sk-…, JWT) never lands in a stored draft.
 const stripSecrets = (values: Record<string, unknown>) => {
   const kept: Record<string, unknown> = {}; const strippedKeys: string[] = [];
   for (const [k, v] of Object.entries(values || {})) {
     if (byKey.get(k)?.secret || /api[_-]?key|secret|password|token/i.test(k)) { strippedKeys.push(k); continue; }
-    kept[k] = v;
+    kept[k] = redactSecrets(v);
   }
   return { kept, strippedKeys };
 };

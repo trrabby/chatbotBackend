@@ -7,14 +7,19 @@
  *    portal / developer), browser calls whose Origin (or Referer) host is
  *    not listed are refused 403. Patterns: "shop.example.com" (exact host)
  *    or "*.example.com" (any subdomain). Full URLs are normalised to hosts.
- *    Empty list = allow all (back-compatible). Requests with NO Origin and
- *    NO Referer (server-to-server SDK, curl, health probes) are allowed
- *    unless DOMAIN_ALLOWLIST_STRICT=true — a non-browser caller can forge
- *    Origin anyway, so blocking it would only break legitimate SDK use.
- *    Loopback hosts are always allowed (local development).
+ *    Empty list = allow all (back-compatible legacy; owner-created clients
+ *    always carry a domain). Requests with NO Origin and NO Referer
+ *    (server-to-server SDK, curl, health probes): Phase 8 strict-by-default
+ *    in production (DOMAIN_ALLOWLIST_STRICT unset + NODE_ENV=production =
+ *    strict; explicit false opts out, explicit true forces it anywhere).
+ *    A verified client secret satisfies the allowlist in every mode, so
+ *    legitimate SDK use keeps working. Loopback hosts are always allowed
+ *    (local development).
  *  - Rate limit: fixed window per (clientKey, IP), default
  *    PUBLIC_RATE_LIMIT_PER_MIN=300, 429 + Retry-After when exceeded.
- *    In-memory (single instance); counters reset on restart.
+ *    Phase 8: buckets persist in rate_limit_buckets (atomic increment,
+ *    shared across instances, survive restart); in-memory fallback only
+ *    when the DB is unavailable. IP is the trusted req.ip, never raw XFF.
  *
  * Fail-open on DB errors for the allowlist lookup (a DB blip must not take
  * every widget down; the licence check behind this still applies).
@@ -22,6 +27,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextFunction, Request, Response } from "express";
 import { prisma } from "../../../shared/prisma";
+import { clientIp, domainStrictEnabled, hitRateBucket } from "../../../shared/durable-state";
 
 export const normaliseDomain = (raw: unknown): string => {
   let s = String(raw || "").trim().toLowerCase();
@@ -112,17 +118,19 @@ export const publicClientGuard = async (req: Request, res: Response, next: NextF
   const info = await guardInfoFor(clientKey);
   // Presented client secret (server SDK / connector calls) must be valid.
   const presentedSecret = String(req.header("x-chatbot-client-secret") || "");
+  let secretVerified = false;
   if (presentedSecret && clientKey) {
     const verdict = clientSecretOk(info, presentedSecret);
+    secretVerified = verdict === "ok";
     if (verdict !== "ok") {
       res.status(401).json({ success: false, code: verdict === "revoked" ? "CLIENT_SECRET_REVOKED" : "CLIENT_SECRET_INVALID",
         message: verdict === "revoked" ? "This client secret has been revoked. Rotate it in the Owner Portal." : "Client secret does not match this clientID." });
       return;
     }
   }
-  const ip = String(req.header("x-forwarded-for") || req.ip || "unknown").split(",")[0].trim();
+  const ip = clientIp(req);
   const limit = info.rateLimitPerMin ?? rateLimitPerMin(); // owner per-client rate wins over env default
-  const rl = rateLimitHit(`${clientKey || "-"}|${ip}`, Date.now(), limit);
+  const rl = await hitRateBucket("chat", `${clientKey || "-"}|${ip}`, limit, WINDOW_MS, { clientKey: clientKey || undefined });
   res.setHeader("X-RateLimit-Limit", String(limit));
   res.setHeader("X-RateLimit-Remaining", String(rl.remaining));
   if (!rl.allowed) {
@@ -130,10 +138,14 @@ export const publicClientGuard = async (req: Request, res: Response, next: NextF
     res.status(429).json({ success: false, code: "RATE_LIMIT_EXCEEDED", message: "Too many requests. Please slow down and try again shortly.", retryAfterSec: rl.retryAfterSec, rateLimitPerMin: limit });
     return;
   }
-  if (clientKey && info.domains.length) {
+  // Phase 7: a verified per-client secret is server-to-server proof (SDK) —
+  // it satisfies the domain allowlist, including DOMAIN_ALLOWLIST_STRICT
+  // no-Origin calls. The browser widget never carries the secret, so its
+  // domain check is unchanged.
+  if (clientKey && info.domains.length && !secretVerified) {
     const originHost = hostOf(req.header("origin") || req.header("referer") || "");
     if (!originHost) {
-      if (process.env.DOMAIN_ALLOWLIST_STRICT === "true") {
+      if (domainStrictEnabled()) {
         res.status(403).json({ success: false, code: "DOMAIN_NOT_ALLOWED", message: "This chatbot only answers from its approved website domains." });
         return;
       }

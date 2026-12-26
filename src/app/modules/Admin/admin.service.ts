@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { prisma } from "../../../shared/prisma";
 import { knowledgeCounters } from "../Knowledge/knowledge.service";
+import { notifyUnansweredPush } from "../Push/push.sender";
 export interface Analytics {
   clientKey: string; source: "database" | "fallback";
   sessions: number; messages: number; userMessages: number; assistantMessages: number;
@@ -16,7 +17,10 @@ const zero = (clientKey: string): Analytics => ({
 });
 export const AdminService = {
   async logUnanswered(clientKey: string, question: string, intent?: string, sessionId?: string) {
-    try { await prisma.unansweredQuestion.create({ data: { clientKey, question, intent, sessionId } }); } catch { /* best-effort */ }
+    try {
+      const row = await prisma.unansweredQuestion.create({ data: { clientKey, question, intent, sessionId } });
+      void notifyUnansweredPush({ clientKey, questionId: String(row.id), question }).catch(() => null);
+    } catch { /* best-effort */ }
   },
   async listUnanswered(clientKey: string) {
     try { return await prisma.unansweredQuestion.findMany({ where: { clientKey, resolved: false }, orderBy: { createdAt: "desc" }, take: 100 }); }
@@ -80,12 +84,32 @@ export class LicenceReadOnlyError extends Error {
 export const clientConfigsMemory: any[] = [];
 let clientSeq = 0;
 export const ClientAdminService = {
-  async listClients(): Promise<SanitisedClient[]> {
+  /** Phase 8: paginated/searchable (default limit 100, max 500). */
+  async listClientsPage(q: { page?: number; limit?: number; search?: string } = {}):
+    Promise<{ items: SanitisedClient[]; page: number; limit: number; total: number; totalPages: number; hasMore: boolean }> {
+    const limit = Math.min(500, Math.max(1, Math.floor(q.limit || 100)));
+    const page = Math.max(1, Math.floor(q.page || 1));
+    const search = String(q.search || "").trim();
+    const where: Record<string, unknown> = search
+      ? { OR: ["shopName", "clientKey", "businessType"].map((f) => ({ [f]: { contains: search, mode: "insensitive" } })) } : {};
     try {
-      const rows = await prisma.clientConfig.findMany({ orderBy: { createdAt: "desc" }, take: 200 });
-      if (rows.length) return rows.map(sanitiseClient);
+      const [rows, total] = await Promise.all([
+        prisma.clientConfig.findMany({ where: where as any, orderBy: { createdAt: "desc" }, skip: (page - 1) * limit, take: limit }),
+        (prisma.clientConfig as any).count({ where }).catch(() => null),
+      ]);
+      if (rows.length || typeof total === "number") {
+        const totalN = typeof total === "number" ? total : rows.length;
+        return { items: rows.map(sanitiseClient), page, limit, total: totalN,
+          totalPages: Math.max(1, Math.ceil(totalN / limit)), hasMore: page * limit < totalN };
+      }
     } catch { /* fall through to memory */ }
-    return clientConfigsMemory.map(sanitiseClient);
+    const all = clientConfigsMemory.map(sanitiseClient)
+      .filter((c) => !search || `${c.shopName || ""}`.toLowerCase().includes(search.toLowerCase()));
+    return { items: all.slice((page - 1) * limit, page * limit), page, limit, total: all.length,
+      totalPages: Math.max(1, Math.ceil(all.length / limit)), hasMore: page * limit < all.length };
+  },
+  async listClients(): Promise<SanitisedClient[]> {
+    return (await this.listClientsPage({ page: 1, limit: 500 })).items;
   },
   async upsertClient(input: ClientConfigInput): Promise<SanitisedClient | null> {
     if (!input.clientKey) return null;

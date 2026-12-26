@@ -154,17 +154,66 @@ function transportFor(c: SmtpConfig) {
 }
 
 export interface SendEmailInput { to: string; subject: string; text: string; html?: string; replyTo?: string }
+export interface EmailDeliveryMeta { clientKey?: string | null; kind?: string }
+const maskEmail = (email: string): string => {
+  const [local, domain] = String(email || "").split("@");
+  if (!domain) return "";
+  return `${(local || "").slice(0, 2)}•••@${domain}`;
+};
+/** Phase 5 email delivery status: one row per attempt, recipient masked. */
+export async function recordEmailDelivery(
+  meta: EmailDeliveryMeta, to: string,
+  out: { ok: boolean; code: string; messageId?: string; latencyMs?: number; detail?: string; skipped?: boolean },
+): Promise<void> {
+  try {
+    await db.emailDelivery.create({ data: {
+      clientKey: meta.clientKey || null, kind: meta.kind || "test",
+      recipientMasked: maskEmail(to), recipientDomain: domainOf(to),
+      status: out.skipped ? "skipped" : out.ok ? "sent" : "failed",
+      code: out.code, messageId: out.messageId || null,
+      latencyMs: Math.round(out.latencyMs || 0),
+      detail: out.detail ? String(out.detail).slice(0, 300) : null,
+    } });
+  } catch { /* delivery log is best-effort; the send result stands */ }
+}
+export async function listEmailDeliveries(
+  q: { clientKey?: string; kind?: string; status?: string; limit?: number } = {},
+) {
+  const limit = Math.min(200, Math.max(1, Math.floor(q.limit || 50)));
+  const rows = await db.emailDelivery.findMany({
+    where: { ...(q.clientKey ? { clientKey: q.clientKey } : {}),
+      ...(q.kind ? { kind: q.kind } : {}), ...(q.status ? { status: q.status } : {}) },
+    orderBy: { createdAt: "desc" }, take: limit,
+  }).catch(() => []);
+  const items = rows.map((r: any) => ({
+    id: String(r.id), clientKey: r.clientKey || null, kind: r.kind,
+    recipient: r.recipientMasked || "", recipientDomain: r.recipientDomain || "",
+    status: r.status, code: r.code, messageId: r.messageId || null,
+    latencyMs: r.latencyMs ?? 0, detail: r.detail || null,
+    createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : null,
+  }));
+  return { items, summary: {
+    sent: items.filter((i: any) => i.status === "sent").length,
+    failed: items.filter((i: any) => i.status === "failed").length,
+    skipped: items.filter((i: any) => i.status === "skipped").length,
+    last: items[0] || null,
+  } };
+}
 /** Real SMTP send. Never throws for SMTP problems — returns classified result. */
-export async function sendEmail(input: SendEmailInput, overrides?: SmtpOverrides): Promise<EmailSendResult> {
+export async function sendEmail(input: SendEmailInput, overrides?: SmtpOverrides, meta: EmailDeliveryMeta = {}): Promise<EmailSendResult> {
+  const finish = async (out: EmailSendResult): Promise<EmailSendResult> => {
+    await recordEmailDelivery(meta, input.to, out);
+    return out;
+  };
   const started = Date.now();
   const cfg = await resolveSmtpConfig(overrides);
   const view = smtpPublicView(cfg);
   if (!isEmailAddress(input.to))
-    return fail("EMAIL_RECIPIENT_INVALID", "A valid recipient email address is required.", Date.now() - started, { smtp: view });
+    return finish(fail("EMAIL_RECIPIENT_INVALID", "A valid recipient email address is required.", Date.now() - started, { smtp: view }));
   if (!cfg.enabled)
-    return fail("SMTP_DISABLED", "Email sending is switched off (smtp_enabled). Turn it on in Settings → Email / SMTP.", Date.now() - started, { smtp: view });
+    return finish(fail("SMTP_DISABLED", "Email sending is switched off (smtp_enabled). Turn it on in Settings → Email / SMTP.", Date.now() - started, { smtp: view }));
   if (!cfg.configured)
-    return fail("SMTP_NOT_CONFIGURED", `SMTP is not fully configured — missing: ${cfg.missing.join(", ")}. Set them in Settings → Email / SMTP (no raw JSON needed).`, Date.now() - started, { smtp: view });
+    return finish(fail("SMTP_NOT_CONFIGURED", `SMTP is not fully configured — missing: ${cfg.missing.join(", ")}. Set them in Settings → Email / SMTP (no raw JSON needed).`, Date.now() - started, { smtp: view }));
   const transporter = transportFor(cfg);
   try {
     const info: any = await transporter.sendMail({
@@ -176,20 +225,20 @@ export async function sendEmail(input: SendEmailInput, overrides?: SmtpOverrides
     const accepted: string[] = (info.accepted || []).map(String);
     const rejected: string[] = (info.rejected || []).map(String);
     if (!accepted.length)
-      return fail("SMTP_RECIPIENT_REJECTED", "The SMTP server accepted no recipients.", Date.now() - started,
-        { smtp: view, accepted, rejected, response: String(info.response || "").slice(0, 300) });
-    return {
+      return finish(fail("SMTP_RECIPIENT_REJECTED", "The SMTP server accepted no recipients.", Date.now() - started,
+        { smtp: view, accepted, rejected, response: String(info.response || "").slice(0, 300) }));
+    return finish({
       ok: true, code: "EMAIL_SENT", message: `Email sent to ${input.to}.`,
       messageBn: messageBnFor("EMAIL_SENT"), latencyMs: Date.now() - started,
       messageId: String(info.messageId || ""), accepted, rejected,
       response: String(info.response || "").slice(0, 300), smtp: view,
-    };
+    });
   } catch (e: any) {
     const { code, message } = classifySmtpError(e);
-    return fail(code, message, Date.now() - started, {
+    return finish(fail(code, message, Date.now() - started, {
       smtp: view,
       detail: String(e?.response || e?.message || e).replace(/\s+/g, " ").slice(0, 300),
-    });
+    }));
   } finally {
     try { transporter.close(); } catch { /* ignore */ }
   }
@@ -310,19 +359,21 @@ async function notify(kind: "invite" | "lead" | "alert", clientKey: string | und
   const routing = await emailRouting(clientKey);
   const base = { latencyMs: 0 };
   if (!routing.toggles[kind]) {
+    void recordEmailDelivery({ clientKey: clientKey || null, kind }, to, { ok: false, skipped: true, code: "EMAIL_TOGGLE_OFF" });
     void audit({ clientKey: clientKey || null, actorType: (actor?.actorType || "system") as any, actorId: actor?.actorId || null,
       action: `email.${kind}.skipped`, metadata: { reason: "toggle-off" } });
     return { ...base, ok: false, skipped: true, code: "EMAIL_TOGGLE_OFF",
       message: `${kind} emails are switched off in Settings → Notifications.`, messageBn: messageBnFor("EMAIL_TOGGLE_OFF") };
   }
   if (!isEmailAddress(to)) {
+    void recordEmailDelivery({ clientKey: clientKey || null, kind }, to, { ok: false, skipped: true, code: "EMAIL_RECIPIENT_NOT_SET" });
     void audit({ clientKey: clientKey || null, actorType: (actor?.actorType || "system") as any, actorId: actor?.actorId || null,
       action: `email.${kind}.skipped`, metadata: { reason: "no-recipient" } });
     return { ...base, ok: false, skipped: true, code: "EMAIL_RECIPIENT_NOT_SET",
       message: `No recipient email is set for ${kind} notifications (Settings → Notifications).`, messageBn: messageBnFor("EMAIL_RECIPIENT_NOT_SET") };
   }
   const tpl = renderEmailTemplate(kind, { clientName: await clientDisplayName(clientKey), ...vars }, routing.subjects[kind]);
-  const out = await sendEmail({ to, ...tpl });
+  const out = await sendEmail({ to, ...tpl }, undefined, { clientKey: clientKey || null, kind });
   void audit({ clientKey: clientKey || null, actorType: (actor?.actorType || "system") as any, actorId: actor?.actorId || null,
     action: out.ok ? `email.${kind}.sent` : `email.${kind}.failed`,
     metadata: { code: out.code, recipientDomain: domainOf(to), latencyMs: out.latencyMs } });

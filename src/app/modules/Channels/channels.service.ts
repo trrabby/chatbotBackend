@@ -9,10 +9,11 @@
  * that client's own decrypted token. The V5.5 single-Page env channel
  * (/api/facebook/webhook) is untouched and keeps working in parallel.
  *
- * Replies reuse the same ChatService brain as the website widget. The
- * per-client Facebook path sends text + quick replies + product carousel;
- * the Messenger order state machine remains on the legacy env channel
- * (documented limit — ordering via per-client Pages is a follow-up).
+ * Replies reuse the same ChatService brain as the website widget.
+ * Phase 5 parity: per-client Facebook + WhatsApp now run the same order
+ * state machine and photo search as the legacy env channel
+ * (Channels/order-flow.ts), and Facebook comments pass per-client
+ * moderation rules (Channels/moderation.ts) before any auto-reply.
  */
 import crypto from "node:crypto";
 import { prisma } from "../../../shared/prisma";
@@ -24,7 +25,9 @@ import { detectLanguage, txt } from "../Language/language";
 import { LicenseService } from "../License/license.service";
 import { monthlyUsed, noteMessageUsed } from "../License/license.usage";
 import { SettingsService } from "../Settings/settings.service";
-import { claimChannelEvent, logChannelActivity } from "./activity";
+import { claimChannelEventDurable, logChannelActivity } from "./activity";
+import { moderateComment } from "./moderation";
+import { handleChannelOrderMessage, rememberChannelProducts } from "./order-flow";
 import { graphRequest } from "./graph";
 import {
   ChannelKind, ChannelRow, channelToken, findChannelByExternal, listChannelsForClient,
@@ -90,6 +93,41 @@ export async function whatsappGate(clientKey: string): Promise<{ ok: boolean; re
   }
   // Phase 0: chatbot_whatsapp_enabled + chatbot_show + monthly cap (0 blocks).
   return channelSettingsCapGate(clientKey, "whatsappEnabled", "chatbot_whatsapp_enabled");
+}
+
+const COMPLAINT = /(complaint|refund|broken|damaged|wrong|fraud|scam|angry|worst|অভিযোগ|ফেরত|ভাঙা|খারাপ|প্রতারণা)/i;
+
+/** Moderation gate: master + chatbotMessenger only. Page protection must
+ *  not stop because the reply toggle is off or the message cap is full. */
+async function moderationGate(clientKey: string): Promise<boolean> {
+  const master = await LicenseService.isChatbotEnabled(clientKey).catch(() => ({ enabled: false }));
+  if (!master.enabled) return false;
+  const feat = await LicenseService.isFeatureEnabled(clientKey, "chatbotMessenger").catch(() => ({ enabled: false }));
+  return !!feat.enabled;
+}
+
+/** Fetch a customer photo (Meta attachment / WA media URL), size-capped. */
+async function fetchPhoto(url: string, headers: Record<string, string> = {}): Promise<{ buffer: Buffer; mime: string }> {
+  const r = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) });
+  if (!r.ok) throw new Error(`photo fetch ${r.status}`);
+  const buffer = Buffer.from(await r.arrayBuffer());
+  if (buffer.length > 10 * 1024 * 1024) throw new Error("photo larger than 10 MB");
+  return { buffer, mime: r.headers.get("content-type") || "image/jpeg" };
+}
+
+/** Photo search parity: licence-checked, honest fallback, products out. */
+async function photoSearchReply(
+  clientKey: string, sessionId: string, photo: { buffer: Buffer; mime: string },
+): Promise<{ reply: string; products: any[] }> {
+  const lang0 = detectLanguage("");
+  const imgGate = await LicenseService.isFeatureEnabled(clientKey, "chatbotImageSearch");
+  if (!imgGate.enabled)
+    return { reply: txt(lang0, "Picture search is not enabled for this shop. Please tell me the product name and I will help.", "ছবি দিয়ে খোঁজা এই শপে চালু নেই। পণ্যের নাম বলুন, আমি সাহায্য করব।"), products: [] };
+  const { ImageSearchService } = await import("../ImageSearch/imagesearch.service");
+  const out = await ImageSearchService.search(clientKey, {
+    buffer: photo.buffer, originalName: "channel-photo.jpg", mime: photo.mime, sessionId,
+  });
+  return { reply: out.reply, products: out.products || [] };
 }
 
 /* ── config CRUD (POST/GET /channels/config) ────────────────────────── */
@@ -237,12 +275,30 @@ export const ChannelsService = {
     }
   },
 
-  async handleFacebookComment(row: ChannelRow, token: string, evt: { commentId: string; message?: string }): Promise<void> {
-    if (!claimChannelEvent(`fb:comment:${evt.commentId}`)) { logChannelActivity("facebook", "comment-duplicate-skipped", evt.commentId, row.clientKey); return; }
+  async handleFacebookComment(row: ChannelRow, token: string, evt: { commentId: string; postId?: string; senderId?: string; senderName?: string; message?: string }): Promise<void> {
+    if (!(await claimChannelEventDurable(`fb:${row.clientKey}:comment:${evt.commentId}`, row.clientKey))) { logChannelActivity("facebook", "comment-duplicate-skipped", evt.commentId, row.clientKey); return; }
+    // Phase 5 moderation first: a flagged comment is queued/hidden/deleted
+    // per the client's rules and never auto-replied to.
+    if (await moderationGate(row.clientKey)) {
+      const outcome = await moderateComment({
+        clientKey: row.clientKey, pageId: row.externalId, commentId: evt.commentId,
+        postId: evt.postId, senderId: evt.senderId, senderName: evt.senderName, message: evt.message,
+      }).catch((e: any) => { logChannelActivity("facebook", "moderation-error", String(e?.message || e).slice(0, 200), row.clientKey); return null; });
+      if (outcome?.suppressReply) {
+        logChannelActivity("facebook", "comment-moderated",
+          `comment=${evt.commentId} rules=${outcome.matched.map((m) => m.rule).join(",")} mode=${outcome.mode} status=${outcome.row?.status || "?"}`, row.clientKey);
+        return;
+      }
+    }
     if (process.env.FB_AUTO_REPLY_ENABLED === "false") { logChannelActivity("facebook", "comment-skipped", "FB_AUTO_REPLY_ENABLED=false", row.clientKey); return; }
     const gate = await facebookGate(row.clientKey);
     if (!gate.ok) { logChannelActivity("facebook", "comment-skipped", gate.reason, row.clientKey); return; }
     const lang = detectLanguage(evt.message || "");
+    if (COMPLAINT.test(evt.message || "")) {
+      logChannelActivity("facebook", "comment-complaint-priority", `comment ${evt.commentId} needs human attention: ${(evt.message || "").slice(0, 120)}`, row.clientKey);
+      await graphRequest("POST", `/${evt.commentId}/comments`, { token, body: { message: txt(lang, "We are sorry about this. Our team will look into it personally — please message us in Messenger with your order details.", "দুঃখিত। আমাদের টিম ব্যক্তিগতভাবে বিষয়টি দেখবে — অনুগ্রহ করে অর্ডারের বিবরণসহ মেসেঞ্জারে মেসেজ করুন।") } });
+      return;
+    }
     const invitation = txt(lang,
       "Hi! Thanks for your comment. I can help you order or answer in detail here — tell me what you're looking for.",
       "হ্যালো! মন্তব্যের জন্য ধন্যবাদ। আমি এখানে অর্ডার করতে বা বিস্তারিত উত্তর দিতে সাহায্য করতে পারি — আপনি কী খুঁজছেন বলুন।");
@@ -253,32 +309,63 @@ export const ChannelsService = {
   },
 
   async handleFacebookMessage(row: ChannelRow, token: string, evt: any): Promise<void> {
-    if (evt.mid && !claimChannelEvent(`fb:mid:${evt.mid}`)) { logChannelActivity("facebook", "message-duplicate-skipped", String(evt.mid), row.clientKey); return; }
+    if (evt.mid && !(await claimChannelEventDurable(`fb:${row.clientKey}:mid:${evt.mid}`, row.clientKey))) { logChannelActivity("facebook", "message-duplicate-skipped", String(evt.mid), row.clientKey); return; }
+    const sendText = async (text: string, quickLabels?: string[]) => graphRequest("POST", "/me/messages", {
+      token, body: { recipient: { id: evt.senderId }, messaging_type: "RESPONSE",
+        message: { text: String(text || "").slice(0, 2000),
+          ...(quickLabels?.length ? { quick_replies: buildQuickReplies(quickLabels) } : {}) } },
+    });
+    const sendProducts = async (products: any[]) => {
+      rememberChannelProducts(row.clientKey, "messenger", evt.senderId, products);
+      return graphRequest("POST", "/me/messages", {
+        token, body: { recipient: { id: evt.senderId }, messaging_type: "RESPONSE",
+          message: { attachment: buildProductCarousel(products) } },
+      });
+    };
     const gate = await facebookGate(row.clientKey);
-    if (!gate.ok) { logChannelActivity("facebook", "message-skipped", gate.reason, row.clientKey); return; }
-    const text = evt.text || evt.quickReplyPayload || evt.postbackPayload || "";
-    if (!text) {
-      await graphRequest("POST", "/me/messages", { token, body: { recipient: { id: evt.senderId }, messaging_type: "RESPONSE", message: { text: "I can read text messages here. Please type your question." } } });
+    if (!gate.ok) {
+      logChannelActivity("facebook", "message-skipped", gate.reason, row.clientKey);
+      if (gate.reason === "monthly message cap reached")
+        await sendText("Our assistant has reached its monthly chat limit, so it can't answer right now. Please contact the shop's support team.");
       return;
     }
+    // Phase 5 photo parity (legacy env channel behaviour, per-client Page).
+    const photo = (evt.attachments || []).find((a: any) => a.type === "image" && a.url);
+    if (photo && !evt.text) {
+      try {
+        const out = await photoSearchReply(row.clientKey, `fb:${row.externalId}:${evt.senderId}`, await fetchPhoto(photo.url));
+        noteMessageUsed(row.clientKey);
+        await sendText(out.reply, out.products.length ? ["Order this"] : undefined);
+        if (out.products.length) await sendProducts(out.products);
+        logChannelActivity("facebook", "message-photo-searched", `sender ${evt.senderId} products=${out.products.length}`, row.clientKey);
+      } catch (e: any) {
+        logChannelActivity("facebook", "message-photo-error", String(e?.message || e).slice(0, 200), row.clientKey);
+        await sendText("I could not read that photo. Please send a clearer photo, or tell me the product name.");
+      }
+      return;
+    }
+    if ((evt.attachments || []).length && !evt.text && !evt.postbackPayload) {
+      await sendText("I can read text and product photos. Please type your question or send a product photo.");
+      return;
+    }
+    // Phase 5 order parity: ORDER: postback / "Order this" / in-flow steps.
+    const ordered = await handleChannelOrderMessage({
+      clientKey: row.clientKey, senderId: evt.senderId,
+      adapter: { channel: "messenger", sendText, sendProducts },
+      text: evt.text, quickReplyPayload: evt.quickReplyPayload, postbackPayload: evt.postbackPayload,
+    });
+    if (ordered) { noteMessageUsed(row.clientKey); logChannelActivity("facebook", "message-order-flow", `sender ${evt.senderId}`, row.clientKey); return; }
+
+    const text = evt.text || evt.quickReplyPayload || evt.postbackPayload || "";
+    if (!text) { await sendText("I can read text messages here. Please type your question."); return; }
     const reply = await ChatService.handle(row.clientKey, {
       message: text, sessionId: `fb:${row.externalId}:${evt.senderId}`, visitorId: evt.senderId, channel: "messenger",
     } as any);
     noteMessageUsed(row.clientKey);
     const quick = [...(reply.quickReplies || [])];
-    await graphRequest("POST", "/me/messages", {
-      token,
-      body: {
-        recipient: { id: evt.senderId }, messaging_type: "RESPONSE",
-        message: { text: String(reply.reply || "").slice(0, 2000), ...(quick.length ? { quick_replies: buildQuickReplies(quick) } : {}) },
-      },
-    });
-    if (reply.products?.length) {
-      await graphRequest("POST", "/me/messages", {
-        token,
-        body: { recipient: { id: evt.senderId }, messaging_type: "RESPONSE", message: { attachment: buildProductCarousel(reply.products) } },
-      });
-    }
+    if (reply.products?.length && !quick.includes("Order this")) quick.push("Order this");
+    await sendText(reply.reply, quick.length ? quick : undefined);
+    if (reply.products?.length) await sendProducts(reply.products);
     logChannelActivity("facebook", "message-replied", `page=${row.externalId} sender=${evt.senderId} intent=${reply.intent}`, row.clientKey);
   },
 
@@ -309,7 +396,7 @@ export const ChannelsService = {
   async handleWhatsAppMessage(row: ChannelRow, msg: any): Promise<void> {
     const from = String(msg?.from || "");
     if (!from) return;
-    if (msg?.id && !claimChannelEvent(`wa:mid:${msg.id}`)) { logChannelActivity("whatsapp", "message-duplicate-skipped", String(msg.id), row.clientKey); return; }
+    if (msg?.id && !(await claimChannelEventDurable(`wa:${row.clientKey}:mid:${msg.id}`, row.clientKey))) { logChannelActivity("whatsapp", "message-duplicate-skipped", String(msg.id), row.clientKey); return; }
     // Any inbound message (re)opens Meta's 24h customer-service window.
     await noteWhatsAppInbound(row, from);
     if (row.status !== "CONNECTED") { logChannelActivity("whatsapp", "message-skipped", `status=${row.status}`, row.clientKey); return; }
@@ -317,19 +404,80 @@ export const ChannelsService = {
     if (!gate.ok) { logChannelActivity("whatsapp", "message-skipped", gate.reason, row.clientKey); return; }
     const token = channelToken(row);
     if (!token) { logChannelActivity("whatsapp", "message-skipped", "no decryptable token", row.clientKey); return; }
-    const text = msg?.text?.body || msg?.button?.text || msg?.interactive?.button_reply?.title || msg?.interactive?.list_reply?.title || "";
+
+    const sendText = async (text: string, quickLabels?: string[]) => {
+      if (quickLabels?.length) {
+        const ok = await this.sendWhatsAppButtons(row, token, from, text, quickLabels);
+        if (ok) return true;
+      }
+      return this.sendWhatsAppText(row, token, from, text);
+    };
+    const sendProducts = async (products: any[]) => {
+      rememberChannelProducts(row.clientKey, "whatsapp", from, products);
+      const lines = products.slice(0, 5).map((pr: any) => `• ${pr.name}${pr.price !== undefined ? ` — ${pr.price}` : ""}${pr.url ? `\n  ${pr.url}` : ""}`);
+      if (lines.length) await this.sendWhatsAppText(row, token, from, lines.join("\n"));
+      return true;
+    };
+
+    // Phase 5 photo parity: WA image -> media download (Bearer) -> search.
+    if (msg?.image?.id && !msg?.text?.body) {
+      try {
+        const media = await graphRequest("GET", `/${msg.image.id}`, { token, query: { fields: "url,mime_type" } });
+        if (!media.ok || !media.json?.url) throw new Error(`media lookup ${media.status}`);
+        const photo = await fetchPhoto(String(media.json.url), { authorization: `Bearer ${token}` });
+        const out = await photoSearchReply(row.clientKey, `wa:${row.externalId}:${from}`,
+          { buffer: photo.buffer, mime: String(media.json.mime_type || photo.mime) });
+        noteMessageUsed(row.clientKey);
+        await sendText(out.reply, out.products.length ? ["Order this"] : undefined);
+        if (out.products.length) await sendProducts(out.products);
+        logChannelActivity("whatsapp", "message-photo-searched", `from=${from} products=${out.products.length}`, row.clientKey);
+      } catch (e: any) {
+        logChannelActivity("whatsapp", "message-photo-error", String(e?.message || e).slice(0, 200), row.clientKey);
+        await this.sendWhatsAppText(row, token, from, "I could not read that photo. Please send a clearer photo, or tell me the product name.");
+      }
+      return;
+    }
+
+    const buttonId = msg?.interactive?.button_reply?.id ? String(msg.interactive.button_reply.id) : undefined;
+    const text = msg?.text?.body || msg?.button?.text || msg?.interactive?.button_reply?.title
+      || msg?.interactive?.list_reply?.title || msg?.image?.caption || "";
+    // Phase 5 order parity (same state machine as Messenger).
+    const ordered = await handleChannelOrderMessage({
+      clientKey: row.clientKey, senderId: from,
+      adapter: { channel: "whatsapp", sendText, sendProducts },
+      text: String(text || ""),
+      quickReplyPayload: buttonId === "__order" || text === "Order this" ? "Order this" : undefined,
+      postbackPayload: buttonId?.startsWith("ORDER:") ? buttonId : undefined,
+    });
+    if (ordered) { noteMessageUsed(row.clientKey); logChannelActivity("whatsapp", "message-order-flow", `from=${from}`, row.clientKey); return; }
+
     if (!text) {
-      await this.sendWhatsAppText(row, token, from, "I can read text messages here. Please type your question.");
+      await this.sendWhatsAppText(row, token, from, "I can read text messages and product photos here. Please type your question or send a product photo.");
       return;
     }
     const reply = await ChatService.handle(row.clientKey, {
       message: String(text), sessionId: `wa:${row.externalId}:${from}`, visitorId: from, channel: "whatsapp",
     } as any);
     noteMessageUsed(row.clientKey);
-    const productLines = (reply.products || []).slice(0, 5).map(p => `• ${p.name}${p.price !== undefined ? ` — ${p.price}` : ""}${p.url ? `\n  ${p.url}` : ""}`);
+    const productLines = (reply.products || []).slice(0, 5).map((pr: any) => `• ${pr.name}${pr.price !== undefined ? ` — ${pr.price}` : ""}${pr.url ? `\n  ${pr.url}` : ""}`);
     const out = [String(reply.reply || ""), ...(productLines.length ? ["", ...productLines] : [])].join("\n").slice(0, 4096);
-    await this.sendWhatsAppText(row, token, from, out);
+    await sendText(out, reply.products?.length ? ["Order this"] : undefined);
+    if (reply.products?.length) rememberChannelProducts(row.clientKey, "whatsapp", from, reply.products);
     logChannelActivity("whatsapp", "message-replied", `number=${row.externalId} from=${from} intent=${reply.intent}`, row.clientKey);
+  },
+
+  /** Interactive reply buttons (max 3, title <=20 chars); false = caller falls back to text. */
+  async sendWhatsAppButtons(row: ChannelRow, token: string, to: string, body: string, labels: string[]): Promise<boolean> {
+    const buttons = labels.filter(Boolean).slice(0, 3).map((label) => ({
+      type: "reply",
+      reply: { id: label === "Order this" ? "__order" : label.slice(0, 256), title: label.slice(0, 20) },
+    }));
+    if (!buttons.length) return false;
+    const r = await graphRequest("POST", `/${row.externalId}/messages`, {
+      token, body: { messaging_product: "whatsapp", recipient_type: "individual", to, type: "interactive",
+        interactive: { type: "button", body: { text: String(body || "").slice(0, 1024) }, action: { buttons } } },
+    });
+    return r.ok;
   },
 
   async sendWhatsAppText(row: ChannelRow, token: string, to: string, text: string): Promise<boolean> {

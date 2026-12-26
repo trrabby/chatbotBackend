@@ -15,7 +15,7 @@ const timeoutMs = (): number => Math.max(1000, Number(process.env.CHANNEL_GRAPH_
 export interface GraphResult { ok: boolean; status: number; json: any }
 
 export async function graphRequest(
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "DELETE",
   path: string,
   opts: { token?: string; body?: Record<string, unknown>; query?: Record<string, string> } = {},
 ): Promise<GraphResult> {
@@ -30,10 +30,10 @@ export async function graphRequest(
       signal: ctrl.signal,
       headers: {
         accept: "application/json",
-        ...(method === "POST" ? { "content-type": "application/json" } : {}),
+        ...(method !== "GET" ? { "content-type": "application/json" } : {}),
         ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
       },
-      ...(method === "POST" ? { body: JSON.stringify(opts.body || {}) } : {}),
+      ...(method !== "GET" ? { body: JSON.stringify(opts.body || {}) } : {}),
     });
     const json: any = await r.json().catch(() => null);
     if (!r.ok) {
