@@ -393,6 +393,15 @@ interface Msg { role: "user" | "assistant"; text: string; products?: ChatProduct
 
 /** Keep equal to CURRENT_WIDGET_VERSION in src/app/modules/Developer/widget.version.ts (a test asserts it). The widget reports
  *  this to the chatbot so the developer console can show which build every shop is really running. */
+/** Messenger-style swipe-to-reply motion: free travel to the arm
+ *  point, then rubber-band resistance; release past threshold arms. */
+export const SWIPE_REPLY_THRESHOLD = 52;
+export const swipeReplyOffset = (dx: number): number => {
+  if (!Number.isFinite(dx) || dx <= 0) return 0;
+  if (dx <= SWIPE_REPLY_THRESHOLD) return dx;
+  return SWIPE_REPLY_THRESHOLD + Math.min(24, (dx - SWIPE_REPLY_THRESHOLD) * 0.32);
+};
+export const swipeReplyArmed = (dx: number): boolean => dx >= SWIPE_REPLY_THRESHOLD;
 export const WIDGET_VERSION = "6.4.0";
 const API = process.env.NEXT_PUBLIC_CHATBOT_API_URL || "http://localhost:5200/api";
 const CLIENT_KEY = process.env.NEXT_PUBLIC_CHATBOT_KEY || "";
@@ -442,7 +451,18 @@ const WIDGET_CSS = `
 /* V5.2: WhatsApp-style reply affordance — the ↩ button floats over the
    message, visible on hover (desktop); on touch screens it stays faintly
    visible (swipe-right / long-press on the message also starts a reply). */
-.cb-msgwrap { position: relative; }
+.cb-msgwrap { position: relative; touch-action: pan-y; }
+.cb-swipebubble { position: relative; z-index: 1; will-change: transform; }
+.cb-swipebubble.dragging { transition: none !important; user-select: none; -webkit-user-select: none; }
+.cb-swipebubble.springing { transition: transform .42s cubic-bezier(.2,1.45,.32,1); }
+.cb-swipeicon { position: absolute; left: 2px; top: 50%; z-index: 0; width: 30px; height: 30px;
+  border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: #f3e8ee; color: #5c092f; opacity: 0; pointer-events: none;
+  transform: translateY(-50%) scale(.55) rotate(-28deg);
+  transition: background .16s ease, color .16s ease, box-shadow .16s ease; }
+.cb-swipeicon.armed { background: #dc0050; color: #fff; box-shadow: 0 6px 16px rgba(220,0,80,.38); }
+@keyframes cbQuoteIn { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+.cb-quotebar { animation: cbQuoteIn .24s cubic-bezier(.2,1.25,.32,1); }
 .cb-replybtn { opacity: 0; transition: opacity .15s ease; }
 .cb-msgwrap:hover .cb-replybtn, .cb-replybtn:focus-visible { opacity: 1; }
 @media (hover: none) { .cb-replybtn { opacity: .5; } }
@@ -559,6 +579,7 @@ const WIDGET_CSS = `
   .cb-recdot, .cb-recwave i { animation: none !important; }
   .cb-orbit, .cb-orbit-ring, .cb-orbit-core, .cb-preset { animation: none !important; transition: none !important; }
   .cb-orbit:hover, .cb-orbit:active, .cb-preset:hover, .cb-preset:active { transform: none; }
+  .cb-swipebubble.springing, .cb-quotebar { transition: none !important; animation: none !important; }
 }
 `;
 
@@ -720,8 +741,15 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     return () => { window.removeEventListener("resize", upd); window.visualViewport?.removeEventListener("resize", upd); window.visualViewport?.removeEventListener("scroll", upd); };
   }, []);
   const isPhone = vp.w <= 480;
-  // V5.2: touch tracking for swipe-right / long-press-to-reply.
-  const touchRef = useRef<{ x: number; y: number; timer?: ReturnType<typeof setTimeout> } | null>(null);
+  // Messenger-style swipe-to-reply: one pointer (touch/mouse/pen)
+  // drags the bubble right, the reply disc is revealed behind it,
+  // past the threshold it arms (pink + haptic tick), release springs
+  // the bubble back and opens the quoted composer. Vertical movement
+  // still scrolls (touch-action: pan-y); links/buttons never drag.
+  const [swipe, setSwipe] = useState<{ index: number; dx: number; phase: "drag" | "spring" } | null>(null);
+  const swipeRef = useRef<{ index: number; pointerId: number; x: number; y: number;
+    dx: number; active: boolean; armed: boolean; timer?: ReturnType<typeof setTimeout> } | null>(null);
+  const reducedMotion = () => { try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; } };
   // V3 voice input: browser Web Speech API only — audio is processed by the
   // browser, never uploaded or stored by the chatbot service. The button is
   // hidden entirely when the browser does not support it.
@@ -1075,20 +1103,53 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   // horizontal, so vertical scrolling never triggers it) or LONG-PRESS
   // it (550ms without moving) starts a quoted reply, WhatsApp-style.
   // Desktop uses the hover ↩ button rendered over each message.
-  const startReply = (msg: Msg) => { if (msg.text) setReplyTo({ role: msg.role, content: msg.text }); };
-  const onMsgTouchStart = (msg: Msg) => (e: React.TouchEvent) => {
-    const t = e.touches[0]; if (!t) return;
-    if (touchRef.current?.timer) clearTimeout(touchRef.current.timer);
-    const timer = setTimeout(() => startReply(msg), 550);
-    touchRef.current = { x: t.clientX, y: t.clientY, timer };
+  const startReply = (msg: Msg) => {
+    if (!msg.text) return;
+    setReplyTo({ role: msg.role, content: msg.text });
+    requestAnimationFrame(() => inputRef.current?.focus());
   };
-  const onMsgTouchMove = () => { if (touchRef.current?.timer) { clearTimeout(touchRef.current.timer); touchRef.current.timer = undefined; } };
-  const onMsgTouchEnd = (msg: Msg) => (e: React.TouchEvent) => {
-    const st = touchRef.current; touchRef.current = null;
+  const endSwipe = (msg: Msg, commit: boolean) => {
+    const st = swipeRef.current; swipeRef.current = null;
     if (st?.timer) clearTimeout(st.timer);
     if (!st) return;
-    const t = e.changedTouches[0]; if (!t) return;
-    if (t.clientX - st.x > 48 && Math.abs(t.clientY - st.y) < 40) startReply(msg);
+    if (commit && st.active && swipeReplyArmed(st.dx)) startReply(msg);
+    if (st.active) {
+      if (reducedMotion()) setSwipe(null);
+      else {
+        setSwipe({ index: st.index, dx: 0, phase: "spring" });
+        setTimeout(() => setSwipe((cur) => cur?.index === st.index && cur.phase === "spring" ? null : cur), 440);
+      }
+    } else setSwipe(null);
+  };
+  const onMsgPointerDown = (msg: Msg, index: number) => (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!msg.text || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if ((e.target as HTMLElement).closest("a,button,input,textarea,select")) return;
+    if (swipeRef.current?.timer) clearTimeout(swipeRef.current.timer);
+    const timer = e.pointerType === "touch"
+      ? setTimeout(() => { if (swipeRef.current && !swipeRef.current.active) { startReply(msg); swipeRef.current = null; } }, 550)
+      : undefined;
+    swipeRef.current = { index, pointerId: e.pointerId, x: e.clientX, y: e.clientY,
+      dx: 0, active: false, armed: false, timer };
+  };
+  const onMsgPointerMove = (index: number) => (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = swipeRef.current;
+    if (!st || st.index !== index || st.pointerId !== e.pointerId) return;
+    const rawDx = e.clientX - st.x, dy = e.clientY - st.y;
+    if (!st.active) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(rawDx)) { // vertical scroll wins
+        if (st.timer) clearTimeout(st.timer); swipeRef.current = null; return;
+      }
+      if (rawDx < 7 || rawDx < Math.abs(dy)) return;
+      st.active = true;
+      if (st.timer) clearTimeout(st.timer);
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* capture is enhancement */ }
+    }
+    e.preventDefault();
+    st.dx = Math.max(0, rawDx);
+    const armed = swipeReplyArmed(st.dx);
+    if (armed && !st.armed) { try { navigator.vibrate?.(12); } catch { /* haptics optional */ } }
+    st.armed = armed;
+    setSwipe({ index, dx: swipeReplyOffset(st.dx), phase: "drag" });
   };
 
   // Orbit/preset round: tap a preset chip at chat start.
@@ -1202,8 +1263,18 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                     {msg.role === "user" ? (bnChrome ? "আ" : "You".slice(0, 1)) : (effTitle.trim().slice(0, 1).toUpperCase() || "W")}
                   </span>
                 <div className="cb-msgwrap" style={{ maxWidth: "calc(100% - 38px)", minWidth: 0 }}
-                  onTouchStart={onMsgTouchStart(msg)} onTouchMove={onMsgTouchMove} onTouchEnd={onMsgTouchEnd(msg)}>
-                  <div style={{ ...(msg.role === "user" ? { ...s.user, background: effColor } : s.bot), alignSelf: "auto", maxWidth: "100%" }}>
+                  onPointerDown={onMsgPointerDown(msg, i)} onPointerMove={onMsgPointerMove(i)}
+                  onPointerUp={() => endSwipe(msg, true)} onPointerCancel={() => endSwipe(msg, false)}>
+                  {swipe?.index === i && swipe.dx > 0 ? (
+                    <span aria-hidden="true" data-swipe-reply-icon
+                      className={`cb-swipeicon${swipeReplyArmed(swipe.dx) ? " armed" : ""}`}
+                      style={{ opacity: Math.min(1, swipe.dx / SWIPE_REPLY_THRESHOLD),
+                        transform: `translateY(-50%) scale(${0.55 + Math.min(1, swipe.dx / SWIPE_REPLY_THRESHOLD) * 0.45}) rotate(${-28 + Math.min(1, swipe.dx / SWIPE_REPLY_THRESHOLD) * 28}deg)` }}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h9a7 7 0 0 1 7 7v1" /></svg>
+                    </span>) : null}
+                  <div className={`cb-swipebubble${swipe?.index === i ? (swipe.phase === "drag" ? " dragging" : " springing") : ""}`}
+                    style={{ ...(msg.role === "user" ? { ...s.user, background: effColor } : s.bot), alignSelf: "auto", maxWidth: "100%",
+                      transform: swipe?.index === i ? `translateX(${swipe.dx}px)` : undefined }}>
                     {msg.quote ? (
                       <div style={msg.role === "user" ? s.quoteInBubble : s.quoteInBubbleBot} title={msg.quote.content}>↪ {msg.quote.role === "assistant" ? effTitle : (bnChrome ? "আপনি" : "You")}: {msg.quote.content}</div>
                     ) : null}
@@ -1313,7 +1384,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
             </div>
           ) : null}
           {replyTo ? (
-            <div style={s.quoteBar}>
+            <div className="cb-quotebar" style={s.quoteBar}>
               <span aria-hidden="true">↪</span>
               <span style={s.quoteBarText} title={replyTo.content}>{bnChrome ? "উত্তরে" : "Replying to"} {replyTo.role === "assistant" ? effTitle : (bnChrome ? "আপনি" : "You")}: {replyTo.content}</span>
               <button type="button" style={s.quoteCancel} aria-label={bnChrome ? "উত্তর বাতিল করুন" : "Cancel reply"} onClick={() => setReplyTo(null)}>✕</button>

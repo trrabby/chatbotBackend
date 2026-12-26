@@ -120,4 +120,18 @@ ok(src.includes("cb-turnavatar") && src.includes("cb-msgrow") && src.includes("<
 ok(bundle.includes("cb-turnavatar") && bundle.includes("cb-reference") && bundle.includes("cb-chrome"), "bundle carries avatar/reference/chrome");
 ok(bundle.includes("Noto+Sans+Bengali") && bundle.includes("Nunito") && bundle.includes("Galada"), "built bundle carries owner fonts");
 
+// Messenger-style swipe-to-reply: motion helpers + pointer wiring
+ok(w.SWIPE_REPLY_THRESHOLD === 52 && w.swipeReplyOffset(0) === 0
+  && w.swipeReplyOffset(-20) === 0 && w.swipeReplyOffset(30) === 30
+  && w.swipeReplyOffset(52) === 52 && w.swipeReplyOffset(200) === 76,
+  "swipe offset free then rubber-band capped");
+ok(!w.swipeReplyArmed(51) && w.swipeReplyArmed(52), "swipe arms at threshold");
+ok(["onPointerDown={onMsgPointerDown(msg, i)}", "onPointerMove={onMsgPointerMove(i)}",
+  "setPointerCapture", "navigator.vibrate", "cb-swipeicon", "cb-swipebubble",
+  "springing", "touch-action: pan-y", "prefers-reduced-motion: reduce",
+  "cb-quotebar", "requestAnimationFrame(() => inputRef.current?.focus())"]
+  .every((t) => src.includes(t)), "swipe pointer/icon/spring/reduced-motion wiring");
+ok(bundle.includes("cb-swipeicon") && bundle.includes("cb-swipebubble")
+  && bundle.includes("data-swipe-reply-icon"), "bundle carries swipe-to-reply");
+
 console.log(`widget-display: ${n} pass, 0 fail`);
