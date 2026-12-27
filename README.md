@@ -1922,3 +1922,6 @@ Developed by: webcraft.com.bd
 
 
 Portal licence payload (26 Dec 2026): `GET /api/portal/licence` also carries explicit `clientMode` (insider/outsider/admin-only), the actual owner cap (`monthlyMessageCap`, `capUnlimited`, `messagesThisMonth`, `remainingMessages` — real cap even while locked/expired, null only when truly unlimited) and `features[]` with `included`/`active` owner-approved split. Dashboard/usage carry the same actual cap. No licence keys added.
+
+## 27 Dec 2026 — School memory, website discovery, platform quick messages
+Business-type fallback (school admission/fees/notices/classes/contact; no Elite/WebCraft leak), memory sync endpoints (`POST /api/portal/memory/sync`, owner sync/documents), JS-shell website extraction + sitemap + unified-route backend discovery with never-silent-zero summary, school verified HTML pages labelled HTML memory fetch with `botPublicAll` preferred, and per-business-type platform recommended quick messages. Licence keys added: none.

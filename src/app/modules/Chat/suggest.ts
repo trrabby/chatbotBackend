@@ -38,6 +38,29 @@ export function suggestionsFor(c: SuggestInput): string[] {
       push3("Latest notices", "সর্বশেষ নোটিশ", "Sorboshesh notice");
       return out.slice(0, 3);
     }
+    if (c.businessType === "apartment") {
+      if (["greeting","menu","about","smalltalk","human"].includes(c.intent)) return out;
+      push3("Rent & service charge", "ভাড়া ও সার্ভিস চার্জ", "Bhara o service charge");
+      push3("Latest notice", "সর্বশেষ নোটিশ", "Sorboshesh notice");
+      push3("Contact the manager", "ম্যানেজারের সাথে যোগাযোগ", "Manager er sathe jogajog");
+      return out.slice(0, 3);
+    }
+    if (c.businessType === "real-estate") {
+      if (["greeting","menu","about","smalltalk","human"].includes(c.intent)) return out;
+      push3("Show me properties", "প্রপার্টি দেখান", "Property dekhan");
+      push3("Property prices", "প্রপার্টির মূল্য", "Propertyr dam");
+      push3("Book a visit", "ভিজিট বুক করুন", "Visit book korun");
+      return out.slice(0, 3);
+    }
+    if (c.businessType && c.businessType !== "webcraft") {
+      // informative / generic: own services + contact, never the
+      // agency product/package chips.
+      if (["greeting","menu","about","smalltalk","human"].includes(c.intent)) return out;
+      push3("What services do you offer?", "কী কী সেবা দেন?", "Ki ki seba den?");
+      push3("Pricing", "মূল্য জানতে চাই", "Dam jante chai");
+      push3("How can I contact you?", "যোগাযোগের উপায়", "Jogajoger upay");
+      return out.slice(0, 3);
+    }
     switch (c.intent) {
       case "greeting": case "menu": case "about": case "smalltalk": case "human":
         return out; // preset lines (settings, project-wise) are the start list

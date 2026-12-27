@@ -9,6 +9,7 @@
  *    run website memory for a client, test retrieval per client.
  */
 import { NextFunction, Request, Response, Router } from "express";
+import multer from "multer";
 import { developerEnabled, isDeveloperRequest } from "../Developer/dev.auth";
 import { audit, ipOf } from "../Platform/platform.audit";
 import { principalOf, requirePortalRole } from "../Portal/portal.auth";
@@ -16,6 +17,7 @@ import { KbError, KnowledgeBaseService } from "./knowledgebase.service";
 import { errorBody } from "../../../shared/errors";
 import { clientMemory, listAllMemory, memoryAudit, memoryClientsSummary, memoryStorage, testRetrieval } from "./memory.service";
 import { MemorySourceService, refreshSource, runDueSources, runWebsiteImport } from "./website.crawl";
+import { deleteDocument, listDocuments, listSourcesEnriched, reindexDocument, uploadDocument } from "../Portal/portal-phase4";
 
 const wrap = (fn: (req: Request, res: Response) => Promise<unknown>) => async (req: Request, res: Response) => {
   try { await fn(req, res); }
@@ -30,7 +32,9 @@ export const requireDeveloperOnly = (req: Request, res: Response, next: NextFunc
   next();
 };
 const runInput = (b: any) => ({
-  url: String(b?.url || b?.startUrl || ""),
+  // Frontend sends {url, urls:[url]}; either spelling works, and an
+  // empty url means "sync from the defined connector routes".
+  url: String(b?.url || b?.startUrl || (Array.isArray(b?.urls) ? b.urls[0] : "") || ""),
   maxPages: b?.maxPages !== undefined ? Number(b.maxPages) : undefined,
   status: b?.status === "draft" ? "draft" : b?.publish === false ? "draft" : "published",
   scheduleHours: b?.scheduleHours !== undefined ? (b.scheduleHours === null || b.scheduleHours === "" ? null : Number(b.scheduleHours)) : undefined,
@@ -51,7 +55,16 @@ export const PortalMemoryController = {
     const p = principalOf(req);
     const out = await runWebsiteImport(p.clientKey, { ...runInput(req.body), createdBy: p.email, actorType: "portal" });
     void audit({ clientKey: p.clientKey, actorType: "portal", actorId: p.userId, action: "memory.website.run", entity: "MemoryRun", entityId: out.run.id, metadata: { domain: out.run.domain, status: out.run.status, created: out.run.created, updated: out.run.updated, unchanged: out.run.unchanged }, ip: ipOf(req) });
-    res.status(out.run.status === "failed" ? 422 : 201).json({ success: out.run.status !== "failed", data: out, ...(out.run.status === "failed" ? { message: "Website memory run fetched no pages — see run errors." } : {}) });
+    res.status(out.run.status === "failed" ? 422 : 201).json({ success: out.run.status !== "failed", data: out, ...(out.run.status === "failed" ? { message: out.summary?.message || "Website memory run created no memory — see run errors." } : {}) });
+  }),
+  /** Explicit memory sync: connector routes (unified botPublicAll
+   *  first) + website, no URL typed needed. Classified error when no
+   *  routes/website are defined or the client is knowledge-only. */
+  sync: wrap(async (req, res) => {
+    const p = principalOf(req);
+    const out = await runWebsiteImport(p.clientKey, { ...runInput(req.body), createdBy: p.email, actorType: "portal" });
+    void audit({ clientKey: p.clientKey, actorType: "portal", actorId: p.userId, action: "memory.sync", entity: "MemoryRun", entityId: out.run.id, metadata: { domain: out.run.domain, status: out.run.status, created: out.run.created, updated: out.run.updated, unchanged: out.run.unchanged }, ip: ipOf(req) });
+    res.status(out.run.status === "failed" ? 422 : 201).json({ success: out.run.status !== "failed", data: out, ...(out.run.status === "failed" ? { message: out.summary?.message || "Memory sync created no memory — see run errors." } : {}) });
   }),
   refreshSource: wrap(async (req, res) => {
     const p = principalOf(req);
@@ -101,6 +114,8 @@ export function mountPortalMemoryRoutes(router: Router): void {
   router.get("/website/runs", PortalMemoryController.runs);
   router.get("/website/due", PortalMemoryController.due);
   router.post("/website/run", requirePortalRole("staff"), PortalMemoryController.runWebsite);
+  router.post("/website/sync", requirePortalRole("staff"), PortalMemoryController.sync);
+  router.post("/sync", requirePortalRole("staff"), PortalMemoryController.sync);
   router.post("/website/sources/:id/refresh", requirePortalRole("staff"), PortalMemoryController.refreshSource);
   router.patch("/website/sources/:id", requirePortalRole("staff"), PortalMemoryController.setSchedule);
   router.delete("/website/sources/:id", requirePortalRole("staff"), PortalMemoryController.deleteSource);
@@ -142,7 +157,7 @@ dev.post("/clients/:clientKey/website/run", wrap(async (req, res) => {
   const clientKey = String(req.params.clientKey);
   const out = await runWebsiteImport(clientKey, { ...runInput(req.body), createdBy: "developer", actorType: "developer" });
   void audit({ clientKey, actorType: "developer", action: "memory.website.run", entity: "MemoryRun", entityId: out.run.id, metadata: { domain: out.run.domain, status: out.run.status, created: out.run.created, updated: out.run.updated, unchanged: out.run.unchanged }, ip: ipOf(req) });
-  res.status(out.run.status === "failed" ? 422 : 201).json({ success: out.run.status !== "failed", data: out });
+  res.status(out.run.status === "failed" ? 422 : 201).json({ success: out.run.status !== "failed", data: out, ...(out.run.status === "failed" ? { message: out.summary?.message } : {}) });
 }));
 dev.post("/clients/:clientKey/website/sources/:id/refresh", wrap(async (req, res) => {
   const clientKey = String(req.params.clientKey);
@@ -175,7 +190,10 @@ dev.get("/clients/:clientKey/entries", wrap(async (req, res) => {
 }));
 dev.post("/clients/:clientKey/entries", wrap(async (req, res) => {
   const clientKey = String(req.params.clientKey);
-  const out = await KnowledgeBaseService.create(clientKey, { ...(req.body || {}), sourceType: (req.body as any)?.sourceType || "manual" }, "owner");
+  const body = { ...(req.body || {}) };
+  if (body.status === undefined && body.publish === undefined && body.published === undefined)
+    body.status = "published"; // owner-added memory is usable immediately
+  const out = await KnowledgeBaseService.create(clientKey, { ...body, sourceType: body.sourceType || "manual" }, "owner");
   void audit({ clientKey, actorType: "owner", action: "knowledge.create", entity: "KnowledgeEntry", entityId: out.entry.id, ip: ipOf(req) });
   res.status(201).json({ success: true, data: out });
 }));
@@ -200,8 +218,52 @@ dev.delete("/clients/:clientKey/entries/:id", wrap(async (req, res) => {
   void audit({ clientKey, actorType: "owner", action: "knowledge.delete", entity: "KnowledgeEntry", entityId: String(req.params.id), ip: ipOf(req) });
   res.json({ success: true, data: { id: String(req.params.id), deleted: true } });
 }));
+dev.post("/clients/:clientKey/sync", wrap(async (req, res) => {
+  const clientKey = String(req.params.clientKey);
+  const out = await runWebsiteImport(clientKey, { ...runInput(req.body), createdBy: "developer", actorType: "developer" });
+  void audit({ clientKey, actorType: "developer", action: "memory.sync", entity: "MemoryRun", entityId: out.run.id, metadata: { domain: out.run.domain, status: out.run.status, created: out.run.created, updated: out.run.updated, unchanged: out.run.unchanged }, ip: ipOf(req) });
+  res.status(out.run.status === "failed" ? 422 : 201).json({ success: out.run.status !== "failed", data: out, ...(out.run.status === "failed" ? { message: out.summary?.message } : {}) });
+}));
+dev.post("/clients/:clientKey/website/sync", wrap(async (req, res) => {
+  const clientKey = String(req.params.clientKey);
+  const out = await runWebsiteImport(clientKey, { ...runInput(req.body), createdBy: "developer", actorType: "developer" });
+  void audit({ clientKey, actorType: "developer", action: "memory.sync", entity: "MemoryRun", entityId: out.run.id, metadata: { domain: out.run.domain, status: out.run.status }, ip: ipOf(req) });
+  res.status(out.run.status === "failed" ? 422 : 201).json({ success: out.run.status !== "failed", data: out, ...(out.run.status === "failed" ? { message: out.summary?.message } : {}) });
+}));
+dev.get("/clients/:clientKey/website/sources", wrap(async (req, res) => {
+  res.json({ success: true, data: await listSourcesEnriched(String(req.params.clientKey)) });
+}));
+dev.get("/clients/:clientKey/website/runs", wrap(async (req, res) => {
+  res.json({ success: true, data: await MemorySourceService.listRuns(String(req.params.clientKey), Number(req.query.limit) || 20) });
+}));
+/* Owner documents (parity with portal /memory/documents). */
+const ownerUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } });
+dev.get("/clients/:clientKey/documents", wrap(async (req, res) => {
+  res.json({ success: true, data: await listDocuments(String(req.params.clientKey), req.query) });
+}));
+dev.post("/clients/:clientKey/documents",
+  (req: Request, res: Response, next: NextFunction) => ownerUpload.single("file")(req, res, (err: any) => {
+    if (!err) return next();
+    const tooLarge = err.code === "LIMIT_FILE_SIZE";
+    res.status(tooLarge ? 413 : 400).json({ success: false,
+      code: tooLarge ? "DOCUMENT_TOO_LARGE" : "DOCUMENT_REQUIRED",
+      message: tooLarge ? "File is too large (max 5 MB)." : `Upload failed: ${err.message}` });
+  }),
+  wrap(async (req, res) => {
+    const out = await uploadDocument(String(req.params.clientKey), (req as any).file, req.body || {},
+      { userId: "owner", email: "owner", ip: ipOf(req), actorType: "owner" });
+    res.status(201).json({ success: true, data: out });
+  }));
+dev.post("/clients/:clientKey/documents/:id/reindex", wrap(async (req, res) => {
+  res.json({ success: true, data: await reindexDocument(String(req.params.clientKey), String(req.params.id),
+    { userId: "owner", ip: ipOf(req), actorType: "owner" }) });
+}));
+dev.delete("/clients/:clientKey/documents/:id", wrap(async (req, res) => {
+  res.json({ success: true, data: await deleteDocument(String(req.params.clientKey), String(req.params.id),
+    { userId: "owner", ip: ipOf(req), actorType: "owner" }) });
+}));
 dev.post("/clients/:clientKey/test-retrieval", wrap(async (req, res) => {
-  const query = String((req.body as any)?.query || "").trim();
+  const query = String((req.body as any)?.query || (req.body as any)?.message || "").trim();
   if (!query) throw new KbError(400, "Give a query to test retrieval with.");
   res.json({ success: true, data: await testRetrieval(String(req.params.clientKey), query, { includePrivate: !!(req.body as any)?.includePrivate }) });
 }));

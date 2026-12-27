@@ -33,6 +33,7 @@
     "test:elite-catalog": "node tests/elite-catalog.mjs",
     "test:settings-email": "node tests/settings-email-own.mjs",
     "test:preset-lines": "node tests/preset-lines-orbit.mjs",
+    "test:platform-presets": "node tests/platform-preset-lines.mjs",
     "test:master-data": "node tests/webcraft-master-data.mjs",
     "test:answering": "node tests/answering-process.mjs",
     "test:offline-sync": "node tests/offline-sync.mjs",
@@ -59,7 +60,9 @@
     "test:widget-theme": "node tests/widget-theme.mjs",
     "test:connector-evidence": "node tests/connector-evidence-routes.mjs",
     "test:preset-audit": "node tests/preset-audit-bot.mjs",
-    "test:advisor-transcript": "node tests/advisor-transcript.mjs"
+    "test:advisor-transcript": "node tests/advisor-transcript.mjs",
+    "test:school-memory": "node tests/school-memory-fallback.mjs",
+    "test:school-website-memory": "node tests/school-website-memory-discovery.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",

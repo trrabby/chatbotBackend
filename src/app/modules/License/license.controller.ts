@@ -5,7 +5,8 @@ import { noteWidgetVersion } from "../Developer/dev.service";
 import { SettingsService } from "../Settings/settings.service";
 import { LicenseService } from "./license.service";
 import { prisma } from "../../../shared/prisma";
-import { effectiveBusinessType, publicPresetLines, resolvePresetLines } from "../Presets/preset-lines";
+import { effectiveBusinessType, publicPresetLines } from "../Presets/preset-lines";
+import { resolveClientPresetLines } from "../Presets/platform-presets";
 import { loadConnectorRoutes } from "../Connector/connector.routes-config";
 import { clientUrlValues } from "../Presets/client-urls";
 import { resolveClientTheme } from "../Settings/theme.service";
@@ -57,14 +58,20 @@ export const LicenseController = {
     const clientRow: any = clientKey
       ? await (prisma as any).clientConfig.findUnique({ where: { clientKey } }).catch(() => null) : null;
     const routesCfg: any = clientKey ? await loadConnectorRoutes(clientKey).catch(() => null) : null;
-    const presets = resolvePresetLines({
-      stored: resolved?.presetLines,
-      storedSource: resolved?.sources?.chatbot_preset_lines === "db" ? "client" : undefined,
+    /* Per-type platform defaults: own saved set > platform set for the
+     * effective business type > classified legacy global > seeded
+     * defaults. Source reported is the real layer (client/platform/
+     * default), not a blanket "client" for any DB row. */
+    const presets = await resolveClientPresetLines({
+      clientKey: clientKey || undefined,
       businessType: effectiveBusinessType({
         businessType: clientRow?.businessType || clientRow?.config?.businessType,
         connectorPreset: routesCfg?.preset, name: clientRow?.shopName,
         domain: (clientRow?.allowedDomains || [])[0] || clientRow?.config?.domain,
       }),
+      configSettings: clientRow?.config?.settings,
+      resolvedPresetLines: resolved?.presetLines,
+      resolvedSource: resolved?.sources?.chatbot_preset_lines,
     });
     // Phase 3: {websiteUrl}-style placeholder urls resolve against the
     // client's editable URLs (unresolved -> site-relative remainder).

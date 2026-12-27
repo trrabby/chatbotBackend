@@ -60,11 +60,11 @@ export async function getPresetLines(clientKey: string, actor: RegistryActor): P
   });
   const clientUrls = await getClientUrls(clientKey).catch(() => null);
   return {
-    clientKey, businessType: r.businessType,
+    clientKey, businessType: entry?.businessType || r.businessType,
     source: entry?.isSet ? (entry.source === "platform" ? "platform" : "client") : "default",
     isSet: !!entry?.isSet,
     presetLines: (entry?.value as PresetLine[]) || r.presetLines,
-    defaults: defaultPresetLines(businessType),
+    defaults: defaultPresetLines(entry?.businessType || businessType),
     max: PRESET_LINES_MAX, icons: PRESET_ICONS, actions: PRESET_ACTIONS,
     editable: entry?.editable !== false,
     ...(entry?.lockedReason ? { lockedReason: entry.lockedReason } : {}),

@@ -86,8 +86,13 @@ for (const preset of ["elite-store","school","apartment","webcraft"]) {
 for (const preset of ["school","apartment","webcraft"]) {
   const routes = cfg.presetRoutes(preset).routes;
   const enabled = Object.entries(routes).filter(([,d])=>d.enabled).map(([k])=>k);
-  ok(enabled.join(",") === "botPublicAll",
-    `${preset}: only botPublicAll enabled by default (individual optional, website off)`);
+  // School additionally enables its verified HTML-memory-fetch pages
+  // (faq/about/contact/sitemap, live sitemap 27 Dec 2026); the unified
+  // bot route stays first/preferred and individual backend routes off.
+  const expected = preset === "school"
+    ? "botPublicAll,faq,about,contact,sitemap" : "botPublicAll";
+  ok(enabled.join(",") === expected,
+    `${preset}: botPublicAll preferred enabled (individual optional off${preset === "school" ? ", verified HTML pages on" : ", website off"})`);
 }
 const eliteRoutes = cfg.presetRoutes("elite-store").routes;
 ok(["categoryList","categoryById","brandById","productOptionsById","productRelated","myCoupons","shipmentCarriers","orderManual"]

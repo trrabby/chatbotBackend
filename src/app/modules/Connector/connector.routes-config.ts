@@ -51,7 +51,8 @@ import {
   APARTMENT_FIELD_MAPPING, CONNECTOR_CATALOG, CONNECTOR_PRESETS, CONNECTOR_PRESET_ALIASES,
   DISABLED_MODULES, ELITE_CATALOG, ELITE_FIELD_MAPPING, REAL_ESTATE_FIELD_MAPPING,
   BOT_CLIENT_SECRET_HEADER, BOT_PRESETS, OPTIONAL_ROUTE_REASON,
-  SCHOOL_CLIENT_SECRET_HEADER, SCHOOL_FIELD_MAPPING, UNVERIFIED_ROUTE_REASON,
+  SCHOOL_CLIENT_SECRET_HEADER, SCHOOL_FIELD_MAPPING, SCHOOL_VERIFIED_PAGE_KEYS,
+  SCHOOL_VERIFIED_PAGE_PATHS, UNVERIFIED_ROUTE_REASON,
   WEBCRAFT_FIELD_MAPPING, WEBSITE_PAGE_KEYS, catalogByKey, catalogForPreset,
   normaliseConnectorPreset, routeVarDefaults,
   type CatalogEntry, type ConnectorPreset, type RouteMethod,
@@ -73,6 +74,7 @@ export {
   BOT_CLIENT_SECRET_HEADER, BOT_PRESETS, CONNECTOR_CATALOG, CONNECTOR_PRESETS,
   CONNECTOR_PRESET_ALIASES, DISABLED_MODULES, ELITE_CATALOG, OPTIONAL_ROUTE_REASON,
   PAGE_PATTERNS_ENTRY, PROJECT_CATALOG, SCHOOL_CLIENT_SECRET_HEADER,
+  SCHOOL_VERIFIED_PAGE_KEYS, SCHOOL_VERIFIED_PAGE_PATHS,
   WEBSITE_PAGE_KEYS, catalogForPreset, normaliseConnectorPreset,
 } from "./connector.catalog";
 export type { ConnectorPreset } from "./connector.catalog";
@@ -233,9 +235,18 @@ export function presetRoutes(presetIn: ConnectorPreset | string): Pick<Connector
   const entries = catalogForPreset(preset).filter((c) =>
     c.key !== "pagePatterns" && !(preset === "school" && SCHOOL_UNVERIFIED.includes(c.key)));
   const routes = Object.fromEntries(entries.map((c) => [c.key, route(c.path, c.method, c.enabled)]));
-  if (preset === "school")
-    return { routes, pagePatterns: ["/admission", "/notices/{slug}", "/classes/{slug}", "/pages/{slug}"],
+  if (preset === "school") {
+    // Only verified school pages (live sitemap 27 Dec 2026): no
+    // terms/privacy/delivery/policy shop conventions, no
+    // /classes/{slug} or /pages/{slug} guesses, no product patterns.
+    // Verified HTML pages are enabled as the HTML-memory-fetch
+    // supplement; botPublicAll stays first + preferred.
+    for (const key of ["terms", "privacy", "delivery", "policy"] as const) delete routes[key];
+    for (const key of SCHOOL_VERIFIED_PAGE_KEYS)
+      if (routes[key]) routes[key] = { ...routes[key], enabled: true };
+    return { routes, pagePatterns: [...SCHOOL_VERIFIED_PAGE_PATHS],
       fieldMapping: fm(SCHOOL_FIELD_MAPPING) };
+  }
   if (preset === "apartment")
     return { routes, pagePatterns: ["/buildings/{slug}", "/flats/{slug}", "/notices/{slug}", "/pages/{slug}"],
       fieldMapping: fm(APARTMENT_FIELD_MAPPING) };
@@ -308,7 +319,7 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
     routes[key] = { path, method: method as RouteMethod, enabled };
   }
   const pagePatternRoute = rawRoutesIn.pagePatterns;
-  const pagePatterns = [
+  let pagePatterns = [
     ...(Array.isArray(raw.pagePatterns) ? raw.pagePatterns : []),
     ...(pagePatternRoute ? [typeof pagePatternRoute === "string" ? pagePatternRoute : pagePatternRoute.path] : []),
   ].map((p: unknown) => cleanPath(p, "pagePatterns")).filter(Boolean)
@@ -341,6 +352,32 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
       if (routes[key as RouteKey]?.path === guessed) delete routes[key as RouteKey];
     if (preset === "school" && routes.noticeList?.path === "/api/notices")
       delete routes.noticeList; // school notices live on /api/bot/public/notices
+    if (preset === "school") {
+      // School website-page self-heal: drop shop/Elite conventions a
+      // saved config may still carry (terms/privacy/delivery/policy
+      // default paths, product/category/shop/page patterns, the old
+      // guessed /classes/{slug} + /pages/{slug} patterns) and restore
+      // the verified school page list when the saved patterns are
+      // exactly the old preset guess. Owner-customised paths/patterns
+      // outside those exact defaults are kept.
+      for (const [key, dflt] of [["terms", "/terms"], ["privacy", "/privacy"],
+        ["delivery", "/delivery"], ["policy", "/return-policy"]] as const)
+        if (routes[key]?.path === dflt) delete routes[key];
+      const INVALID_SCHOOL_PATTERNS = new Set([
+        "/product/{slug}", "/products/{slug}", "/category/{slug}",
+        "/categories/{slug}", "/shop", "/pages/{slug}", "/classes/{slug}",
+        "/notices/{slug}",
+      ]);
+      const OLD_SCHOOL_PATTERNS = ["/admission", "/notices/{slug}", "/classes/{slug}", "/pages/{slug}"];
+      pagePatterns = JSON.stringify(pagePatterns) === JSON.stringify(OLD_SCHOOL_PATTERNS)
+        ? [...SCHOOL_VERIFIED_PAGE_PATHS]
+        : pagePatterns.filter((x) => !INVALID_SCHOOL_PATTERNS.has(x));
+      // Verified school HTML pages present + enabled when never saved
+      // (a saved explicit toggle is preserved).
+      for (const key of SCHOOL_VERIFIED_PAGE_KEYS)
+        if (!routes[key] && existing?.routes[key] === undefined)
+          routes[key] = { path: catalogByKey.get(key)!.path, method: "GET", enabled: true };
+    }
     if (!routes.botPublicAll)
       routes.botPublicAll = { path: catalogByKey.get("botPublicAll")!.path, method: "GET",
         enabled: existing?.routes.botPublicAll?.enabled ?? true };
@@ -420,7 +457,27 @@ const catalogView = (cfg: ConnectorRoutesConfig) =>
       ? (cfg.pagePatterns.length ? { path: cfg.pagePatterns[0], method: "GET" as RouteMethod, enabled: false } : undefined)
       : cfg.routes[c.key as RouteKey];
     const genericGuess = cfg.preset === "generic-rest" && c.kind === "backend";
+    // Per-preset purpose: a school client never sees Elite/shop text
+    // (the shared botPublicAll catalog purpose names every project).
+    const BOT_PURPOSE: Record<string, string> = {
+      school: "Unified bot route (preferred): school identity/contact, admission circulars, notices, fees, classes, achievements and quick messages in one pull (data.{school,circulars,notices,fees,classes,achievements,quickMessages}+memoryText). Auth: connector auth secret in the x-chatbot-client-secret header. HTML memory fetch pages are only a supplement.",
+      apartment: "Unified bot route (preferred): apartments, services/facilities, pricing and contact in one pull (data.sections.{apartments,servicesFacilities,pricing,contact}). Auth: connector auth secret in the x-chatbot-client-secret header. HTML memory fetch pages are only a supplement.",
+      webcraft: "Unified bot route (preferred): site, products, packages, services, contact, about, policies, portfolio, testimonials and FAQ in one pull. Auth: connector auth secret in the x-chatbot-client-secret header. HTML memory fetch pages are only a supplement.",
+      "elite-store": "Unified bot route (preferred): store, catalogue, delivery, payments, flash sales, banners, homepage sections, vendors, reviews, FAQ, policies and about in one pull (data.sections{...}+memoryText). Auth: connector auth secret in the x-chatbot-client-secret header. HTML memory fetch pages are only a supplement.",
+    };
+    const schoolVerifiedPage = cfg.preset === "school"
+      && (SCHOOL_VERIFIED_PAGE_KEYS as readonly string[]).includes(c.key);
     return { ...c, presets: [...c.presets],
+      ...(c.key === "botPublicAll" && BOT_PURPOSE[cfg.preset]
+        ? { purpose: BOT_PURPOSE[cfg.preset] } : {}),
+      ...(schoolVerifiedPage
+        ? { verified: true, disabledReason: undefined,
+            purpose: `HTML memory fetch: verified school ${c.key} page on websiteUrl (live sitemap verified 27 Dec 2026; supplement only — the unified bot route is preferred)` }
+        : {}),
+      ...(c.key === "pagePatterns" && cfg.preset === "school"
+        ? { verified: true, disabledReason: undefined, path: cfg.pagePatterns[0] || "/",
+            purpose: "HTML memory fetch: verified school website pages on websiteUrl (/, /about, /admission, /notices, /achievements, /leaderboard, /gallery, /downloads, /faq, /contact; supplement only — the unified bot route is preferred)" }
+        : {}),
       ...(genericGuess ? { verified: false, disabledReason: UNVERIFIED_ROUTE_REASON } : {}),
       ...(def ? { path: def.path, method: def.method,
         enabled: def.enabled ?? (genericGuess ? false : c.enabled), defined: true }
@@ -461,13 +518,16 @@ export const connectorRoutesView = (
   // Frontend (c799b4fe) connector shape mirrors:
   type: cfg.preset === "knowledge-only" ? "knowledge-only" : cfg.preset === "elite-store" ? "webcraft-app" : "generic-rest",
   baseUrl: cfg.backendBaseUrl, authHeader: cfg.auth.headerName, authEnv: cfg.auth.envName || "",
-  endpoints: {
+  // Endpoint mirrors only for keys this preset actually defines — a
+  // school view carries no product/order/package keys at all.
+  endpoints: Object.fromEntries(Object.entries({
     products: cfg.routes.productList?.path || cfg.routes.productSearch?.path,
     product: cfg.routes.productDetail?.path, order: cfg.routes.orderCreate?.path,
     properties: cfg.routes.propertyList?.path || cfg.routes.propertySearch?.path,
     property: cfg.routes.propertyDetail?.path,
     services: cfg.routes.serviceList?.path, packages: cfg.routes.packageList?.path,
-  },
+    botPublicAll: cfg.routes.botPublicAll?.path,
+  }).filter(([, v]) => v !== undefined)),
   fieldMap: cfg.fieldMapping.fields, listPath: cfg.fieldMapping.listPath, itemPath: cfg.fieldMapping.itemPath,
 } : null;
 

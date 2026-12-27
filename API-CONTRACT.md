@@ -479,6 +479,15 @@ Errors: `{success:false, code, message, messageBn}` (Bangla + English).
   `source:"default"`); section save/reset work as usual. Sections and
   entries now carry `labelBn` (+ `descriptionBn` on sections) and
   `searchText` for tab/search UI.
+- Platform defaults PER BUSINESS TYPE (27 Dec 2026): platform registry
+  carries `chatbot_preset_lines__<type>` for all 7 types (appearance,
+  `businessType` on the entry, seeded defaults when unset). Precedence:
+  client own saved set > platform set for the effective type > legacy
+  global platform row (recognisable recommended set applies only to its
+  type; a legacy platform save of one redirects to that type's key) >
+  seeded defaults. Explicit `[]` at any layer = no presets. Client
+  registry/portal entry value = effective lines with real
+  `source:"client"|"platform"|"default"` + `businessType`.
 - Public: `GET /api/license/public-config?clientKey=&lang=bn|en` gains
   `presetLines[]` (enabled only, lang-resolved `label`+`query` plus both
   languages), `presetLinesSource`, `businessType`; `quickReplies`/

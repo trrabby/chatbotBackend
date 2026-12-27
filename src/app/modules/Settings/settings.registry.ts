@@ -37,9 +37,12 @@ import {
   ANSWERING_DEFAULTS, ANSWERING_SETTING_DEFS, answeringValueError, invalidateAnsweringSettings,
 } from "../Answering/answering.settings";
 import {
-  PRESET_LINES_KEY, defaultPresetLines,
-  parseStoredPresetLines, validatePresetLines,
+  PRESET_BUSINESS_TYPES, PRESET_LINES_KEY, classifyPresetSet, defaultPresetLines,
+  effectiveBusinessType, parseStoredPresetLines, platformPresetKey,
+  presetBusinessTypeCatalog, presetTypeOfPlatformKey, resolvePresetLinesForType,
+  validatePresetLines,
 } from "../Presets/preset-lines";
+import { clientOwnPresetStored, loadPresetRows } from "../Presets/platform-presets";
 import {
   MIRROR_SETTING_DEFS, invalidateMirrorSettings, mirrorValueError,
 } from "../Mirror/mirror.settings";
@@ -97,8 +100,20 @@ const ANSWERING_ENTRIES: RegistryEntryDef[] = ANSWERING_SETTING_DEFS.map((d) => 
   help: d.help,
   defaultValue: ANSWERING_DEFAULTS[d.field],
 }));
+/* Platform preset defaults PER BUSINESS TYPE (27 Dec 2026): one editor
+ * per type at platform scope, so applying the School recommended set no
+ * longer overwrites/leaks onto shop or agency clients. A client's own
+ * saved set (client scope chatbot_preset_lines) always wins over these. */
+const PLATFORM_PRESET_ENTRIES: RegistryEntryDef[] = presetBusinessTypeCatalog().map((c) => ({
+  key: platformPresetKey(c.type),
+  label: `Preset lines — ${c.label}`, labelBn: `প্রিসেট লাইন — ${c.labelBn}`,
+  group: "Appearance", type: "json" as const, scopes: ["platform"] as RegistryScope[],
+  secret: false,
+  help: `Platform quick-message defaults for ${c.label} clients who have not saved their own set. Apply the recommended set or edit lines, then save — only ${c.label} clients change. [] = no quick messages for this type.`,
+}));
 export const REGISTRY_ENTRIES: RegistryEntryDef[] = [
   ...CHATBOT_ENTRIES,
+  ...PLATFORM_PRESET_ENTRIES,
   ...ANSWERING_ENTRIES,
   ...MIRROR_ENTRIES,
   // ── Phase 5 FB comment moderation (per client; platform = defaults) ──
@@ -182,7 +197,7 @@ export function validateRegistryValues(values: Record<string, unknown>): void {
     const def = byKey.get(k); if (!def) continue;
     if (v === null || v === undefined || v === "") continue; // blank = clear/keep-secret
     const bad = (why: string) => { throw new ClassifiedError(400, `${def.label} (${k}): ${why}`, "SETTINGS_VALUE_INVALID"); };
-    if (k === PRESET_LINES_KEY) { validatePresetLines(v); continue; }
+    if (k === PRESET_LINES_KEY || presetTypeOfPlatformKey(k)) { validatePresetLines(v); continue; }
     if (k.startsWith("answering_")) { const err = answeringValueError(k, v); if (err) bad(err); continue; }
     if (k.startsWith("mirror_")) { const err = mirrorValueError(k, v); if (err) bad(err); continue; }
     if (def.type === "email" || /(^|_)email$/.test(k)) { if (!EMAIL_RE.test(String(v).trim())) bad("enter a valid email address."); }
@@ -245,6 +260,31 @@ export async function getSettingsRegistry(scope: RegistryScope, clientKey?: stri
     scope === "client" ? loadConnectorRoutes(scopeKey).catch(() => null) : Promise.resolve(null),
   ]);
   const cfg = (clientRow?.config && typeof clientRow.config === "object") ? clientRow.config : {};
+  /* Preset lines resolve per business type: client own > platform set
+   * for the effective type > classified legacy global > seeded defaults.
+   * The editor must show exactly what the widget will show. */
+  const presetEffType = scope === "client" ? effectiveBusinessType({
+    businessType: clientRow?.businessType || cfg.businessType,
+    connectorPreset: routes?.preset, name: clientRow?.shopName,
+    domain: (clientRow?.allowedDomains || [])[0] || cfg.domain,
+  }) : null;
+  const presetRows = await loadPresetRows(
+    scope === "client" ? scopeKey : undefined, presetEffType ?? undefined)
+    .catch(() => ({ platformByType: {} } as Awaited<ReturnType<typeof loadPresetRows>>));
+  const ownPresets = clientOwnPresetStored({
+    configSettings: cfg.settings,
+    resolvedPresetLines: resolved?.presetLines,
+    resolvedSource: resolved?.sources?.[PRESET_LINES_KEY],
+    clientRow: rows[PRESET_LINES_KEY],
+  });
+  const clientPresets = scope === "client" && presetEffType
+    ? resolvePresetLinesForType({
+        clientStored: ownPresets.value,
+        clientStoredExplicit: ownPresets.explicit,
+        platformTypeStored: presetRows.platformTypeRow,
+        legacyPlatformStored: presetRows.legacyRow,
+        businessType: presetEffType,
+      }) : null;
   const entries = REGISTRY_ENTRIES.filter((e) => e.scopes.includes(scope)).map((def) => {
     let value: unknown; let isSet = false; let source = "default";
     if (def.key === "connector_routes") {
@@ -254,20 +294,35 @@ export async function getSettingsRegistry(scope: RegistryScope, clientKey?: stri
       value = cap === undefined || cap === null ? null : Number(cap); isSet = value !== null; source = "client";
     } else if (def.key === "client_rate_limit_per_min") {
       value = Number(cfg.rateLimitPerMin) > 0 ? Number(cfg.rateLimitPerMin) : null; isSet = value !== null; source = "client";
+    } else if (presetTypeOfPlatformKey(def.key)) {
+      // Platform per-type defaults: saved set, else that type's seeded
+      // recommended defaults (isSet=false, source="default").
+      const type = presetTypeOfPlatformKey(def.key)!;
+      const parsed = parseStoredPresetLines(presetRows.platformByType[type]);
+      value = parsed ?? defaultPresetLines(type);
+      isSet = parsed !== null;
+      source = parsed !== null ? "platform" : "default";
+    } else if (def.key === PRESET_LINES_KEY && scope === "platform") {
+      // Legacy single global row, kept readable for API compatibility.
+      // The dashboard edits the per-type entries above instead; a save
+      // here with a recognisable type set is redirected to that type.
+      const parsed = parseStoredPresetLines(presetRows.legacyRow);
+      value = parsed ?? [];
+      isSet = parsed !== null;
+      source = parsed !== null ? "platform" : "default";
     } else if (CHATBOT_KEY_SET.has(def.key) && resolved) {
       const field = SETTING_KEYS.find((d) => d.key === def.key)!.field;
       const v = (resolved as any)[field];
       isSet = v !== undefined && v !== null && String(v).trim() !== "";
       value = def.secret ? undefined : v;
       source = rows[def.key] !== undefined ? scope : platformRows[def.key] !== undefined && scope === "client" ? "platform" : resolved.sources[def.key] || "default";
-      if (def.key === PRESET_LINES_KEY) {
-        // Structured list for the editor: saved presets, else the seeded
-        // businessType defaults (isSet=false, source="default").
-        const parsed = parseStoredPresetLines(v);
-        const bt = scope === "client" ? (clientRow?.businessType || cfg.businessType) : undefined;
-        value = parsed ?? defaultPresetLines(bt);
-        isSet = !!parsed;
-        if (!parsed) source = "default";
+      if (def.key === PRESET_LINES_KEY && clientPresets) {
+        // Structured list for the editor: exactly the effective lines
+        // the widget shows (own > platform-per-type > legacy > seeded
+        // defaults), with the layer they came from.
+        value = clientPresets.presetLines;
+        isSet = clientPresets.source !== "default";
+        source = clientPresets.source;
       }
     } else {
       const inherited = scope === "client" && rows[def.key] === undefined ? platformRows[def.key] : undefined;
@@ -291,6 +346,10 @@ export async function getSettingsRegistry(scope: RegistryScope, clientKey?: stri
       ...(def.defaultValue !== undefined ? { defaultValue: def.defaultValue } : {}),
       secret: def.secret, isSet, ...(def.secret ? {} : { value }),
       source, help: def.help, options: def.options,
+      ...(presetTypeOfPlatformKey(def.key)
+        ? { businessType: presetTypeOfPlatformKey(def.key) }
+        : def.key === PRESET_LINES_KEY && presetEffType
+          ? { businessType: presetEffType } : {}),
       editable: !siteLocked && !portalSecret,
       ...(siteLocked ? { lockedReason: connection!.line } : {}),
       ...(portalSecret ? { lockedReason: "Secret settings are owner-managed." } : {}),
@@ -328,8 +387,22 @@ export async function updateSettingsRegistry(
   }
   validateRegistryValues(values);
   // Preset lines arrive as a structured array; storage is the JSON string.
-  if (PRESET_LINES_KEY in values && values[PRESET_LINES_KEY] !== null && values[PRESET_LINES_KEY] !== undefined && values[PRESET_LINES_KEY] !== "")
-    values = { ...values, [PRESET_LINES_KEY]: JSON.stringify(validatePresetLines(values[PRESET_LINES_KEY])) };
+  for (const k of [PRESET_LINES_KEY, ...PRESET_BUSINESS_TYPES.map(platformPresetKey)])
+    if (k in values && values[k] !== null && values[k] !== undefined && values[k] !== "")
+      values = { ...values, [k]: JSON.stringify(validatePresetLines(values[k])) };
+  /* Legacy platform save (older dashboard): one global key. A
+   * recognisable recommended set (e.g. school-1… ids) is stored as that
+   * type's platform defaults ONLY — never leaked to other types. An
+   * unrecognisable custom set keeps the old global-fallback meaning. */
+  if (scope === "platform" && typeof values[PRESET_LINES_KEY] === "string"
+    && values[PRESET_LINES_KEY]) {
+    const lines = parseStoredPresetLines(values[PRESET_LINES_KEY]);
+    const type = lines ? classifyPresetSet(lines) : null;
+    if (type && !(platformPresetKey(type) in values)) {
+      const { [PRESET_LINES_KEY]: _legacy, ...rest } = values;
+      values = { ...rest, [platformPresetKey(type)]: values[PRESET_LINES_KEY] };
+    }
+  }
   const chatbotValues: Record<string, unknown> = {};
   const extraValues: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(values)) (CHATBOT_KEY_SET.has(k) ? chatbotValues : extraValues)[k] = v;

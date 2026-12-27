@@ -47,7 +47,12 @@ export const KnowledgeBaseController = {
   }),
   create: wrap(async (req, res) => {
     const p = principalOf(req);
-    const out = await KnowledgeBaseService.create(p.clientKey, req.body || {}, p.email);
+    // Manual memory added in the portal is usable immediately:
+    // published unless the caller explicitly asks for a draft.
+    const body = { ...(req.body || {}) };
+    if (body.status === undefined && body.publish === undefined && body.published === undefined)
+      body.status = "published";
+    const out = await KnowledgeBaseService.create(p.clientKey, body, p.email);
     void audit({ clientKey: p.clientKey, actorType: "portal", actorId: p.userId, action: "knowledge.create", entity: "KnowledgeEntry", entityId: out.entry.id, ip: ipOf(req) });
     res.status(201).json({ success: true, data: out });
   }),
@@ -77,7 +82,7 @@ export const KnowledgeBaseController = {
       title: String(b.title || file.originalname.replace(/\.[^.]+$/, "")).slice(0, 200),
       body: extracted.text,
       language: b.language, visibility: b.visibility,
-      status: b.status || "draft", expiresAt: b.expiresAt,
+      status: b.status || "published", expiresAt: b.expiresAt,
       sourceType: "upload", sourceName: file.originalname,
       metadata: { format: extracted.format, bytes: file.size, ...(extracted.partial ? { extractionNote: extracted.partial } : {}) },
     }, p.email);

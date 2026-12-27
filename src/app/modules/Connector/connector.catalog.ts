@@ -74,6 +74,18 @@ export const OPTIONAL_ROUTE_REASON =
 export const WEBSITE_PAGE_KEYS = [
   "delivery", "policy", "faq", "about", "contact", "terms", "privacy", "sitemap",
 ] as const;
+/** Verified school website pages (HTML memory fetch supplement; the
+ *  unified bot route is preferred). Verified live 27 Dec 2026 against
+ *  https://schoolos.webcraft.com.bd/sitemap.xml — exactly these public
+ *  pages exist; there are no /terms, /privacy, /delivery, /policy,
+ *  /classes/{slug} or /pages/{slug} school pages. The route keys below
+ *  are the catalog website keys; the full concrete page list rides in
+ *  the school preset's pagePatterns. */
+export const SCHOOL_VERIFIED_PAGE_KEYS = ["faq", "about", "contact", "sitemap"] as const;
+export const SCHOOL_VERIFIED_PAGE_PATHS = [
+  "/", "/about", "/admission", "/notices", "/achievements",
+  "/leaderboard", "/gallery", "/downloads", "/faq", "/contact",
+] as const;
 
 export interface CatalogEntry {
   key: string;
@@ -91,6 +103,14 @@ export interface CatalogEntry {
    *  Only verified routes are ever enabled by default. */
   enabled: boolean;
   purpose: string;
+  /** Human label for dashboards: the unified bot route is labelled
+   *  preferred; website-kind entries are labelled HTML memory fetch so
+   *  they are never mistaken for backend API routes. */
+  label?: string;
+  /** How memory fetch consumes this entry. */
+  memorySource?: "unified-bot-route" | "backend-api" | "html-memory-fetch";
+  /** The one preferred route of a project preset (botPublicAll). */
+  preferred?: boolean;
   fieldMappingHints: Record<string, string>;
   /** Exact list envelope in the response (e.g. data.products), when the
    *  route returns a wrapped list instead of data[] directly. */
@@ -227,13 +247,25 @@ export const ELITE_CATALOG: CatalogEntry[] = [
    * is a graceful skip during memory fetch, not an error. */
   ...(WEBSITE_PAGE_KEYS).map((key): CatalogEntry => ({
     key, module: "pages", kind: "website",
+    // School preset carries ONLY verified school pages (live sitemap
+    // 27 Dec 2026: /, /about, /notices, /admission, /achievements,
+    // /leaderboard, /gallery, /downloads, /faq, /contact): no
+    // delivery/policy (shop pages) and no terms/privacy (no such
+    // school pages) — those Elite/shop conventions never leak into a
+    // school client. Verified school pages are enabled in the school
+    // preset map (presetRoutes), labelled HTML memory fetch; the
+    // unified bot route stays preferred.
     presets: key === "delivery" || key === "policy"
       ? ["elite-store", "generic-rest"]
-      : ["elite-store", "school", "apartment", "webcraft", "real-estate", "generic-rest", "custom"],
+      : key === "terms" || key === "privacy"
+        ? ["elite-store", "apartment", "webcraft", "real-estate", "generic-rest", "custom"]
+        : ["elite-store", "school", "apartment", "webcraft", "real-estate", "generic-rest", "custom"],
     method: "GET",
     path: key === "sitemap" ? "/sitemap.xml" : key === "policy" ? "/return-policy" : `/${key}`,
     auth: "public", usage: "memory", enabled: false,
-    purpose: `Website ${key} page on websiteUrl (owner-editable path, not a backend route)`,
+    label: `HTML memory fetch — website ${key} page`,
+    memorySource: "html-memory-fetch",
+    purpose: `HTML memory fetch: website ${key} page on websiteUrl (owner-editable path, not a backend route; the unified bot route is preferred where the preset has one)`,
     fieldMappingHints: {}, verified: false, disabledReason: UNVERIFIED_PAGE_REASON,
   })),
 ];
@@ -309,7 +341,8 @@ export const PROJECT_CATALOG: CatalogEntry[] = [
       image: "imageUrl", coverImage: "coverImage", url: "url", label: "label",
       clientName: "clientName", firstName: "firstName", lastName: "lastName",
       className: "className", feeHead: "feeHead", question: "question", answer: "answer" },
-    { verified: true, authHeaderName: BOT_CLIENT_SECRET_HEADER }]),
+    { verified: true, authHeaderName: BOT_CLIENT_SECRET_HEADER,
+      label: "Unified bot route (preferred)", memorySource: "unified-bot-route", preferred: true }]),
   /* real estate — no local backend, guesses stay disabled/unverified */
   p(["propertyList", "real-estate", "GET", "/api/properties", "public", "both", "List properties (title/price/location/area/bedrooms/bathrooms/size/status)", PROP]),
   p(["propertyDetail", "real-estate", "GET", "/api/properties/{slug}", "public", "both", "Property detail by slug", PROP]),
@@ -438,7 +471,8 @@ export const PAGE_PATTERNS_ENTRY: CatalogEntry = {
   key: "pagePatterns", module: "pages", kind: "website",
   presets: ["elite-store", "school", "apartment", "webcraft", "real-estate", "generic-rest", "custom"],
   method: "GET", path: "/pages/{slug}", auth: "public", usage: "memory", enabled: false,
-  purpose: "Website page URL patterns on websiteUrl (classification/discovery hints, not a backend route; a missing concrete page is skipped, not an error)",
+  label: "HTML memory fetch — website page patterns", memorySource: "html-memory-fetch",
+  purpose: "HTML memory fetch: website page URL patterns on websiteUrl (classification/discovery hints, not a backend route; a missing concrete page is skipped, not an error; the unified bot route is preferred where the preset has one)",
   fieldMappingHints: {}, verified: false, disabledReason: UNVERIFIED_PAGE_REASON,
 };
 

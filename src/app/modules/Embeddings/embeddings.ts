@@ -132,8 +132,19 @@ export async function embedQuery(text: string, settings: EmbeddingSettings): Pro
  * the solution flow needs when no neural embedding is available. Pure
  * functions; unit-tested in tests/v50-index.mjs. */
 const TFIDF_STOPWORDS = new Set("the a an and or of for to in on with my i have has is are was were do does did you your me it its this that these those any anything something some please tell about what which who when where why how can could should would will just very much many been being am be get got feel feels".split(" "));
+/** Light English plural stemming so chip queries match singular
+ *  memory ("notices"→notice, "fees"→fee, "classes"→class). Applied
+ *  on BOTH index and query sides; Bangla tokens are untouched. */
+const stemToken = (t: string): string => {
+  if (!/^[a-z][a-z-]*$/.test(t) || t.length <= 3) return t;
+  if (t.endsWith("ies") && t.length > 4) return t.slice(0, -3) + "y";
+  if (/(sses|shes|ches|xes|zes)$/.test(t)) return t.slice(0, -2);
+  if (t.endsWith("s") && !t.endsWith("ss") && !t.endsWith("us")) return t.slice(0, -1);
+  return t;
+};
 export const tokeniseForIndex = (text: string): string[] =>
-  (String(text || "").toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}-]*/gu) || []).filter(t => t.length >= 2 && !TFIDF_STOPWORDS.has(t));
+  (String(text || "").toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}-]*/gu) || [])
+    .filter(t => t.length >= 2 && !TFIDF_STOPWORDS.has(t)).map(stemToken);
 export interface TfidfModel { vocab: string[]; idf: number[]; index: Map<string, number> }
 export function buildTfidfModel(documents: string[], maxVocab = 4096): TfidfModel {
   const df = new Map<string, number>();

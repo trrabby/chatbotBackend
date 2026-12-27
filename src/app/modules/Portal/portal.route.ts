@@ -2,6 +2,7 @@
  *  portal at /knowledge and also at top-level /api/knowledge-base. */
 import { Router } from "express";
 import { KnowledgeBaseRoutes } from "../KnowledgeBase/knowledgebase.controller";
+import { PortalMemoryController } from "../KnowledgeBase/memory.controller";
 import { principalOf, requirePortal, requirePortalRole } from "./portal.auth";
 import { PortalController } from "./portal.controller";
 import { Phase4Controller } from "./portal-phase4";
@@ -107,6 +108,7 @@ router.post("/settings-registry/test-ai", requirePortalRole("staff"), PortalCont
 router.post("/settings-registry/test-channel", requirePortalRole("staff"), PortalController.testChannel);
 router.post("/settings-registry/test-webhook", requirePortalRole("staff"), PortalController.testWebhook);
 router.get("/memory/storage", PortalController.memoryStorage);
+router.post("/memory/sync", requirePortalRole("staff"), PortalMemoryController.sync); // unified-route + website memory sync, no URL needed
 router.get("/memory", Phase4Controller.memoryList); // paginated, backend totals (row 53)
 router.post("/memory/documents", requirePortalRole("staff"), ...Phase4Controller.uploadDocument);
 router.get("/memory/documents", Phase4Controller.documents);

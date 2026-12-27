@@ -110,6 +110,8 @@ export interface AnsweringInput {
   /** Correction round: agency/informative/mirror client — never search a
    *  shop catalogue/product index or flash-sale routes for it. */
   nonShop?: boolean;
+  /** Business type: school/apartment/generic wording + leak rules. */
+  businessType?: string;
   replyScript?: ReplyScript;
 }
 export interface AnsweringDeps {
@@ -215,11 +217,11 @@ const ROUTE_FACT_KEYS: { key: RouteKey; match: RegExp; label: string }[] = [
   // covers the project's public information (Elite store/catalogue/
   // delivery, School admission/classes/notices/fees, Apartment
   // apartments/pricing/contact, WebCraft products/packages/services).
-  { key: "botPublicAll" as RouteKey, match: /admission|tuition|school fee|notice|\bclass|school|deliver|shipping|charge|package|pricing|service|portfolio|apartment|flat|rent|ভর্তি|বেতন|নোটিশ|শ্রেণি|ডেলিভারি|প্যাকেজ|সেবা|ফ্ল্যাট|ভাড়া/i, label: "Public information" },
+  { key: "botPublicAll" as RouteKey, match: /admission|tuition|\bfees?\b|notice|\bclass|school|deliver|shipping|charge|package|pricing|service|portfolio|apartment|flat|rent|maintenance|visitor|gate|contact|phone|whatsapp|address|office|manager|ভর্তি|বেতন|ফি|নোটিশ|শ্রেণি|ডেলিভারি|প্যাকেজ|সেবা|ফ্ল্যাট|ভাড়া|যোগাযোগ|অফিস/i, label: "Public information" },
   { key: "propertyList" as RouteKey, match: /propert|plot|জমি|প্রপার্টি/i, label: "Properties" },
   { key: "areaList" as RouteKey, match: /\barea|এলাকা/i, label: "Areas" },
   { key: "admissionInfo" as RouteKey, match: /admission|ভর্তি/i, label: "Admission" },
-  { key: "feeStructure" as RouteKey, match: /tuition|school fee|বেতন/i, label: "Fees" },
+  { key: "feeStructure" as RouteKey, match: /tuition|\bfees?\b|বেতন|ফি/i, label: "Fees" },
   { key: "classRoutine" as RouteKey, match: /routine|timetable|রুটিন/i, label: "Class routine" },
   { key: "transportInfo" as RouteKey, match: /transport|school bus|পরিবহন/i, label: "Transport" },
   { key: "schoolNoticeList" as RouteKey, match: /notice|নোটিশ/i, label: "Notices" },
@@ -242,13 +244,13 @@ const ROUTE_FACT_KEYS: { key: RouteKey; match: RegExp; label: string }[] = [
   { key: "categoryTree" as RouteKey, match: /categor|ক্যাটাগরি/i, label: "Categories" },
 ];
 function flattenFacts(json: unknown, depth = 0): string {
-  if (json === null || json === undefined || depth > 3) return "";
+  if (json === null || json === undefined || depth > 6) return ""; // unified route nests data>fees>structures[]>{…}
   if (typeof json === "string" || typeof json === "number" || typeof json === "boolean")
     return stripHtml(String(json)).slice(0, 400);
   if (Array.isArray(json)) return json.slice(0, 8).map((x) => flattenFacts(x, depth + 1)).filter(Boolean).join("; ").slice(0, 1200);
   if (typeof json === "object") {
     return Object.entries(json as Record<string, unknown>)
-      .filter(([k, v]) => !/id$|password|secret|token|hash/i.test(k) && v !== null && v !== "")
+      .filter(([k, v]) => !/^(success|status|message)$|id$|password|secret|token|hash/i.test(k) && v !== null && v !== "")
       .slice(0, 16)
       .map(([k, v]) => `${k}: ${flattenFacts(v, depth + 1)}`)
       .filter((s) => s.length > 4).join("\n").slice(0, 1600);
@@ -440,9 +442,13 @@ export async function searchSavedIndex(
         score: Math.min(1, r.score), query: r.query, product: r.product });
 
   // Live route facts + caller-fetched live facts (changing data).
+  // Non-shop too: the unified bot route (GET /api/bot/public/all) and
+  // the client's other enabled GET routes are ITS OWN public data —
+  // a school with no synced memory must still answer admission/fees/
+  // notices/classes/contact live. (Personal routes are absent from
+  // ROUTE_FACT_KEYS by design; disabled routes are never fetched.)
   const routeFacts = deps.routeFacts || fetchRouteFacts;
-  if (!input.nonShop)
-    for (const item of await routeFacts(clientKey, input.message, extraction).catch(() => [])) add(item);
+  for (const item of await routeFacts(clientKey, input.message, extraction).catch(() => [])) add(item);
   if (input.extraFacts?.trim())
     add({ kind: "live_fact", id: "caller-live-facts", title: "Live facts for this question",
       text: input.extraFacts.trim().slice(0, 3000), score: 0.95 });
@@ -546,7 +552,13 @@ async function composeUnified(
     `Customer's problem/question, in their own words: "${input.message}"`,
     `Core words understood: ${extraction.coreWords.join(", ") || "(none)"}${extraction.entities.length ? ` | Entities: ${extraction.entities.join(", ")}` : ""}`,
     input.nonShop
-      ? `ALL matched saved data (memory, packages, FAQ) — this is the ONLY source for facts and prices. This client is a software/agency/informative business, NOT a shop: never mention a shop catalogue, flash sale, coupon, cart, stock, delivery or checkout. Cards are shown below your message, so do not repeat a full price list:`
+      ? `ALL matched saved data (memory, FAQ, live public route facts) — this is the ONLY source for facts and prices. ${input.businessType === "school"
+          ? "This client is a SCHOOL: answer only about admission, fees, notices, classes and contacting the school office. Never mention products, packages, pricing plans, a shop catalogue, flash sale, coupon, cart, stock, delivery, checkout, Elite Store or WebCraft offers."
+          : input.businessType === "apartment"
+            ? "This client is an APARTMENT/building: answer only about rent/service charge, maintenance, notices, visitor/gate rules and contacting the manager. Never mention products, packages, pricing plans, a shop catalogue, flash sale, coupon, cart, stock, delivery, checkout, Elite Store or WebCraft offers, and never reveal another resident's personal data."
+            : input.businessType === "webcraft"
+              ? "This client is a software/agency business, NOT a shop: never mention a shop catalogue, flash sale, coupon, cart, stock, delivery or checkout. Cards are shown below your message, so do not repeat a full price list."
+              : "This client is NOT a shop: answer only about its own services, pricing, properties and contact details. Never mention a shop catalogue, flash sale, coupon, cart, stock, delivery, checkout, Elite Store or WebCraft offers."}`
       : `ALL matched saved data from this shop's index (memory, products, FAQ) and live routes — this is the ONLY source for facts, prices, stock, dates and policies. Product cards are shown below your message, so do not repeat a full price list:`,
     ...items.map((i, n) => `[${n + 1}] (${i.kind}) ${i.title}\n${i.text}`),
     `Write ONE unified answer to the customer's actual problem from this data. Never invent a product, price, stock, date, policy or promise that is not above. If the data only partly answers, answer that part plainly and ask ONE short follow-up question. Never mention indexes, queries, citations or internal machinery.`,
@@ -557,7 +569,7 @@ async function composeUnified(
     const out = await ai([
       { role: "system", content: buildSopSystemPrompt({
         lang: input.lang, facts, memoryText: input.memoryText, replyScript: input.replyScript,
-        nonShop: input.nonShop, ownerInstructions: input.ownerInstructions }) },
+        nonShop: input.nonShop, businessType: input.businessType, ownerInstructions: input.ownerInstructions }) },
       ...(input.history || []).slice(-12).map((h) => ({ role: h.role, content: h.content })),
       { role: "user", content: `${quoteLine(input)}${input.message}` },
     ]);
@@ -574,7 +586,7 @@ async function composeClarify(
     const out = await ai([
       { role: "system", content: buildSopSystemPrompt({
         lang: input.lang, memoryText: input.memoryText, replyScript: input.replyScript,
-        nonShop: input.nonShop, ownerInstructions: input.ownerInstructions, conversational: true }) },
+        nonShop: input.nonShop, businessType: input.businessType, ownerInstructions: input.ownerInstructions, conversational: true }) },
       { role: "user", content: `The customer's message is not clear enough to answer without guessing. Core words understood: ${extraction.coreWords.join(", ") || "(none)"}. Closest saved topics found: ${titles.join("; ") || "(none)"}. Ask exactly ONE short clarifying question that would let you answer correctly. Do not answer the original question, do not list products or prices, do not ask for contact details.\n\nCustomer message: ${quoteLine(input)}${input.message}` },
     ]);
     const text = (out || "").trim();
@@ -667,7 +679,12 @@ export async function runAnswering(input: AnsweringInput, deps: AnsweringDeps = 
   // Confidence gate: weak/ambiguous match → ONE clarifying question.
   const clarifyBar = extraction.ambiguous
     ? Math.max(settings.clarifyThreshold, 0.55) : settings.clarifyThreshold;
-  if (settings.clarifyEnabled && items.length && confidence < clarifyBar && !input.extraFacts) {
+  // A strong exact match (e.g. chip query "admission"/"fees" hitting
+  // that memory entry) is not ambiguous just because it is one topic
+  // word — answer it instead of clarifying.
+  const bestScore = items.length ? Math.max(...items.map((i) => i.score)) : 0;
+  if (settings.clarifyEnabled && items.length && confidence < clarifyBar
+      && bestScore < 0.5 && !input.extraFacts) {
     const reply = await composeClarify(input, extraction, items, ai);
     // Phase 6: log-only clarify outcome for the quality funnel (reply
     // process unchanged; never becomes a candidate FAQ).

@@ -207,7 +207,12 @@ const loadSources = async (clientKey?: string): Promise<SettingSources> => {
           out[r.key] = v;
         };
         for (const r of rows) if ((r.clientKey || DEFAULT_SETTINGS_CLIENT) === DEFAULT_SETTINGS_CLIENT) put(r);
-        for (const r of rows) if (r.clientKey === "platform") put(r); // platform registry defaults
+        // Platform registry defaults — EXCEPT preset lines: platform
+        // presets are per business type (chatbot_preset_lines__<type>,
+        // Presets/platform-presets.ts). Merging the legacy single
+        // platform row here gave one type's recommended set to every
+        // client; preset resolution now reads platform rows itself.
+        for (const r of rows) if (r.clientKey === "platform" && r.key !== "chatbot_preset_lines") put(r);
         for (const r of rows) if (r.clientKey === scope && scope !== DEFAULT_SETTINGS_CLIENT && scope !== "platform") put(r);
         return out;
       } catch {

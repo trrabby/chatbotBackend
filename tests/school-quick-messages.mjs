@@ -17,7 +17,7 @@ ok(P.resolvePresetLines({stored:JSON.stringify(custom),businessType:"school"}).p
 const S=await import("../dist/app/modules/Chat/suggest.js");
 const chips=S.suggestionsFor({lang:"en",intent:"unknown",productCount:0,nonShop:true,businessType:"school"});
 ok(chips.join()=== "Admission information,Fees,Latest notices","school suggest chips");
-const chat=fs.readFileSync("src/app/modules/Chat/chat.service.ts","utf8");
+const chat=fs.readFileSync("src/app/modules/Chat/business-fallback.ts","utf8");
 ok(chat.includes("I'm the school's virtual assistant")&&chat.includes("admission, fees, notices or classes"),"school greeting/about");
 const lic=fs.readFileSync("src/app/modules/License/license.controller.ts","utf8");
 ok(lic.includes('presets.businessType === "ecommerce" ? menuFor')&&!lic.includes("!clientRow?.businessType) ? menuFor"),"menu ecommerce only");

@@ -554,7 +554,7 @@ async function getDocument(clientKey: string, id: string) {
 }
 
 export async function uploadDocument(clientKey: string, file: Express.Multer.File | undefined, fields: any,
-  actor: { userId: string; email?: string; ip?: string }) {
+  actor: { userId: string; email?: string; ip?: string; actorType?: "portal" | "owner" }) {
   if (!file) throw new ClassifiedError(400, 'Attach a file as form field "file" (.txt, .md, .csv, .json, .pdf or .docx).', "DOCUMENT_REQUIRED");
   const ext = String(file.originalname || "").toLowerCase().split(".").pop() || "";
   if (!(DOCUMENT_EXTENSIONS as readonly string[]).includes(ext))
@@ -576,7 +576,7 @@ export async function uploadDocument(clientKey: string, file: Express.Multer.Fil
     sourceType: "upload", sourceName: file.originalname,
     metadata: { format: extracted.format, bytes: file.size, ...(extracted.partial ? { extractionNote: extracted.partial } : {}) },
   }, actor.email);
-  void audit({ clientKey, actorType: "portal", actorId: actor.userId, action: "portal.memory.document.upload",
+  void audit({ clientKey, actorType: actor.actorType || "portal", actorId: actor.userId, action: "portal.memory.document.upload",
     entity: "KnowledgeEntry", entityId: out.entry.id, ip: actor.ip,
     metadata: { format: extracted.format, bytes: file.size, chunks: out.index.chunks, status } });
   const row = await getDocument(clientKey, out.entry.id).catch(() => null);
@@ -584,21 +584,21 @@ export async function uploadDocument(clientKey: string, file: Express.Multer.Fil
     extraction: { format: extracted.format, chars: extracted.text.length, partial: extracted.partial || null } };
 }
 
-export async function deleteDocument(clientKey: string, id: string, actor: { userId: string; ip?: string }) {
+export async function deleteDocument(clientKey: string, id: string, actor: { userId: string; ip?: string; actorType?: "portal" | "owner" }) {
   await getDocument(clientKey, id);
   await KnowledgeBaseService.remove(clientKey, id);
-  void audit({ clientKey, actorType: "portal", actorId: actor.userId, action: "portal.memory.document.delete",
+  void audit({ clientKey, actorType: actor.actorType || "portal", actorId: actor.userId, action: "portal.memory.document.delete",
     entity: "KnowledgeEntry", entityId: id, ip: actor.ip });
   return { id, deleted: true };
 }
 
-export async function reindexDocument(clientKey: string, id: string, actor: { userId: string; ip?: string }) {
+export async function reindexDocument(clientKey: string, id: string, actor: { userId: string; ip?: string; actorType?: "portal" | "owner" }) {
   const row = await getDocument(clientKey, id);
   await setConversionStatus(row, "processing");
   try {
     const index = await indexEntry(row);
     const ready = await setConversionStatus(row, "ready", { indexedAt: new Date().toISOString(), chunkCount: index.chunks });
-    void audit({ clientKey, actorType: "portal", actorId: actor.userId, action: "portal.memory.document.reindex",
+    void audit({ clientKey, actorType: actor.actorType || "portal", actorId: actor.userId, action: "portal.memory.document.reindex",
       entity: "KnowledgeEntry", entityId: id, ip: actor.ip, metadata: { chunks: index.chunks } });
     const fresh = await getDocument(clientKey, id).catch(() => ready);
     return { document: documentView(fresh), entry: entryView(fresh, index.chunks), index };
@@ -656,7 +656,26 @@ export async function listSourcesEnriched(clientKey: string) {
 async function startCrawl(clientKey: string, url: string, body: any,
   actor: { userId: string; email?: string; ip?: string }) {
   const raw = String(url || "").trim();
-  if (!raw) throw new ClassifiedError(400, "Give the website URL to fetch memory from.", "MEMORY_SOURCE_URL_INVALID");
+  // No URL typed: sync from the defined connector routes (unified
+  // botPublicAll first) — runWebsiteImport raises the classified
+  // MEMORY_ROUTES_NOT_DEFINED / MEMORY_KNOWLEDGE_ONLY error when
+  // there is nothing to sync from.
+  if (!raw) {
+    const run = () => runWebsiteImport(clientKey, {
+      maxPages: body?.maxPages !== undefined ? Number(body.maxPages) : undefined,
+      status: body?.status === "draft" || body?.publish === false ? "draft" : "published",
+      scheduleHours: body?.scheduleHours !== undefined ? Number(body.scheduleHours) : undefined,
+      createdBy: actor.email, actorType: "portal",
+    });
+    if (body?.wait === true) {
+      const out = await run();
+      return { statusCode: out.run.status === "failed" ? 422 : 201,
+        data: { started: true, status: out.run.status, run: out.run, source: out.source } };
+    }
+    void run().catch(() => undefined);
+    return { statusCode: 202, data: { started: true, status: "queued",
+      note: "Sync started — poll GET /api/portal/memory/sources for progress (pages/chunks/errors)." } };
+  }
   let parsed: URL;
   try { parsed = new URL(raw); } catch {
     throw new ClassifiedError(400, `Not a valid URL: ${raw}`, "MEMORY_SOURCE_URL_INVALID");

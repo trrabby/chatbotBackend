@@ -434,6 +434,77 @@ export function resolvePresetLines(opts: {
   return { presetLines: defaultPresetLines(businessType), source: "default", businessType };
 }
 
+/* ── Platform defaults PER BUSINESS TYPE (27 Dec 2026 fix) ─────────────
+ * Before this, Platform settings held ONE chatbot_preset_lines row that
+ * every client without its own row inherited: applying the School
+ * recommended set at platform gave school chips to shop/agency widgets,
+ * and applying the next type overwrote the first — per-type recommended
+ * sets could never coexist. Platform defaults now live per type under
+ * chatbot_preset_lines__<type> (chatbot_settings, scope "platform", no
+ * migration). Precedence for a client:
+ *   1. the client's own saved set (client row / config overlay /
+ *      site-master shop value) — explicit [] respected;
+ *   2. the platform set saved for the client's effective business type
+ *      — explicit [] respected;
+ *   3. a legacy global platform row: a recognisable recommended set
+ *      (frontend ids school-1…, or a type's seeded defaults) applies
+ *      ONLY to that type; an unrecognisable custom set stays a global
+ *      fallback for types with no per-type platform set;
+ *   4. the seeded businessType defaults. */
+export const platformPresetKey = (type: PresetBusinessType): string =>
+  `${PRESET_LINES_KEY}__${type}`;
+export const PLATFORM_PRESET_KEYS: string[] =
+  PRESET_BUSINESS_TYPES.map((t) => platformPresetKey(t));
+export function presetTypeOfPlatformKey(key: string): PresetBusinessType | null {
+  const m = String(key || "").match(/^chatbot_preset_lines__(.+)$/);
+  return m && (PRESET_BUSINESS_TYPES as string[]).includes(m[1])
+    ? (m[1] as PresetBusinessType) : null;
+}
+/** Which business type a saved set recognisably belongs to, or null for
+ *  a custom set. Frontend recommended sets carry ids <type>-1, <type>-2…;
+ *  backend seeded defaults match exactly. */
+export function classifyPresetSet(lines: PresetLine[]): PresetBusinessType | null {
+  if (!lines.length) return null;
+  const prefix = lines[0].id.match(/^(ecommerce|informative|school|apartment|webcraft|real-estate|generic)-\d+$/)?.[1];
+  if (prefix && lines.every((l) => new RegExp(`^${prefix}-\\d+$`).test(l.id)))
+    return prefix as PresetBusinessType;
+  return PRESET_BUSINESS_TYPES.find((t) => sameLines(lines, defaultPresetLines(t))) ?? null;
+}
+export function resolvePresetLinesForType(opts: {
+  /** Client's own saved value only (never a platform row). */
+  clientStored?: unknown;
+  /** True when clientStored was explicitly saved for this client (client
+   *  row / config overlay / reset): it wins verbatim, even if it equals
+   *  another type's seeded defaults. Shop/.env seeds keep the self-heal. */
+  clientStoredExplicit?: boolean;
+  /** Platform row saved for this client's effective business type. */
+  platformTypeStored?: unknown;
+  /** Legacy single global platform row (pre per-type). */
+  legacyPlatformStored?: unknown;
+  businessType?: unknown;
+}): ResolvedPresetLines {
+  const businessType = normaliseBusinessType(opts.businessType);
+  const explicit = parseStoredPresetLines(opts.clientStored);
+  if (opts.clientStoredExplicit && explicit !== null)
+    return { presetLines: explicit, source: "client", businessType };
+  const own = resolvePresetLines({ stored: opts.clientStored, businessType });
+  // Own saved set wins — except the self-heal case (a seed identical to
+  // another type's defaults, source "default"), which falls through so
+  // the platform set for the real type can apply instead.
+  if (parseStoredPresetLines(opts.clientStored) !== null && own.source !== "default")
+    return own;
+  const platformType = parseStoredPresetLines(opts.platformTypeStored);
+  if (platformType !== null)
+    return { presetLines: platformType, source: "platform", businessType };
+  const legacy = parseStoredPresetLines(opts.legacyPlatformStored);
+  if (legacy !== null) {
+    const legacyType = classifyPresetSet(legacy);
+    if (!legacyType || legacyType === businessType)
+      return { presetLines: legacy, source: "platform", businessType };
+  }
+  return { presetLines: defaultPresetLines(businessType), source: "default", businessType };
+}
+
 export interface PublicPresetLine extends PresetLine {
   label: string; query: string;
   /** Original {placeholder} template when url was substituted/degraded. */

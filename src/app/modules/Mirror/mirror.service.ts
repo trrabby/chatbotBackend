@@ -945,8 +945,16 @@ export async function getClientRouting(clientKey: string): Promise<ClientRouting
     connectorPreset: routesCfg?.preset, name: row?.shopName,
     domain: (row?.allowedDomains || [])[0] || row?.config?.domain });
   const mirrorEnabled = settings?.enabled === true;
+  // Explicit generic (owner picked Generic in the wizard — its presets
+  // are services/pricing/contact) and knowledge-only clients are NOT
+  // shops either. An UNSET type stays a legacy shop, unchanged.
+  const explicitGeneric = businessType === "generic"
+    && normaliseBusinessType(row?.businessType || row?.config?.businessType) === "generic"
+    && String(row?.businessType || row?.config?.businessType || "").trim() !== "";
   const nonShop = mirrorEnabled
-    || ["webcraft", "informative", "school", "apartment", "real-estate"].includes(businessType);
+    || ["webcraft", "informative", "school", "apartment", "real-estate"].includes(businessType)
+    || explicitGeneric
+    || routesCfg?.preset === "knowledge-only";
   return { businessType, mirrorEnabled, nonShop };
 }
 
@@ -1369,6 +1377,11 @@ export async function mirrorAnswerFor(
   const [settings, routing] = await Promise.all([
     getMirrorSettings(clientKey), getClientRouting(clientKey).catch(() => null),
   ]);
+  // School/apartment bots NEVER serve the mirror (WebCraft products/
+  // packages) — even if mirror was enabled or a snapshot exists for
+  // them by misconfiguration. Their answers come from their own
+  // memory / unified bot route only.
+  if (routing && ["school", "apartment"].includes(routing.businessType)) return null;
   // An existing snapshot for a webcraft/informative client is served even
   // if the sync toggle was left off — answering must not fall to the shop.
   const serveSnapshot = settings.enabled

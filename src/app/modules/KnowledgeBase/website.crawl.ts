@@ -22,6 +22,14 @@
  * (TOCTOU). The approved-domain rule means that needs control of the
  * client's own domain DNS; pinning is not possible with global fetch.
  *
+ * JS-rendered / streamed shells (Next.js Suspense fallback inside
+ * <main>, real content streamed later in the body — schoolos
+ * 27 Dec 2026) are handled by a body-extraction fallback; when even
+ * that yields nothing, backend discovery (unified bot route on the
+ * configured/derived backend host) runs, and a run that memorises
+ * zero entries is FAILED with a classified reason — never a silent
+ * "ready, 0 created".
+ *
  * robots.txt is respected (User-agent group for our agent, else *;
  * longest-match Allow/Disallow; 5xx robots = crawl nothing, missing
  * robots = allow). Discovery: sitemap.xml (+ robots Sitemap: lines,
@@ -325,6 +333,11 @@ export interface ExtractedProduct {
 export interface ExtractedPage {
   title: string; description: string; text: string; canonicalUrl: string;
   routeType: RouteType; product: ExtractedProduct | null; links: string[];
+  /** True when the HTML is a JS-rendered/streamed shell with no usable
+   *  server-rendered text (Next.js Suspense loading fallback etc.). */
+  shellOnly: boolean;
+  /** Which extraction produced `text`: main | article | body-fallback. */
+  extractedFrom: "main" | "article" | "body-fallback" | "none";
 }
 function jsonLdObjects(html: string): any[] {
   const out: any[] = [];
@@ -364,8 +377,31 @@ export function extractPage(html: string, pageUrl: string): ExtractedPage {
   const title = decodeEntities(raw.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "").replace(/\s+/g, " ").trim()
     || metaContent(raw, "og:title") || strOf(ldProduct?.name) || slugOf(canonicalUrl).replace(/[-_]+/g, " ");
   const description = metaContent(raw, "description") || metaContent(raw, "og:description") || strOf(ldProduct?.description);
-  const main = raw.match(/<main[\s\S]*?<\/main>/i)?.[0] || raw.match(/<article[\s\S]*?<\/article>/i)?.[0] || raw;
-  const text = stripTags(main.replace(/<(header|footer|nav)[\s\S]*?<\/\1>/gi, " ")).slice(0, 20_000);
+  // Streamed/JS shells: <main> may hold only a Suspense loading
+  // fallback while the real content is streamed later in the body
+  // (schoolos: main text 0-31 chars, body text 400-3000). Prefer
+  // <main>/<article> when they carry real text; otherwise fall back
+  // to the whole body minus header/footer/nav, deduped line-wise and
+  // with loading/install chrome dropped.
+  const cleanLines = (t: string): string => [...new Set(t.split("\n")
+    .map((l) => l.replace(/লোড হচ্ছে[….]*/g, "").replace(/\bloading[…]+/gi, "").trim()).filter((l) => l
+      && !/^(লোড হচ্ছে|loading|please wait|install app|add it to your home screen|মূল অংশে যান|skip to (main )?content)[.…!]*$/i.test(l)))]
+    .join("\n");
+  const stripChrome = (html: string) =>
+    stripTags(html.replace(/<(header|footer|nav)[\s\S]*?<\/\1>/gi, " "));
+  const mainHtml = raw.match(/<main[\s\S]*?<\/main>/i)?.[0] || "";
+  const articleHtml = raw.match(/<article[\s\S]*?<\/article>/i)?.[0] || "";
+  const mainText = mainHtml ? cleanLines(stripChrome(mainHtml)) : "";
+  const articleText = articleHtml ? cleanLines(stripChrome(articleHtml)) : "";
+  const bodyText = cleanLines(stripChrome(raw));
+  let text = mainText; let extractedFrom: ExtractedPage["extractedFrom"] = mainText ? "main" : "none";
+  if (articleText.length > text.length && text.length < 200) { text = articleText; extractedFrom = "article"; }
+  if (text.length < 200 && bodyText.length >= Math.max(80, text.length * 3)) {
+    text = bodyText; extractedFrom = "body-fallback";
+  }
+  text = text.slice(0, 20_000);
+  const shellOnly = text.length < 40
+    && /(self\.__next_f|__NEXT_DATA__|id=["']__next["']|id=["']root["']|লোড হচ্ছে|loading)/i.test(raw);
 
   let product: ExtractedProduct | null = null;
   if (routeType === "product") {
@@ -403,7 +439,7 @@ export function extractPage(html: string, pageUrl: string): ExtractedPage {
       links.push(canonicalizeUrl(u.toString()));
     } catch { /* skip bad href */ }
   }
-  return { title: title.slice(0, 200), description: description.slice(0, 1000), text, canonicalUrl, routeType, product, links: [...new Set(links)] };
+  return { title: title.slice(0, 200), description: description.slice(0, 1000), text, canonicalUrl, routeType, product, links: [...new Set(links)], shellOnly, extractedFrom };
 }
 
 /** Entry body for a fetched page. Price/stock numbers NEVER enter the
@@ -616,6 +652,58 @@ async function deleteWebsiteEntries(clientKey: string, match: (metadata: any) =>
   return n;
 }
 
+/* ── backend discovery candidates (pure) ──────────────────────────────────
+ * When HTML memory fetch memorises nothing (JS shell, blocked pages),
+ * the unified bot route is probed on deterministic backend hosts
+ * derived ONLY from the client's approved website host or its
+ * configured connector backendBaseUrl — never an arbitrary host:
+ *   schoolos.webcraft.com.bd -> schoolapi.webcraft.com.bd (os->api)
+ *   www.example.com          -> api.example.com
+ *   shop.example.com         -> api.shop.example.com, shopapi.example.com
+ *   (same host last, skipped when robots disallows /api/)
+ * The configured connector secret (if any) rides in the
+ * x-chatbot-client-secret header exactly as for a defined route. */
+export interface BackendCandidate { origin: string; url: string; via: string }
+export function deriveBackendCandidates(
+  startUrl: string,
+  opts: { backendBaseUrl?: string; botPath?: string; robotsDisallowsApi?: boolean } = {},
+): BackendCandidate[] {
+  const botPath = opts.botPath || "/api/bot/public/all";
+  const out: BackendCandidate[] = []; const seen = new Set<string>();
+  const add = (origin: string, via: string) => {
+    try {
+      const o = new URL(origin);
+      if (!/^https?:$/.test(o.protocol) || o.username || o.password) return;
+      const url = `${o.origin}${botPath.startsWith("/") ? botPath : `/${botPath}`}`;
+      if (seen.has(url)) return; seen.add(url);
+      out.push({ origin: o.origin, url, via });
+    } catch { /* skip */ }
+  };
+  if (opts.backendBaseUrl) add(opts.backendBaseUrl, "configured backendBaseUrl");
+  let start: URL;
+  try { start = new URL(startUrl); } catch { return out; }
+  const labels = start.hostname.toLowerCase().split(".").filter(Boolean);
+  const parent = labels.slice(1).join(".");
+  const first = labels[0] || "";
+  const host = (label: string) => `${start.protocol}//${label}${parent ? `.${parent}` : ""}`;
+  if (/os$/i.test(first) && first.length > 2) add(host(`${first.slice(0, -2)}api`), "derived os->api backend host");
+  if (first === "www" && parent) add(host("api"), "derived api host");
+  else if (labels.length >= 2) add(`${start.protocol}//api.${start.hostname}`, "derived api subdomain");
+  if (first && !/api$/i.test(first) && labels.length >= 2) add(host(`${first}api`), "derived <site>api backend host");
+  if (!opts.robotsDisallowsApi) add(start.origin, "same host");
+  return out.slice(0, 6);
+}
+/** School section paths probed only when a discovered backend answers
+ *  but has no unified route (404) and the client is a school. */
+export const SCHOOL_BOT_SECTION_PATHS = [
+  "/api/bot/public/school", "/api/bot/public/admissions",
+  "/api/bot/public/classes", "/api/bot/public/notices",
+  "/api/bot/public/fees", "/api/bot/public/achievements",
+] as const;
+export interface DiscoveryAttempt {
+  url: string; via: string; status: number | null; code: string; items: number;
+}
+
 /* ── the run ────────────────────────────────────────────────────────────── */
 export interface WebsiteRunInput {
   url?: string; maxPages?: number; status?: string; scheduleHours?: number | null;
@@ -673,6 +761,11 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
     seenErrors.add(key); errors.push(e);
   };
   let fetched = 0, skipped = 0, created = 0, updated = 0, unchanged = 0;
+  // Meaningful counts for the run summary / never-silent-zero rule.
+  let backendFetched = 0, pageFetched = 0, shellPages = 0, metaOnlyPages = 0;
+  let sitemapDiscovered = 0;
+  const discovery: DiscoveryAttempt[] = [];
+  const warnings: string[] = [];
   const deadline = Date.now() + limits.maxRunMs;
   try {
     // robots.txt (same-domain, SSRF-checked through the fetcher path)
@@ -696,7 +789,8 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
     };
     const definedSitemap = routesCfg && routesCfg.routes.sitemap?.enabled !== false
       ? resolveRouteUrl(routesCfg, "sitemap") : null;
-    const sitemapUrls = [...new Set([...robots.sitemaps, ...(definedSitemap ? [definedSitemap] : []), new URL("/sitemap.xml", start).toString()])]
+    const sitemapUrls = [...new Set([...robots.sitemaps, ...(definedSitemap ? [definedSitemap] : []),
+      new URL("/sitemap.xml", start).toString(), new URL("/sitemap_index.xml", start).toString()])]
       .filter((s) => { try { return sameSiteHost(domain, new URL(s).hostname); } catch { return false; } }).slice(0, 5);
     for (const sm of sitemapUrls) {
       if (Date.now() > deadline) break;
@@ -704,11 +798,12 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
         const r = await fetcher(sm, fetchOpts);
         if (r.status !== 200) continue;
         const parsed = parseSitemap(r.body);
+        sitemapDiscovered += parsed.urls.length;
         parsed.urls.slice(0, limits.maxPages * 4).forEach(enqueue);
         for (const child of parsed.sitemaps.slice(0, 5)) {
           if (!sameSiteHost(domain, new URL(child).hostname)) continue;
           const cr = await fetcher(child, fetchOpts).catch(() => null);
-          if (cr?.status === 200) parseSitemap(cr.body).urls.slice(0, limits.maxPages * 4).forEach(enqueue);
+          if (cr?.status === 200) { const cu = parseSitemap(cr.body).urls; sitemapDiscovered += cu.length; cu.slice(0, limits.maxPages * 4).forEach(enqueue); }
         }
       } catch { /* missing/unreachable sitemap is normal — skip silently */ }
     }
@@ -779,7 +874,7 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
     const apiItems = (key: string, json: any): { item: any; section?: string }[] => {
       const entryList = catalogByKey.get(key)?.listPath;
       const list = (entryList ? getPathValue(json, entryList) : undefined)
-        ?? getPathValue(json, routesCfg!.fieldMapping.listPath) ?? json?.data ?? json;
+        ?? getPathValue(json, routesCfg?.fieldMapping.listPath ?? "data") ?? json?.data ?? json;
       if (Array.isArray(list)) return list.map((item) => ({ item }));
       if (Array.isArray(list?.items)) return list.items.map((item: any) => ({ item }));
       if (!list || typeof list !== "object") return [];
@@ -822,6 +917,120 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
         out.unshift({ item: { name: "Bot public information", ...scalars } });
       return out.length ? out : [{ item: list }];
     };
+    // Ingest one backend JSON response as memory entries; returns how
+    // many entries were created/updated/unchanged. Shared by defined
+    // connector routes and by fallback backend discovery, so a
+    // discovered unified route memorises exactly like a defined one.
+    const ingestApiItems = async (
+      key: keyof typeof API_LIST_LABELS, routeUrl: string, json: any,
+    ): Promise<number> => {
+      const before = created + updated + unchanged;
+      for (const { item, section } of apiItems(key, json).slice(0, 500)) {
+        if (!item || typeof item !== "object") continue;
+        const f = (field: string) => getPathValue(item, routesCfg?.fieldMapping.fields[field] || field);
+        const sectionName = section
+          ? section.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[-_]+/g, " ")
+              .replace(/^./, (ch) => ch.toUpperCase())
+          : "";
+        // Exact headline fields per backend: product/service/
+        // portfolio title, testimonial clientName, team
+        // firstName+lastName, flat label, vendor storeName,
+        // FAQ question, policy heading, fee feeHead.
+        const personName = [item?.firstName, item?.lastName].filter(Boolean).join(" ").trim();
+        const name = String(f("name") ?? item?.name ?? item?.title ?? item?.titleEn
+          ?? item?.clientName ?? (personName || undefined) ?? item?.label
+          ?? item?.storeName ?? item?.question ?? item?.heading ?? item?.feeHead
+          ?? item?.author ?? sectionName ?? "").trim();
+        if (!name) continue;
+        const itemId = String(f("id") ?? item?.slug ?? name);
+        const canonicalUrl = `${routeUrl.split("?")[0]}#${key}:${section ? `${section}:` : ""}${itemId}`;
+        const fetchedAt = nowIso();
+        const lines = [`${API_LIST_LABELS[key]}: ${name}`];
+        if (sectionName && sectionName.toLowerCase() !== name.toLowerCase())
+          lines.push(`Section: ${sectionName}`);
+        const desc = String(f("description") ?? item?.description ?? item?.body
+          ?? item?.summary ?? item?.tagline ?? item?.answer ?? item?.text ?? "").trim();
+        if (desc && desc !== name) lines.push(`Description: ${desc}`);
+        // Mapped scalar facts (property location/bedrooms/size/status,
+        // fee amount, flat building, …) — price/stock stay snapshot-only.
+        for (const field of ["location", "area", "bedrooms", "bathrooms", "size", "sizeSqft",
+          "status", "stockStatus", "className", "feeHead", "amount", "monthlyRent",
+          "applicationFee", "date", "building", "flat", "label", "author", "clientName",
+          "company", "rating", "phone", "email", "whatsapp", "address", "tagline",
+          "category", "kind", "type", "floor", "session", "frequency"]) {
+          const v = f(field);
+          if (v !== undefined && v !== null && v !== "" && typeof v !== "object")
+            lines.push(`${field}: ${v}`);
+        }
+        if (key === "botPublicAll") {
+          // Unmapped scalars (phone, address, admission dates, …) and
+          // one level of nested scalars (contact.phone) are facts.
+          for (const [k, v] of Object.entries(item)) {
+            if (lines.length >= 40) break;
+            if (["name", "title", "description", "id", "slug", "url", "image"].includes(k)) continue;
+            if (/price|stock/i.test(k)) continue;
+            if (v === null || v === undefined || v === "") continue;
+            if (typeof v !== "object") { if (!lines.some((l) => l === `${k}: ${v}`)) lines.push(`${k}: ${v}`); }
+            else if (Array.isArray(v) && v.every((x) => typeof x !== "object"))
+              lines.push(`${k}: ${v.join(", ")}`);
+            else if (Array.isArray(v) && k === "packages")
+              // WebCraft product packages: nested pricing is the
+              // answerable fact (name/plan/price/features).
+              for (const pkg of v as Record<string, unknown>[])
+                lines.push(`package: ${pkg.name ?? ""}${pkg.planType ? ` (${pkg.planType})` : ""}`
+                  + `${pkg.price !== undefined ? ` — ${pkg.price} ${pkg.currency ?? ""}`.trimEnd() : ""}`
+                  + `${pkg.comparePrice ? ` (compare ${pkg.comparePrice})` : ""}`
+                  + `${Array.isArray(pkg.features) && pkg.features.length ? `; features: ${(pkg.features as unknown[]).join(", ")}` : ""}`);
+            else if (!Array.isArray(v))
+              for (const [k2, v2] of Object.entries(v as Record<string, unknown>))
+                if (v2 !== null && v2 !== undefined && v2 !== "" && typeof v2 !== "object"
+                    && !/price|stock/i.test(k2)) lines.push(`${k}.${k2}: ${v2}`);
+          }
+        }
+        const cat = f("category"); const catName = typeof cat === "object" ? cat?.name : cat;
+        if (catName && !lines.some((l) => l === `category: ${catName}`)) lines.push(`Category: ${catName}`);
+        const brand = f("brand"); const brandName = typeof brand === "object" ? brand?.name : brand;
+        if (brandName) lines.push(`Brand: ${brandName}`);
+        if (f("sku")) lines.push(`SKU: ${f("sku")}`);
+        lines.push(`Source: client backend route "${key}" fetched at ${fetchedAt}. Live price/stock/availability always come from the client API, never from this memory.`);
+        const body = lines.join("\n\n").slice(0, 60_000);
+        const websiteHash = contentHashOf(`${name}\n${body.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, "<fetched-at>")}`);
+        const metadata: Record<string, unknown> = {
+          sourceUrl: routeUrl, canonicalUrl, sourceDomain: domain,
+          routeType: key === "productList" ? "product" : key === "categoryTree" ? "category"
+            : API_LIST_LABELS[key].toLowerCase().replace(/\s+/g, "-"), connectorRoute: key,
+          ...(section ? { section } : {}),
+          fetchedAt, slug: String(item?.slug || itemId), websiteHash,
+          sourceId: String(source.id), runId: String(run.id),
+          ...(f("price") !== undefined || f("stock") !== undefined ? {
+            priceSnapshot: { price: f("price") !== undefined ? String(f("price")) : undefined,
+              stock: f("stock") !== undefined ? String(f("stock")) : undefined, fetchedAt,
+              label: "stale snapshot from connector route fetch — NOT live; live price/stock come from the shop API" },
+          } : {}),
+        };
+        const existing = byCanonical.get(canonicalUrl);
+        try {
+          if (existing && existing.metadata?.websiteHash === websiteHash) { unchanged++; continue; }
+          if (existing) {
+            await KnowledgeBaseService.update(clientKey, existing.id, { title: name.slice(0, 200), body,
+              sourceType: key === "productList" ? "website-product" : "website", sourceName: domain,
+              metadata: { ...(existing.metadata || {}), ...metadata } });
+            updated++;
+          } else {
+            const out = await KnowledgeBaseService.create(clientKey, { title: name.slice(0, 200), body,
+              sourceType: key === "productList" ? "website-product" : "website", sourceName: domain,
+              status: publishStatus, metadata }, input.createdBy);
+            byCanonical.set(canonicalUrl, { id: out.entry.id, metadata: out.entry.metadata });
+            created++;
+          }
+        } catch (e: any) {
+          skipped++;
+          pushError({ url: canonicalUrl, routeKey: key, kind: "backend", code: "ENTRY_SAVE_FAILED",
+            error: `${key}: entry save/index failed (${cleanRouteErrorMessage(e, canonicalUrl)}).` });
+        }
+      }
+      return created + updated + unchanged - before;
+    };
     if (routesCfg && routesCfg.preset !== "knowledge-only") {
       for (const key of Object.keys(API_LIST_LABELS) as (keyof typeof API_LIST_LABELS)[]) {
         if (!routesCfg.routes[key]) continue; // not defined for this client
@@ -851,110 +1060,8 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
             continue;
           }
           fetched++;
-          for (const { item, section } of apiItems(key, json).slice(0, 500)) {
-            if (!item || typeof item !== "object") continue;
-            const f = (field: string) => getPathValue(item, routesCfg.fieldMapping.fields[field] || field);
-            const sectionName = section
-              ? section.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[-_]+/g, " ")
-                  .replace(/^./, (ch) => ch.toUpperCase())
-              : "";
-            // Exact headline fields per backend: product/service/
-            // portfolio title, testimonial clientName, team
-            // firstName+lastName, flat label, vendor storeName,
-            // FAQ question, policy heading, fee feeHead.
-            const personName = [item?.firstName, item?.lastName].filter(Boolean).join(" ").trim();
-            const name = String(f("name") ?? item?.name ?? item?.title ?? item?.titleEn
-              ?? item?.clientName ?? (personName || undefined) ?? item?.label
-              ?? item?.storeName ?? item?.question ?? item?.heading ?? item?.feeHead
-              ?? item?.author ?? sectionName ?? "").trim();
-            if (!name) continue;
-            const itemId = String(f("id") ?? item?.slug ?? name);
-            const canonicalUrl = `${routeUrl.split("?")[0]}#${key}:${section ? `${section}:` : ""}${itemId}`;
-            const fetchedAt = nowIso();
-            const lines = [`${API_LIST_LABELS[key]}: ${name}`];
-            if (sectionName && sectionName.toLowerCase() !== name.toLowerCase())
-              lines.push(`Section: ${sectionName}`);
-            const desc = String(f("description") ?? item?.description ?? item?.body
-              ?? item?.summary ?? item?.tagline ?? item?.answer ?? item?.text ?? "").trim();
-            if (desc && desc !== name) lines.push(`Description: ${desc}`);
-            // Mapped scalar facts (property location/bedrooms/size/status,
-            // fee amount, flat building, …) — price/stock stay snapshot-only.
-            for (const field of ["location", "area", "bedrooms", "bathrooms", "size", "sizeSqft",
-              "status", "stockStatus", "className", "feeHead", "amount", "monthlyRent",
-              "applicationFee", "date", "building", "flat", "label", "author", "clientName",
-              "company", "rating", "phone", "email", "whatsapp", "address", "tagline",
-              "category", "kind", "type", "floor", "session", "frequency"]) {
-              const v = f(field);
-              if (v !== undefined && v !== null && v !== "" && typeof v !== "object")
-                lines.push(`${field}: ${v}`);
-            }
-            if (key === "botPublicAll") {
-              // Unmapped scalars (phone, address, admission dates, …) and
-              // one level of nested scalars (contact.phone) are facts.
-              for (const [k, v] of Object.entries(item)) {
-                if (lines.length >= 40) break;
-                if (["name", "title", "description", "id", "slug", "url", "image"].includes(k)) continue;
-                if (/price|stock/i.test(k)) continue;
-                if (v === null || v === undefined || v === "") continue;
-                if (typeof v !== "object") { if (!lines.some((l) => l === `${k}: ${v}`)) lines.push(`${k}: ${v}`); }
-                else if (Array.isArray(v) && v.every((x) => typeof x !== "object"))
-                  lines.push(`${k}: ${v.join(", ")}`);
-                else if (Array.isArray(v) && k === "packages")
-                  // WebCraft product packages: nested pricing is the
-                  // answerable fact (name/plan/price/features).
-                  for (const pkg of v as Record<string, unknown>[])
-                    lines.push(`package: ${pkg.name ?? ""}${pkg.planType ? ` (${pkg.planType})` : ""}`
-                      + `${pkg.price !== undefined ? ` — ${pkg.price} ${pkg.currency ?? ""}`.trimEnd() : ""}`
-                      + `${pkg.comparePrice ? ` (compare ${pkg.comparePrice})` : ""}`
-                      + `${Array.isArray(pkg.features) && pkg.features.length ? `; features: ${(pkg.features as unknown[]).join(", ")}` : ""}`);
-                else if (!Array.isArray(v))
-                  for (const [k2, v2] of Object.entries(v as Record<string, unknown>))
-                    if (v2 !== null && v2 !== undefined && v2 !== "" && typeof v2 !== "object"
-                        && !/price|stock/i.test(k2)) lines.push(`${k}.${k2}: ${v2}`);
-              }
-            }
-            const cat = f("category"); const catName = typeof cat === "object" ? cat?.name : cat;
-            if (catName && !lines.some((l) => l === `category: ${catName}`)) lines.push(`Category: ${catName}`);
-            const brand = f("brand"); const brandName = typeof brand === "object" ? brand?.name : brand;
-            if (brandName) lines.push(`Brand: ${brandName}`);
-            if (f("sku")) lines.push(`SKU: ${f("sku")}`);
-            lines.push(`Source: client backend route "${key}" fetched at ${fetchedAt}. Live price/stock/availability always come from the client API, never from this memory.`);
-            const body = lines.join("\n\n").slice(0, 60_000);
-            const websiteHash = contentHashOf(`${name}\n${body.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, "<fetched-at>")}`);
-            const metadata: Record<string, unknown> = {
-              sourceUrl: routeUrl, canonicalUrl, sourceDomain: domain,
-              routeType: key === "productList" ? "product" : key === "categoryTree" ? "category"
-                : API_LIST_LABELS[key].toLowerCase().replace(/\s+/g, "-"), connectorRoute: key,
-              ...(section ? { section } : {}),
-              fetchedAt, slug: String(item?.slug || itemId), websiteHash,
-              sourceId: String(source.id), runId: String(run.id),
-              ...(f("price") !== undefined || f("stock") !== undefined ? {
-                priceSnapshot: { price: f("price") !== undefined ? String(f("price")) : undefined,
-                  stock: f("stock") !== undefined ? String(f("stock")) : undefined, fetchedAt,
-                  label: "stale snapshot from connector route fetch — NOT live; live price/stock come from the shop API" },
-              } : {}),
-            };
-            const existing = byCanonical.get(canonicalUrl);
-            try {
-              if (existing && existing.metadata?.websiteHash === websiteHash) { unchanged++; continue; }
-              if (existing) {
-                await KnowledgeBaseService.update(clientKey, existing.id, { title: name.slice(0, 200), body,
-                  sourceType: key === "productList" ? "website-product" : "website", sourceName: domain,
-                  metadata: { ...(existing.metadata || {}), ...metadata } });
-                updated++;
-              } else {
-                const out = await KnowledgeBaseService.create(clientKey, { title: name.slice(0, 200), body,
-                  sourceType: key === "productList" ? "website-product" : "website", sourceName: domain,
-                  status: publishStatus, metadata }, input.createdBy);
-                byCanonical.set(canonicalUrl, { id: out.entry.id, metadata: out.entry.metadata });
-                created++;
-              }
-            } catch (e: any) {
-              skipped++;
-              pushError({ url: canonicalUrl, routeKey: key, kind: "backend", code: "ENTRY_SAVE_FAILED",
-                error: `${key}: entry save/index failed (${cleanRouteErrorMessage(e, canonicalUrl)}).` });
-            }
-          }
+          fetched++; backendFetched++;
+          await ingestApiItems(key, routeUrl, json);
         } catch (e: any) {
           const c = classifyRouteThrownError(key, e, routeUrl);
           pushError({ url: routeUrl, routeKey: key, kind: "backend", ...c });
@@ -991,7 +1098,7 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
             pushError({ url: routeUrl, routeKey: route.key, kind: "custom", ...c });
             continue;
           }
-          fetched++;
+          fetched++; backendFetched++;
           const fm = route.fieldMapping;
           const list = getPathValue(json, fm.listPath) ?? json?.data ?? json;
           const arr = Array.isArray(list) ? list : Array.isArray(list?.items) ? list.items : null;
@@ -1079,7 +1186,7 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
       }
     }
 
-    while (queue.length && fetched < maxPages) {
+    while (queue.length && pageFetched < maxPages) {
       if (Date.now() > deadline) {
         pushError({ url: startUrl, kind: "system", code: "RUN_TIME_LIMIT",
           error: `Run time limit (${limits.maxRunMs}ms) reached; ${queue.length} discovered page(s) not fetched.` });
@@ -1120,10 +1227,17 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
         }
         continue;
       }
-      fetched++;
+      fetched++; pageFetched++;
       const page = extractPage(res.body, res.finalUrl || pageUrl);
       page.links.forEach(enqueue);
-      if (page.text.length < 40 && !page.product?.description) { skipped++; continue; }
+      if (page.shellOnly) shellPages++;
+      if (page.text.length < 40 && !page.product?.description) {
+        // Meta-description-only page: still memorise the description
+        // (flagged), but it does not count as meaningful content —
+        // backend discovery below still runs when nothing else did.
+        if (page.description.length >= 60 && page.title) metaOnlyPages++;
+        else { skipped++; continue; }
+      }
       const fetchedAt = nowIso();
       const body = buildEntryBody(page, fetchedAt);
       const title = (page.product?.name || page.title || slugOf(page.canonicalUrl)).slice(0, 200);
@@ -1133,6 +1247,7 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
       const metadata: Record<string, unknown> = {
         sourceUrl: pageUrl, canonicalUrl: page.canonicalUrl, sourceDomain: domain,
         routeType: page.routeType, fetchedAt, slug, websiteHash,
+        extractedFrom: page.extractedFrom, shellOnly: page.shellOnly,
         sourceId: String(source.id), runId: String(run.id),
         ...(page.product ? {
           product: {
@@ -1169,9 +1284,130 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
           error: `${u.pathname}: entry save/index failed (${cleanRouteErrorMessage(e, pageUrl)}).` });
       }
     }
-    const failed = fetched === 0;
+    /* ── fallback backend discovery ────────────────────────────────────
+     * HTML fetch + defined routes memorised nothing meaningful (JS
+     * shell site, no connector, wrong backendBaseUrl…): probe the
+     * unified bot route on deterministic backend hosts derived from
+     * the approved website host / configured backendBaseUrl, with the
+     * configured connector secret when there is one. Knowledge-only
+     * clients and an explicitly disabled botPublicAll are respected. */
+    const meaningful = () => created + updated + unchanged - metaOnlyPages;
+    const botExplicitlyDisabled = routesCfg?.routes.botPublicAll?.enabled === false;
+    if (meaningful() <= 0 && routesCfg?.preset !== "knowledge-only" && !botExplicitlyDisabled) {
+      const definedBotUrl = routesCfg ? resolveRouteUrl(routesCfg, "botPublicAll", { query: "" }) : null;
+      const candidates = deriveBackendCandidates(startUrl, {
+        backendBaseUrl: routesCfg?.backendBaseUrl || undefined,
+        botPath: routesCfg?.routes.botPublicAll?.path || "/api/bot/public/all",
+        robotsDisallowsApi: !robotsAllows(robots, "/api/bot/public/all"),
+      }).filter((c) => c.url !== definedBotUrl);
+      const secretHeaders = routesCfg
+        ? authHeadersForRoute(routesCfg, catalogByKey.get("botPublicAll")) : {};
+      const isSchool = routesCfg?.preset === "school"
+        || String(client.businessType || client.config?.businessType || "") === "school"
+        || /school/.test(domain);
+      const SECTION_KEYS: Record<string, keyof typeof API_LIST_LABELS> = {
+        "/api/bot/public/school": "botSchoolInfo",
+        "/api/bot/public/admissions": "admissionInfo",
+        "/api/bot/public/classes": "classList",
+        "/api/bot/public/notices": "schoolNoticeList",
+        "/api/bot/public/fees": "feeStructure",
+        "/api/bot/public/achievements": "achievementList",
+      };
+      let sectionsTried = false;
+      for (const cand of candidates) {
+        if (meaningful() > 0 || Date.now() > deadline) break;
+        try {
+          await assertUrlSafe(cand.url, { resolver: deps.resolver, allowPrivate: deps.allowPrivate });
+          const r = await fetcher(cand.url, { ...fetchOpts, headers: secretHeaders });
+          if (r.status === 200) {
+            let json: any = null;
+            try { json = JSON.parse(r.body); } catch { /* not JSON */ }
+            if (json === null) {
+              discovery.push({ url: cand.url, via: cand.via, status: 200, code: "ROUTE_INVALID_RESPONSE", items: 0 });
+              continue;
+            }
+            fetched++; backendFetched++;
+            const items = await ingestApiItems("botPublicAll", cand.url, json);
+            discovery.push({ url: cand.url, via: cand.via, status: 200,
+              code: items > 0 ? "DISCOVERED" : "ROUTE_EMPTY_RESPONSE", items });
+            if (items > 0) warnings.push(
+              `Memory came from the discovered unified bot route ${cand.url} (${cand.via}). Save it as the connector backendBaseUrl (${cand.origin}) so future syncs use it directly.`);
+            continue;
+          }
+          discovery.push({ url: cand.url, via: cand.via, status: r.status,
+            code: r.status === 401 || r.status === 403 ? "BOT_ROUTE_AUTH_REQUIRED"
+              : r.status === 404 || r.status === 410 ? "ROUTE_NOT_FOUND" : "ROUTE_HTTP_ERROR",
+            items: 0 });
+          // Backend answered but has no unified route: school section
+          // routes are the public-API fallback (one origin only).
+          if ((r.status === 404 || r.status === 410) && isSchool && !sectionsTried
+              && cand.via !== "same host") {
+            sectionsTried = true;
+            for (const path of SCHOOL_BOT_SECTION_PATHS) {
+              if (Date.now() > deadline) break;
+              const sectionUrl = `${cand.origin}${path}`;
+              try {
+                await assertUrlSafe(sectionUrl, { resolver: deps.resolver, allowPrivate: deps.allowPrivate });
+                const sr = await fetcher(sectionUrl, { ...fetchOpts, headers: secretHeaders });
+                if (sr.status !== 200) {
+                  discovery.push({ url: sectionUrl, via: "school section route", status: sr.status,
+                    code: sr.status === 401 || sr.status === 403 ? "BOT_ROUTE_AUTH_REQUIRED" : "ROUTE_NOT_FOUND", items: 0 });
+                  continue;
+                }
+                const sjson = JSON.parse(sr.body);
+                fetched++; backendFetched++;
+                const items = await ingestApiItems(SECTION_KEYS[path], sectionUrl, sjson);
+                discovery.push({ url: sectionUrl, via: "school section route", status: 200,
+                  code: items > 0 ? "DISCOVERED" : "ROUTE_EMPTY_RESPONSE", items });
+              } catch (e: any) {
+                discovery.push({ url: sectionUrl, via: "school section route", status: null,
+                  code: classifyRouteThrownError(SECTION_KEYS[path], e, sectionUrl).code, items: 0 });
+              }
+            }
+          }
+        } catch (e: any) {
+          discovery.push({ url: cand.url, via: cand.via, status: null,
+            code: classifyRouteThrownError("botPublicAll", e, cand.url).code, items: 0 });
+        }
+      }
+    }
+
+    /* ── never silent zero ─────────────────────────────────────────────
+     * A run that memorised nothing is FAILED with one classified,
+     * actionable reason (counts + what was tried), never "ready,
+     * 0 created" with no errors. */
+    const total = created + updated + unchanged;
+    const discoverySummary = discovery.length
+      ? ` Backend discovery tried: ${discovery.map((d) =>
+          `${d.url} -> ${d.status ?? d.code}${d.items ? ` (${d.items} item(s))` : ""}`).join("; ")}.`
+      : "";
+    const authBlocked = discovery.find((d) => d.code === "BOT_ROUTE_AUTH_REQUIRED");
+    if (total === 0) {
+      pushError({ url: startUrl, kind: "system",
+        code: authBlocked ? "BOT_ROUTE_AUTH_REQUIRED" : shellPages > 0 ? "WEBSITE_JS_SHELL_NO_CONTENT" : "MEMORY_EMPTY",
+        error: authBlocked
+          ? `No memory created: the website gave no usable text (${pageFetched} page(s) fetched, ${shellPages} JS-shell, sitemap listed ${sitemapDiscovered} URL(s)) and the unified bot route at ${authBlocked.url} refused the request (HTTP ${authBlocked.status}). Configure the connector for this client: backendBaseUrl = ${new URL(authBlocked.url).origin}, preset with botPublicAll enabled, and the client secret (x-chatbot-client-secret) matching the backend — then run memory fetch again.${discoverySummary}`
+          : `No memory created: ${pageFetched} website page(s) fetched (${shellPages} JS-rendered shell(s) with no server text, sitemap listed ${sitemapDiscovered} URL(s)), ${backendFetched} backend route(s) fetched, ${skipped} skipped, 0 entries. ${shellPages > 0 ? "This site renders its content with JavaScript, so HTML fetch cannot read it — " : ""}configure the connector unified bot route (backendBaseUrl + client secret, botPublicAll enabled) or add manual/document memory, then run again.${discoverySummary}` });
+    } else if (meaningful() <= 0) {
+      const msg = `Only meta-description memory was created (${total} entr${total === 1 ? "y" : "ies"} from ${metaOnlyPages} shell page(s)); page content itself is JS-rendered. Configure the connector unified bot route (backendBaseUrl + client secret) for full memory.${discoverySummary}`;
+      warnings.push(msg);
+      pushError({ url: startUrl, kind: "website", code: "WEBSITE_META_ONLY", error: msg });
+    } else if (shellPages > 0) {
+      warnings.push(`${shellPages} page(s) were JS-rendered shells; their streamed body text / meta description was used where available. The unified bot route remains the preferred source.`);
+    }
+    const failed = total === 0;
+    const summary = {
+      status: failed ? "failed" : "ready",
+      created, updated, unchanged, total, skipped,
+      pagesFetched: pageFetched, backendRoutesFetched: backendFetched,
+      shellPages, metaOnlyPages, sitemapDiscovered,
+      discovery, warnings,
+      message: failed
+        ? errors[errors.length - 1]?.error || "Memory fetch created no entries."
+        : `Memory fetch ready: ${created} created, ${updated} updated, ${unchanged} unchanged (${pageFetched} website page(s), ${backendFetched} backend route(s)).`,
+    };
     run = await patchRun(run, {
-      status: failed ? "failed" : "ready", pagesFetched: fetched, skipped,
+      status: summary.status, pagesFetched: fetched, skipped,
       createdCount: created, updatedCount: updated, unchangedCount: unchanged,
       errors: errors.slice(0, 100), finishedAt: new Date(),
     });
@@ -1180,7 +1416,7 @@ export async function runWebsiteImport(clientKey: string, input: WebsiteRunInput
       lastRunAt: new Date(), status: failed ? "error" : "active",
       nextRunAt: scheduleHours ? new Date(Date.now() + scheduleHours * 3600_000) : null,
     });
-    return { run: runView(run), source: sourceView(source),
+    return { run: { ...runView(run), summary }, source: sourceView(source), summary,
       connectorRoutes: routesCfg ? { preset: routesCfg.preset, definedRoutes: Object.keys(routesCfg.routes),
         customRouteKeys: (routesCfg.customRoutes || []).map((r) => r.key) } : null,
       limits: { maxPages, maxBytesPerPage: limits.maxBytesPerPage, timeoutMs: limits.timeoutMs } };

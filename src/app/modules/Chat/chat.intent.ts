@@ -101,7 +101,8 @@ export function detectIntent(raw: string): IntentResult {
   if (parseBuyTarget(msg)) return { intent: "buy", query: msg };
   if (/gift|উপহার/.test(low)) return { intent: "gift", query: msg };
   if (/\breviews?\b|\bratings?\b|রিভিউ|রেটিং|(customers|buyers) (say|think|opinion)|how is the quality|quality of|কেমন হবে/.test(low)) return { intent: "reviews", query: msg };
-  if (/^(menu|মেনু|options|start|get started)$/.test(bare)) return { intent: "menu", query: msg };
+  if (/^(menu|মেনু|options|start|get started|help|help me|সাহায্য|সাহায্য করুন)$/.test(bare.replace(/[?!.।]+$/g, "").trim())) return { intent: "menu", query: msg };
+  if (/^(what|how) can you (do|help( me)?( with)?)|^how can you help|^what do you do|কীভাবে সাহায্য করতে পারেন|কি সাহায্য করতে পারেন/.test(low.trim())) return { intent: "menu", query: msg };
   if (/reorder|re-order|order (it |this |that )?again|buy (it |this |that )?again|আবার অর্ডার/.test(low)) return { intent: "reorder", query: msg };
   if (/back in stock|notify me|let me know when|stock alert|স্টকে এলে|জানিয়ে দি/.test(low)) return { intent: "stock_alert", query: msg };
   if (/return|refund|exchange|ফেরত|রিটার্ন/.test(low)) return { intent: "return_policy", query: msg };

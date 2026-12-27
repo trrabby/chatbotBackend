@@ -126,9 +126,13 @@ ok(school.routes.botPublicAll.path === "/api/bot/public/all" && school.routes.bo
   && !school.routes.noticeList && !school.routes.publicSettings
   && school.fieldMapping.fields.amount === "amount",
   "school preset: botPublicAll preferred, exact sections optional/disabled");
-ok(Object.entries(school.routes).filter(([, d]) => d.enabled).map(([k]) => k).join(",") === "botPublicAll"
-  && school.routes.terms.enabled === false && school.routes.sitemap.path === "/sitemap.xml",
-  "school preset: botPublicAll only enabled; website pages present disabled");
+ok(Object.entries(school.routes).filter(([, d]) => d.enabled).map(([k]) => k).join(",")
+    === "botPublicAll,faq,about,contact,sitemap"
+  && !school.routes.terms && !school.routes.privacy
+  && school.routes.sitemap.path === "/sitemap.xml"
+  && JSON.stringify(school.pagePatterns) === JSON.stringify(
+    ["/", "/about", "/admission", "/notices", "/achievements", "/leaderboard", "/gallery", "/downloads", "/faq", "/contact"]),
+  "school preset: botPublicAll preferred + verified HTML pages enabled; no terms/privacy/product patterns");
 const apt = cfg.presetRoutes("apartment");
 ok(apt.routes.botPublicAll.enabled === true
   && apt.routes.publicApartmentList.path === "/api/public/apartments" && apt.routes.publicApartmentList.enabled === false
