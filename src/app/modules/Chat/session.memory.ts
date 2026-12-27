@@ -128,8 +128,21 @@ export const SessionMemoryService = {
       if (row?.clientKey === clientKey) {
         mem = sanitiseMemory((row as any).memory);
         if (!mem.history.length) {
-          const msgs = await prisma.chatMessage.findMany({ where: { sessionId }, orderBy: { createdAt: "desc" }, take: HISTORY_LIMIT });
-          mem.history = msgs.reverse().filter(m => m.role === "user" || m.role === "assistant")
+          const msgs = await prisma.chatMessage.findMany({ where: { sessionId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: HISTORY_LIMIT });
+          /* (createdAt, id) ascending — never a blind reverse: legacy
+             question+answer rows share a createdAt and reversing an
+             undefined tie order flipped turns. */
+          mem.history = msgs
+            .map((m, i) => ({ m, i }))
+            .sort((a, b) => {
+              const ta = a.m.createdAt ? +new Date(a.m.createdAt) : NaN;
+              const tb = b.m.createdAt ? +new Date(b.m.createdAt) : NaN;
+              if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+              if (a.m.id && b.m.id && a.m.id !== b.m.id) return a.m.id < b.m.id ? -1 : 1;
+              return a.i - b.i;
+            })
+            .map(({ m }) => m)
+            .filter(m => m.role === "user" || m.role === "assistant")
             .map(m => ({ role: m.role as "user" | "assistant", content: cap(m.content) }));
         }
       }

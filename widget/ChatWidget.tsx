@@ -619,7 +619,11 @@ interface QuoteEntity { type?: string; id?: string; slug?: string;
   productSlug?: string; name?: string; nameBn?: string;
   price?: number | null; planType?: string | null; url?: string }
 interface Quote { role: "user" | "assistant"; content: string; entity?: QuoteEntity }
-interface Msg { role: "user" | "assistant"; text: string; products?: ChatProduct[]; recommendations?: ChatProduct[]; sources?: ChatSource[]; checkoutUrl?: string; actions?: MenuItem[]; cards?: MirrorCard[];
+interface Msg { role: "user" | "assistant"; text: string;
+  /** Stable ordering identity: server row id + timestamp for restored
+   *  history, local seq/ts for messages sent in this mount. A question
+   *  always sorts above its answer, even at equal timestamps. */
+  id?: string; ts?: number; seq?: number; products?: ChatProduct[]; recommendations?: ChatProduct[]; sources?: ChatSource[]; checkoutUrl?: string; actions?: MenuItem[]; cards?: MirrorCard[];
   /** Correction round: lead/link/message actions + reply script for
    *  per-message chrome (sources/lead labels follow the reply). */
   replyActions?: ReplyAction[]; script?: ReplyScript;
@@ -627,6 +631,81 @@ interface Msg { role: "user" | "assistant"; text: string; products?: ChatProduct
   hasMore?: boolean;
   /** V5.2: the quote this user message was sent as a reply to. */
   quote?: Quote }
+
+/* Reopen-history ordering (question above answer, no reversal/dupes):
+   sort by timestamp, then server id, then local sequence; question-
+   before-answer is only the last tiebreak for legacy rows that share a
+   timestamp and carry neither id nor seq. Rows without a timestamp
+   keep their construction order (greeting/local stream placeholder). */
+export function sortWidgetMsgs<T extends { role: string; id?: string; ts?: number; seq?: number }>(msgs: T[]): T[] {
+  return msgs.map((m, i) => ({ m, i })).sort((a, b) => {
+    const ta = typeof a.m.ts === "number" && Number.isFinite(a.m.ts) ? a.m.ts : null;
+    const tb = typeof b.m.ts === "number" && Number.isFinite(b.m.ts) ? b.m.ts : null;
+    if (ta !== null && tb !== null && ta !== tb) return ta - tb;
+    if (ta !== null && tb !== null) {
+      if (a.m.id && b.m.id && a.m.id !== b.m.id) return a.m.id < b.m.id ? -1 : 1;
+      if (typeof a.m.seq === "number" && typeof b.m.seq === "number" && a.m.seq !== b.m.seq)
+        return a.m.seq - b.m.seq;
+      if (!a.m.id && !b.m.id && a.m.role !== b.m.role)
+        return a.m.role === "user" ? -1 : 1;
+    }
+    return a.i - b.i;
+  }).map(({ m }) => m);
+}
+/** Merge server history into whatever is already on screen (greeting,
+   or a turn sent before history arrived): dedupe by server id, and a
+   local copy of a restored message (same role+text, consumed one-to-
+   one so legit repeats survive) never shows twice. The greeting
+   placeholder (assistant, no id/ts) is dropped once real history
+   exists. Result is stably sorted; a streaming placeholder stays last. */
+export function mergeWidgetHistory<T extends { role: string; text: string; id?: string; ts?: number; seq?: number }>(
+  prev: T[], restored: T[]): T[] {
+  if (!restored.length) return prev;
+  const seen = new Set<string>();
+  const history = sortWidgetMsgs(restored).filter((m) => {
+    if (!m.id) return true;
+    if (seen.has(m.id)) return false;
+    seen.add(m.id); return true;
+  }).map((m, i) => (typeof m.seq === "number" ? m : { ...m, seq: i }));
+  const unmatched = [...history];
+  const local: T[] = [];
+  /* A kept local message after a deduped one (the streaming answer
+     placeholder) must sort after the server copy of its question, not
+     by its earlier local stamp — floor its ts past the matched row. */
+  let floorTs = -Infinity;
+  prev.forEach((m, i) => {
+    if (i === 0 && m.role === "assistant" && !m.id && typeof m.ts !== "number"
+      && history.length) return; // greeting placeholder
+    if (m.id && seen.has(m.id)) return;
+    if (m.text) {
+      /* Same message only if the server row is not older than the local
+         send — an identical question asked again later is a new turn. */
+      const hit = unmatched.findIndex((h) => h.role === m.role && h.text === m.text
+        && (typeof m.ts !== "number" || typeof h.ts !== "number" || h.ts >= m.ts - 1000));
+      if (hit >= 0) {
+        const matched = unmatched.splice(hit, 1)[0];
+        if (typeof matched.ts === "number") floorTs = Math.max(floorTs, matched.ts);
+        return;
+      }
+    }
+    if (typeof m.ts === "number" && m.ts <= floorTs) {
+      floorTs += 1; local.push({ ...m, ts: floorTs });
+    } else local.push(m);
+  });
+  return sortWidgetMsgs([...history, ...local]);
+}
+/** Append locally-sent messages with monotonic ts/seq stamps (a pair
+   appended together gets question ts/seq, answer ts+1/seq+1), so a
+   later history merge can never interleave or reverse the turn. */
+export function appendWidgetMsgs<T extends { role: string; text: string; id?: string; ts?: number; seq?: number }>(
+  prev: T[], additions: T[], now = Date.now()): T[] {
+  let ts = now, seq = 0;
+  for (const m of prev) {
+    if (typeof m.ts === "number" && m.ts >= ts) ts = m.ts + 1;
+    if (typeof m.seq === "number" && m.seq >= seq) seq = m.seq + 1;
+  }
+  return [...prev, ...additions.map((m) => ({ ...m, ts: ts++, seq: seq++ }))];
+}
 
 /** Keep equal to CURRENT_WIDGET_VERSION in src/app/modules/Developer/widget.version.ts (a test asserts it). The widget reports
  *  this to the chatbot so the developer console can show which build every shop is really running. */
@@ -639,7 +718,7 @@ export const swipeReplyOffset = (dx: number): number => {
   return SWIPE_REPLY_THRESHOLD + Math.min(24, (dx - SWIPE_REPLY_THRESHOLD) * 0.32);
 };
 export const swipeReplyArmed = (dx: number): boolean => dx >= SWIPE_REPLY_THRESHOLD;
-export const WIDGET_VERSION = "6.6.0";
+export const WIDGET_VERSION = "6.6.1";
 const API = process.env.NEXT_PUBLIC_CHATBOT_API_URL || "http://localhost:5200/api";
 const CLIENT_KEY = process.env.NEXT_PUBLIC_CHATBOT_KEY || "";
 const ACTIONS_PREVIEW = 3; // actions shown before the "More" button
@@ -1267,20 +1346,26 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
 
   // Phase 7 history parity: a returning visitor (same browser, stored
   // sessionId) sees their earlier conversation again — text, cards and
-  // quotes — from GET /chat/history, instead of a bare greeting. Only
-  // restores while the panel is untouched, so it can never overwrite a
-  // message the visitor just sent.
+  // quotes — from GET /chat/history, instead of a bare greeting. It
+  // merges with anything already on screen, so it can never overwrite
+  // or duplicate a message the visitor just sent.
   const interactedRef = useRef(false);
   useEffect(() => {
-    if (!sessionId || interactedRef.current) return;
+    if (!sessionId) return;
     let cancelled = false;
     fetch(`${apiUrl}/chat/history?sessionId=${encodeURIComponent(sessionId)}`, { headers: { "x-chatbot-client-key": clientKey } })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
         const rows = Array.isArray(j?.data?.messages) ? j.data.messages : [];
-        if (cancelled || interactedRef.current || !rows.length) return;
+        if (cancelled || !rows.length) return;
         greetingOnlyRef.current = false;
-        setMsgs((prev) => (prev.length > 1 ? prev : rows.map((m: any) => ({
+        /* Merge (never blind-replace): a turn sent while history was
+           loading stays, restored rows dedupe/sort stably, and the
+           question always lands above its answer on reopen. */
+        const restored: Msg[] = rows.map((m: any) => ({
+          id: typeof m.id === "string" && m.id ? m.id : undefined,
+          ts: m.createdAt && Number.isFinite(+new Date(m.createdAt))
+            ? +new Date(m.createdAt) : undefined,
           role: m.role === "user" ? "user" : "assistant",
           text: String(m.content || m.text || ""),
           cards: safeCards(m.cards, m.content || m.text),
@@ -1288,7 +1373,8 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
           replyActions: replyActionsOf(m),
           script: replyScriptOf(m) || undefined,
           quote: m.quote && typeof m.quote.content === "string" ? m.quote : undefined,
-        }))));
+        }));
+        setMsgs((prev) => mergeWidgetHistory(prev, restored));
       })
       .catch(() => { /* history is progressive enhancement; greeting stays */ });
     return () => { cancelled = true; };
@@ -1441,7 +1527,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       ...(replyTo.entity ? { entity: replyTo.entity } : {}) } : undefined;
     setReplyTo(null);
     setText(""); clearDraft(); setBusy(true); setActionsExpanded(false);
-    setMsgs((prev) => [...prev, { role: "user", text: m, quote }, { role: "assistant", text: "" }]);
+    setMsgs((prev) => appendWidgetMsgs(prev, [{ role: "user", text: m, quote }, { role: "assistant", text: "" }]));
     const patchLast = (fn: (msg: Msg) => Msg) => setMsgs((prev) => { const c = [...prev]; c[c.length - 1] = fn(c[c.length - 1]); return c; });
     // V4.5: chips/menu carry their route action; typed text carries none.
     const actionField = chipAction ? { action: { type: chipAction, ...(presetId ? { presetId } : {}) } } : {};
@@ -1493,8 +1579,8 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
         // V4.2: on an error body (e.g. licence 403) show the server's own
         // message + fix instruction in the chat, not a generic failure.
         const errText = !r.ok && j?.message ? (j.fix ? `${j.message} ${j.fix}` : j.message) : null;
-        patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: safeSources(j?.data?.sources), cards: safeCards(j?.data?.cards, j?.data?.reply), hasMore: !!j?.data?.hasMore, replyActions: replyActionsOf(j?.data), script: noteReplyScript(j?.data), actions: Array.isArray(j?.data?.actions) ? j.data.actions.filter((a: any) => a && !a.type && !a.kind) : undefined }));
-      } catch { patchLast(() => ({ role: "assistant", text: "Sorry, I could not reach the chat service. Please try again." })); }
+        patchLast((msg) => ({ ...msg, role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: safeSources(j?.data?.sources), cards: safeCards(j?.data?.cards, j?.data?.reply), hasMore: !!j?.data?.hasMore, replyActions: replyActionsOf(j?.data), script: noteReplyScript(j?.data), actions: Array.isArray(j?.data?.actions) ? j.data.actions.filter((a: any) => a && !a.type && !a.kind) : undefined }));
+      } catch { patchLast((msg) => ({ ...msg, role: "assistant", text: "Sorry, I could not reach the chat service. Please try again." })); }
     } finally { setBusy(false); }
   }
 
@@ -1511,7 +1597,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     const m = displayText.trim(); if (!m || busy) return;
     interactedRef.current = true; greetingOnlyRef.current = false;
     setBusy(true);
-    setMsgs((prev) => [...prev, { role: "user", text: m }, { role: "assistant", text: "" }]);
+    setMsgs((prev) => appendWidgetMsgs(prev, [{ role: "user", text: m }, { role: "assistant", text: "" }]));
     const patchLast = (fn: (msg: Msg) => Msg) => setMsgs((prev) => { const c = [...prev]; c[c.length - 1] = fn(c[c.length - 1]); return c; });
     try {
       const r = await fetch(`${apiUrl}/chat/message`, { method: "POST",
@@ -1523,8 +1609,8 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       if (Array.isArray(j?.data?.actions)) setLastActions(j.data.actions);
       // V4.2: surface server error message + fix (e.g. licence 403) in chat.
       const errText = !r.ok && j?.message ? (j.fix ? `${j.message} ${j.fix}` : j.message) : null;
-      patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: safeSources(j?.data?.sources), cards: safeCards(j?.data?.cards, j?.data?.reply), hasMore: !!j?.data?.hasMore, replyActions: replyActionsOf(j?.data), script: noteReplyScript(j?.data), checkoutUrl: j?.data?.cart?.checkoutUrl, actions: Array.isArray(j?.data?.actions) ? j.data.actions.filter((a: any) => a && !a.type && !a.kind) : undefined }));
-    } catch { patchLast(() => ({ role: "assistant", text: "Sorry, I could not reach the chat service. Please try again." })); }
+      patchLast((msg) => ({ ...msg, role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: safeSources(j?.data?.sources), cards: safeCards(j?.data?.cards, j?.data?.reply), hasMore: !!j?.data?.hasMore, replyActions: replyActionsOf(j?.data), script: noteReplyScript(j?.data), checkoutUrl: j?.data?.cart?.checkoutUrl, actions: Array.isArray(j?.data?.actions) ? j.data.actions.filter((a: any) => a && !a.type && !a.kind) : undefined }));
+    } catch { patchLast((msg) => ({ ...msg, role: "assistant", text: "Sorry, I could not reach the chat service. Please try again." })); }
     finally { setBusy(false); }
   }
 
@@ -1537,8 +1623,8 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
         headers: { "content-type": "application/json", "x-chatbot-client-key": clientKey },
         body: JSON.stringify({ productId: p.id || undefined, productSlug: p.slug, productName: p.name, contact, sessionId }) });
       const j = await r.json();
-      setMsgs((prev) => [...prev, { role: "assistant", text: j?.data?.reply || j?.message || "Stock alert saved." }]);
-    } catch { setMsgs((prev) => [...prev, { role: "assistant", text: "Sorry, I could not save that stock alert." }]); }
+      setMsgs((prev) => appendWidgetMsgs(prev, [{ role: "assistant", text: j?.data?.reply || j?.message || "Stock alert saved." }]));
+    } catch { setMsgs((prev) => appendWidgetMsgs(prev, [{ role: "assistant", text: "Sorry, I could not save that stock alert." }])); }
   }
 
   // Voice input (WhatsApp-style recording bar): tap mic -> recording
@@ -1604,7 +1690,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   // only temporarily by the service (auto-delete, metadata-only in the DB).
   async function sendImage(file: File) {
     if (busy) return; interactedRef.current = true; greetingOnlyRef.current = false; setBusy(true);
-    setMsgs((prev) => [...prev, { role: "user", text: `📷 ${file.name}` }, { role: "assistant", text: "" }]);
+    setMsgs((prev) => appendWidgetMsgs(prev, [{ role: "user", text: `📷 ${file.name}` }, { role: "assistant", text: "" }]));
     const patchLast = (fn: (msg: Msg) => Msg) => setMsgs((prev) => { const c = [...prev]; c[c.length - 1] = fn(c[c.length - 1]); return c; });
     try {
       const form = new FormData(); form.append("image", file);
@@ -1620,13 +1706,13 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       if (j?.data?.quickReplies) setQuick(j.data.quickReplies);
       if (Array.isArray(j?.data?.actions)) setLastActions(j.data.actions);
       const errText = !r.ok && j?.message ? (j.fix ? `${j.message} ${j.fix}` : j.message) : null;
-      patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || j?.message || "Sorry, I could not read that picture.",
+      patchLast((msg) => ({ ...msg, role: "assistant", text: errText || j?.data?.reply || j?.message || "Sorry, I could not read that picture.",
         products: j?.data?.products, recommendations: j?.data?.recommendations, sources: safeSources(j?.data?.sources),
         cards: safeCards(j?.data?.cards, j?.data?.reply), hasMore: !!j?.data?.hasMore,
         replyActions: replyActionsOf(j?.data), script: noteReplyScript(j?.data),
         checkoutUrl: j?.data?.cart?.checkoutUrl,
         actions: Array.isArray(j?.data?.actions) ? j.data.actions.filter((a: any) => a && !a.type && !a.kind) : undefined }));
-    } catch { patchLast(() => ({ role: "assistant", text: "Sorry, the picture upload failed. Please try again." })); }
+    } catch { patchLast((msg) => ({ ...msg, role: "assistant", text: "Sorry, the picture upload failed. Please try again." })); }
     finally { setBusy(false); }
   }
 

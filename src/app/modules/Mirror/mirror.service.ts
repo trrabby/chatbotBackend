@@ -31,7 +31,8 @@ import {
   resolveMirrorSourceUrl, type MirrorSettings, type MirrorSourceShape,
 } from "./mirror.settings";
 import { normaliseFuzzyMessage } from "../Chat/fuzzy";
-import { txt3, type ReplyScript } from "../Language/language";
+import { extractLanguageDirective, txt3, type ReplyScript } from "../Language/language";
+import { isIdentityMessage } from "../Chat/chat.intent";
 import { effectiveBusinessType, normaliseBusinessType, type PresetBusinessType } from "../Presets/preset-lines";
 import { loadConnectorRoutes } from "../Connector/connector.routes-config";
 
@@ -898,9 +899,10 @@ export function startMirrorScheduler(): void {
  * contact-number verification and about — with entity narrowing
  * ("elite store only"), one-time/monthly filtering, typo/Banglish
  * normalisation, deduped cards/sources and Banglish fallbacks.
- * Info answers still run the locked pipeline (chat.service) with these
- * facts; deterministic wording is used only for money/contact/lead steps
- * (discount, offers list, number verification, honest domain unknown). */
+ * Answers are DETERMINISTIC grounded wording (advisor fallback /
+ * mirrored body verbatim): an AI rewrite fluctuated package
+ * selection, order, prices and links between identical questions.
+ * Facts still ride along for callers that need them. */
 export interface MirrorAnswer {
   topic: string;
   cards: MirrorCard[];
@@ -981,6 +983,10 @@ const TOPIC_RE: [string, RegExp][] = [
 ];
 export function detectMirrorTopic(message: string): string | null {
   const m = String(message || "");
+  // Identity/language questions are conversations about the
+  // assistant, never a mirror topic ("tell about yourself",
+  // "can you write in bemgali" must not become a product dump).
+  if (isIdentityMessage(m) || extractLanguageDirective(m)?.pure) return null;
   const norm = normaliseFuzzyMessage(m);
   if (/\b(order tracking|track (my|the) order|delivery charge|courier|refund my|return my)\b|অর্ডার ট্র্যাক/i.test(norm)) return null;
   for (const [topic, re] of TOPIC_RE) if (re.test(m) || re.test(norm)) return topic;
@@ -995,13 +1001,23 @@ const SYNONYMS: Record<string, string[]> = {
 };
 function cardScore(card: MirrorCard, message: string): number {
   const m = normaliseFuzzyMessage(message).toLowerCase();
+  // Whole-token matching for Latin words: substring matching let a
+  // tagline word ("store" inside another word, "chat" anywhere)
+  // pull the WRONG product into the answer and its link with it.
+  // Bengali words keep substring matching (no ASCII word boundary).
+  const mTokens = new Set(m.split(/[^a-z0-9\u0980-\u09FF]+/).filter(Boolean));
+  const inMessage = (w: string): boolean =>
+    /[\u0980-\u09FF]/.test(w) ? m.includes(w) : mTokens.has(w);
   const hayName = `${card.name} ${card.nameBn} ${card.slug.replace(/-/g, " ")}`.toLowerCase();
   const hay = `${hayName} ${card.tagline}`.toLowerCase();
   let score = 0;
-  for (const word of hay.split(/[^a-z0-9\u0980-\u09FF]+/).filter((w) => w.length >= 3))
-    if (m.includes(word)) score += word.length >= 6 ? 3 : 1;
+  for (const word of new Set(hay.split(/[^a-z0-9\u0980-\u09FF]+/).filter((w) => w.length >= 3)))
+    if (inMessage(word)) score += word.length >= 6 ? 3 : 1;
   for (const [key, words] of Object.entries(SYNONYMS))
-    if (words.some((w) => m.includes(w)) && words.some((w) => hayName.includes(w))) score += 6;
+    if (words.some((w) => inMessage(w))
+      && words.some((w) => /[\u0980-\u09FF]/.test(w)
+        ? hayName.includes(w)
+        : hayName.split(/[^a-z0-9]+/).includes(w))) score += 6;
   // `highlighted` is a website display flag only — it must never boost
   // ranking or become the recommendation reason in chat.
   return score;
@@ -1044,13 +1060,38 @@ export function sanitiseCards(cards: MirrorCard[]): MirrorCard[] {
       }
       return kept;
     };
-    out.push({ ...c, tagline, taglineBn,
+    // Price labels are RECOMPUTED from the numeric price/plan on
+    // every read — a stored snapshot label is never trusted (the
+    // live transcript showed ৳১,১৫০০ for a ৳1,500 package; the
+    // numeric price formats deterministically to ৳১,৫০০). A compare
+    // price that is not above the price is not an offer: drop it.
+    const price = typeof c.price === "number" && Number.isFinite(c.price) && c.price >= 0
+      ? c.price : null;
+    const comparePrice = typeof c.comparePrice === "number" && price !== null
+      && c.comparePrice > price ? c.comparePrice : null;
+    out.push({ ...c, tagline, taglineBn, price, comparePrice,
+      ...priceLabels(price, c.planType),
       ctaLabel: cleanClaimText(c.ctaLabel, trialProven) || "View package",
       ctaLabelBn: cleanClaimText(c.ctaLabelBn, trialProven) || "প্যাকেজ দেখুন",
       features: dedupeList(c.features, [c.name, c.nameBn, tagline]),
       featuresBn: dedupeList(c.featuresBn, [c.nameBn, c.name, taglineBn]) });
   }
   return out;
+}
+/** Deterministic total order for cards: every sort in the answering
+ *  path ends here, never in DB/input order (which fluctuated the
+ *  package list between identical questions). Plain string compare,
+ *  no locale dependence. */
+export function compareCardsStable(a: MirrorCard, b: MirrorCard): number {
+  const ka = [a.productSlug || a.slug || "", a.slug || "", normKey(a.name),
+    String(a.planType || ""), String(a.id || "")];
+  const kb = [b.productSlug || b.slug || "", b.slug || "", normKey(b.name),
+    String(b.planType || ""), String(b.id || "")];
+  for (let i = 0; i < ka.length; i++) {
+    if (ka[i] < kb[i]) return -1;
+    if (ka[i] > kb[i]) return 1;
+  }
+  return (a.price ?? Number.MAX_SAFE_INTEGER) - (b.price ?? Number.MAX_SAFE_INTEGER);
 }
 /** Card order = text order: product card(s) once, then monthly packages,
  *  then one-time packages, then services/other; sortOrder then price
@@ -1061,18 +1102,16 @@ export function orderAdvisorCards(cards: MirrorCard[]): MirrorCard[] {
       : c.type === "package" ? (isSubscription(c.planType) ? 1 : 2)
       : 3;
   return sanitiseCards(cards)
-    .map((c, i) => ({ c, i }))
-    .sort((a, b) => group(a.c) - group(b.c)
+    .sort((a, b) => group(a) - group(b)
       // Packages read low→high inside their group (Starter→Standard→
       // Premium, Basic→Professional→Business) whatever the CMS
       // sortOrder/highlight says; products/services keep sortOrder.
-      || (group(a.c) === 1 || group(a.c) === 2
-        ? (a.c.price ?? Number.MAX_SAFE_INTEGER) - (b.c.price ?? Number.MAX_SAFE_INTEGER)
-          || (a.c.sortOrder || 0) - (b.c.sortOrder || 0)
-        : (a.c.sortOrder || 0) - (b.c.sortOrder || 0)
-          || (a.c.price ?? Number.MAX_SAFE_INTEGER) - (b.c.price ?? Number.MAX_SAFE_INTEGER))
-      || a.i - b.i)
-    .map((x) => x.c);
+      || (group(a) === 1 || group(a) === 2
+        ? (a.price ?? Number.MAX_SAFE_INTEGER) - (b.price ?? Number.MAX_SAFE_INTEGER)
+          || (a.sortOrder || 0) - (b.sortOrder || 0)
+        : (a.sortOrder || 0) - (b.sortOrder || 0)
+          || (a.price ?? Number.MAX_SAFE_INTEGER) - (b.price ?? Number.MAX_SAFE_INTEGER))
+      || compareCardsStable(a, b));
 }
 /** Dedupe sources by normalised title OR normalised URL (trailing slash /
  *  case ignored); empty-URL memory sources dedupe by title only. */
@@ -1115,9 +1154,14 @@ const banglishPrice = (label: string): string => label
 const BN_SCRIPT_RE = /[\u0980-\u09FF]{4,}/;
 const cardName = (c: MirrorCard, script: ReplyScript): string =>
   script === "bn" ? c.nameBn : c.name;
-const cardPrice = (c: MirrorCard, script: ReplyScript): string =>
-  script === "bn" ? c.priceLabelBn
-    : script === "banglish" ? banglishPrice(c.priceLabel) : c.priceLabel;
+/** Price text is always recomputed from the numeric price — never a
+ *  stored/AI label (BN 1500 is ৳১,৫০০/মাস, never ৳১,১৫০০). */
+const cardPrice = (c: MirrorCard, script: ReplyScript): string => {
+  if (c.price === null || c.price === undefined) return "";
+  const labels = priceLabels(c.price, c.planType);
+  return script === "bn" ? labels.priceLabelBn
+    : script === "banglish" ? banglishPrice(labels.priceLabel) : labels.priceLabel;
+};
 /** Tagline only when it is actually written in the reply script — a
  *  mirrored EN tagline must not leak into a Bangla-script reply (or
  *  vice versa); the intro then leans on the name/features instead. */
@@ -1169,6 +1213,39 @@ export function advisorFallback(opts: {
   const packages = cards.filter((c) => c.type === "package");
   // The entity product itself is introduced in the intro, not re-listed.
   const offerings = cards.filter((c) => c.type !== "package" && c.id !== entityCard?.id);
+  /* Link/reference discipline: a packages/demo link may only point at
+   * the entity product (or, with no entity, at the single product the
+   * packages belong to). A mixed list never borrows another
+   * product's link — that read as a wrong-product reference. */
+  const pkgSlugs = [...new Set(packages.map((c) => c.productSlug || c.slug).filter(Boolean))];
+  const linkSlug = entityCard?.slug
+    || (pkgSlugs.length === 1 ? pkgSlugs[0] : undefined);
+  /* Multi-product package list: qualify each package with its product
+   * ("Elite Store — Starter") so identical package names from
+   * different products can never be confused. Single-product lists
+   * keep the short name (the intro already names the product). */
+  const productNameFor = (slug: string): string => {
+    const pc = cards.find((c) => c.type === "product" && c.slug === slug);
+    return pc ? cardName(pc, script)
+      : slug.replace(/-/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
+  };
+  const qualifiedName = (c: MirrorCard): string => {
+    const name = cardName(c, script);
+    if (pkgSlugs.length <= 1) return name;
+    const product = productNameFor(c.productSlug || c.slug);
+    return normKey(name).startsWith(normKey(product)) ? name : `${product} — ${name}`;
+  };
+  /* See-packages links: entity/single-product = that one link;
+   * a genuine multi-product list = one LABELLED link per product,
+   * so every link's reference is explicit and correct. */
+  const pkgLinks: string[] = linkSlug
+    ? [...new Set(packages
+        .filter((c) => (c.productSlug || c.slug) === linkSlug)
+        .map((c) => c.ctaUrl).filter(Boolean))].slice(0, 1)
+    : pkgSlugs.map((slug) => {
+        const url = packages.find((c) => (c.productSlug || c.slug) === slug)?.ctaUrl;
+        return url ? `${productNameFor(slug)}: ${url}` : "";
+      }).filter(Boolean);
   const greeted = /^\s*(hi|hello|hey|assalamu|salam|হাই|হ্যালো|আসসালামু)/i
     .test(String(opts.message || ""));
   const greet = greeted
@@ -1246,7 +1323,7 @@ export function advisorFallback(opts: {
             ` (সাধারণ ${formatTaka(c.comparePrice, true)})`,
             ` (regular ${formatTaka(c.comparePrice)})`) : "";
       const feats = topic === "feature" ? cardFeatures(c, script, 2) : [];
-      return `• ${cardName(c, script)}${price ? ` — ${price}${compare}` : ""}`
+      return `• ${qualifiedName(c)}${price ? ` — ${price}${compare}` : ""}`
         + (feats.length ? `\n  ${feats.join(", ")}` : "");
     };
     const group = (heading: string, list: MirrorCard[]): string =>
@@ -1276,12 +1353,12 @@ export function advisorFallback(opts: {
   /* 3 — recommendation + one next question (demo link kept when the
    *     mirrored data carries one). */
   const demoUrl = entityCard?.demoUrl
-    || packages.find((c) => c.demoUrl)?.demoUrl || null;
+    || (linkSlug ? packages.find((c) => (c.productSlug || c.slug) === linkSlug && c.demoUrl)?.demoUrl : null)
+    || null;
   let closing: string;
   if (topic === "discount") {
-    const pkgUrls = [...new Set(packages.map((c) => c.ctaUrl).filter(Boolean))].slice(0, 3);
-    const see = pkgUrls.length ? txt3(script, ` See packages: ${pkgUrls.join(", ")}.`,
-      ` প্যাকেজ দেখুন: ${pkgUrls.join(", ")}।`, ` Package dekhun: ${pkgUrls.join(", ")}.`) : "";
+    const see = pkgLinks.length ? txt3(script, ` See packages: ${pkgLinks.join(", ")}.`,
+      ` প্যাকেজ দেখুন: ${pkgLinks.join(", ")}।`, ` Package dekhun: ${pkgLinks.join(", ")}.`) : "";
     closing = txt3(script,
       `For a custom quote${entityName ? ` on ${entityName}` : ""}, leave your name and phone number (or email) and the team will check what is possible.${see}`,
       `${entityName ? `${entityName}-এর জন্য ` : ""}কাস্টম কোট চাইলে আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) দিন, টিম দেখে জানাবে কী সম্ভব।${see}`,
@@ -1295,13 +1372,13 @@ export function advisorFallback(opts: {
     const sig = advisorSignals(opts.message, opts);
     const byPrice = (list: MirrorCard[]) => [...list]
       .sort((a, b) => (a.price ?? Number.MAX_SAFE_INTEGER) - (b.price ?? Number.MAX_SAFE_INTEGER)
-        || a.sortOrder - b.sortOrder);
+        || a.sortOrder - b.sortOrder || compareCardsStable(a, b));
     const monthlyPkgs = byPrice(packages.filter((c) => isSubscription(c.planType)));
     const oneTimePkgs = byPrice(packages.filter((c) => !isSubscription(c.planType)));
     const scalePick = (list: MirrorCard[]): MirrorCard | undefined =>
       list.find((c) => /unlimited|সীমাহীন|আনলিমিটেড/i.test([...c.features, ...c.featuresBn].join(" ")))
       || [...list].sort((a, b) => b.features.length - a.features.length
-        || (b.price ?? 0) - (a.price ?? 0))[0];
+        || (b.price ?? 0) - (a.price ?? 0) || compareCardsStable(a, b))[0];
     const pick = sig.oneTime
       ? (sig.scale ? scalePick(oneTimePkgs) : oneTimePkgs[0]) || monthlyPkgs[0] || packages[0]
       : sig.scale
@@ -1329,15 +1406,14 @@ export function advisorFallback(opts: {
           "আপনার জন্য সেরা প্যাকেজটি খুঁজে দিতে বলুন: কী বিক্রি করবেন ও আনুমানিক কতগুলো পণ্য থাকবে — আর মাসিক, নাকি এককালীন/ইনস্টলেশন পছন্দ করবেন?",
           "Apnar jonno sera package-ti khuje dite bolun: ki bikri korben o anumanik kotogulo ponno thakbe — ar masik, naki ekkalin/installation pochondo korben?");
     // Conclude: see packages (link once) + find best pick (question).
-    const pkgUrls = [...new Set(packages.map((c) => c.ctaUrl).filter(Boolean))].slice(0, 3);
-    const seePackages = pkgUrls.length
-      ? txt3(script, `See packages: ${pkgUrls.join(", ")}.`,
-          `প্যাকেজ দেখুন: ${pkgUrls.join(", ")}।`,
-          `Package dekhun: ${pkgUrls.join(", ")}.`) : "";
+    const seePackages = pkgLinks.length
+      ? txt3(script, `See packages: ${pkgLinks.join(", ")}.`,
+          `প্যাকেজ দেখুন: ${pkgLinks.join(", ")}।`,
+          `Package dekhun: ${pkgLinks.join(", ")}.`) : "";
     closing = txt3(script,
-      `My suggestion: start with ${cardName(pick, script)}${pickPrice ? ` at ${pickPrice}` : ""} — ${why}.${demoUrl ? ` Demo: ${demoUrl}` : ""} ${seePackages} ${question}`.replace(/\s+/g, " ").trim(),
-      `আমার পরামর্শ: ${cardName(pick, script)} দিয়ে শুরু করুন${pickPrice ? ` (${pickPrice})` : ""} — ${why}।${demoUrl ? ` ডেমো: ${demoUrl}` : ""} ${seePackages} ${question}`.replace(/\s+/g, " ").trim(),
-      `Amar poramorsho: ${cardName(pick, script)} diye shuru korun${pickPrice ? ` (${pickPrice})` : ""} — ${why}.${demoUrl ? ` Demo: ${demoUrl}` : ""} ${seePackages} ${question}`.replace(/\s+/g, " ").trim());
+      `My suggestion: start with ${qualifiedName(pick)}${pickPrice ? ` at ${pickPrice}` : ""} — ${why}.${demoUrl ? ` Demo: ${demoUrl}` : ""} ${seePackages} ${question}`.replace(/\s+/g, " ").trim(),
+      `আমার পরামর্শ: ${qualifiedName(pick)} দিয়ে শুরু করুন${pickPrice ? ` (${pickPrice})` : ""} — ${why}।${demoUrl ? ` ডেমো: ${demoUrl}` : ""} ${seePackages} ${question}`.replace(/\s+/g, " ").trim(),
+      `Amar poramorsho: ${qualifiedName(pick)} diye shuru korun${pickPrice ? ` (${pickPrice})` : ""} — ${why}.${demoUrl ? ` Demo: ${demoUrl}` : ""} ${seePackages} ${question}`.replace(/\s+/g, " ").trim());
   } else {
     closing = txt3(script,
       "Which of these would you like to know more about? Tell me a little about your business and I will point you to the right one.",
@@ -1394,9 +1470,28 @@ export async function mirrorAnswerFor(
     .filter((e) => e.status === "published" && e.metadata?.card)
     .map((e) => e.metadata.card as MirrorCard));
   const scored = cardsAll.map((c) => ({ c, score: cardScore(c, message) }))
-    .sort((a, b) => b.score - a.score || a.c.sortOrder - b.c.sortOrder);
-  const matchedProducts = new Set(scored.filter((x) => x.score >= 6)
-    .map((x) => x.c.productSlug || x.c.slug));
+    .sort((a, b) => b.score - a.score || a.c.sortOrder - b.c.sortOrder
+      || compareCardsStable(a.c, b.c));
+  // Matched product slugs, ranked deterministically (best card score,
+  // then the product card's own score/sortOrder, then slug) — never
+  // DB order, which flipped the entity/link between repeats.
+  const slugRank = new Map<string, { best: number; product: number; sortOrder: number }>();
+  for (const x of scored) {
+    if (x.score < 6) continue;
+    const slug = x.c.productSlug || x.c.slug;
+    const cur = slugRank.get(slug) || { best: 0, product: 0, sortOrder: Number.MAX_SAFE_INTEGER };
+    cur.best = Math.max(cur.best, x.score);
+    if (x.c.type === "product") {
+      cur.product = Math.max(cur.product, x.score);
+      cur.sortOrder = Math.min(cur.sortOrder, x.c.sortOrder || 0);
+    }
+    slugRank.set(slug, cur);
+  }
+  const rankedSlugs = [...slugRank.entries()]
+    .sort((a, b) => b[1].best - a[1].best || b[1].product - a[1].product
+      || a[1].sortOrder - b[1].sortOrder || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([slug]) => slug);
+  const matchedProducts = new Set(rankedSlugs);
   // Context entity narrows follow-ups that name no entity themselves.
   const namedEntity = matchedProducts.size > 0;
   // Swiped card wins over text scoring: exactly that package line,
@@ -1405,27 +1500,39 @@ export async function mirrorAnswerFor(
     matchedProducts.clear();
     matchedProducts.add(ctx.quotedEntity.slug || ctx.quotedEntity.productSlug as string);
   }
+  // A generic package/price follow-up ("packages?", "dam koto?")
+  // after an entity was discussed stays on THAT entity — otherwise
+  // the same sequence alternated between one product's full list
+  // and a cross-product spread. An explicit all/list/compare ask
+  // still widens.
+  const genericFollowUp = ["pricing", "feature", "demo", "offers", "discount"].includes(topic)
+    && !/\b(all|every|compare|comparison|list)\b|সব|তুলনা/i.test(norm);
   if (!namedEntity && ctx.contextEntity?.slug && (followMore || onlyNarrow
-      || /\b(this|it|that)\b|এটা/i.test(norm)))
+      || genericFollowUp || /\b(this|it|that)\b|এটা/i.test(norm)))
     matchedProducts.add(ctx.contextEntity.slug);
   const inEntity = (c: MirrorCard) => !matchedProducts.size
     || matchedProducts.has(c.productSlug || c.slug);
-  const entityCard = cardsAll.find((c) => c.type === "product" && inEntity(c) && matchedProducts.size)
+  const entitySlug = ctx.quotedEntity?.productSlug || ctx.quotedEntity?.slug
+    || rankedSlugs[0]
+    || (matchedProducts.size ? [...matchedProducts][0] : undefined);
+  const entityCard = (entitySlug
+      ? cardsAll.find((c) => c.type === "product" && c.slug === entitySlug)
+      : undefined)
     || (ctx.contextEntity ? cardsAll.find((c) => c.slug === ctx.contextEntity?.slug) : undefined);
-  const entity = matchedProducts.size
-    ? { slug: [...matchedProducts][0], name: entityCard?.name || ctx.contextEntity?.name || [...matchedProducts][0] }
+  const entity = entitySlug && matchedProducts.size
+    ? { slug: entitySlug, name: entityCard?.name || ctx.contextEntity?.name || entitySlug }
     : undefined;
   const oneTime = /\bone[- ]time\b|এককালীন|ekkalin/i.test(norm);
   const monthly = /\bmonthly\b|মাসিক|masik/i.test(norm) && !oneTime;
   const planFilter = (c: MirrorCard) => oneTime ? !isSubscription(c.planType)
     : monthly ? isSubscription(c.planType) : true;
-  const bySort = (a: MirrorCard, b: MirrorCard) => a.sortOrder - b.sortOrder;
+  const bySort = (a: MirrorCard, b: MirrorCard) => a.sortOrder - b.sortOrder || compareCardsStable(a, b);
   const packages = () => scored.filter((x) => x.c.type === "package" && inEntity(x.c) && planFilter(x.c)).map((x) => x.c);
   const offerPackages = () => {
     const pkgs = packages();
     const discounted = pkgs.filter((c) => c.comparePrice && c.price !== null && c.comparePrice > c.price);
     const rest = pkgs.filter((c) => !discounted.includes(c))
-      .sort((a, b) => (a.price ?? 1e12) - (b.price ?? 1e12));
+      .sort((a, b) => (a.price ?? 1e12) - (b.price ?? 1e12) || compareCardsStable(a, b));
     return [...discounted, ...rest];
   };
 
@@ -1448,10 +1555,10 @@ export async function mirrorAnswerFor(
   } else if (topic === "pricing" || topic === "feature" || topic === "demo") {
     cards = packages();
     if (!matchedProducts.size && topic === "pricing") {
-      if (oneTime || monthly) cards = [...cards].sort((a, b) => (a.price ?? 1e12) - (b.price ?? 1e12));
+      if (oneTime || monthly) cards = [...cards].sort((a, b) => (a.price ?? 1e12) - (b.price ?? 1e12) || compareCardsStable(a, b));
       else {
         const seen = new Set<string>(); const spread: MirrorCard[] = [];
-        for (const c of [...cards].sort((a, b) => (a.price ?? 1e12) - (b.price ?? 1e12))) {
+        for (const c of [...cards].sort((a, b) => (a.price ?? 1e12) - (b.price ?? 1e12) || compareCardsStable(a, b))) {
           const key = `${c.productSlug}|${c.planType}`;
           if (seen.has(key)) continue;
           seen.add(key); spread.push(c);
@@ -1476,8 +1583,11 @@ export async function mirrorAnswerFor(
     || (topic === "product" && matchedProducts.size > 0);
   cards = orderAdvisorCards(cards)
     .slice(0, packageAnswer ? 12 : settings.maxCards);
-  const cardSources = () => dedupeSources(cards.map((c) => ({
-    title: bn ? c.nameBn : c.name, url: c.ctaUrl, snippet: c.priceLabel })), 4);
+  // Sources reference exactly the cards/entity the answer shows —
+  // never a package title from another product riding on its link.
+  const cardSources = (list: MirrorCard[] = cards) => dedupeSources(list.map((c) => ({
+    title: bn ? c.nameBn : c.name, url: c.ctaUrl,
+    snippet: cardPrice(c, script) || undefined })), 4);
   const base = { topic, entity, snapshotServed: status.snapshotServed, lastSuccessAt: status.lastSuccessAt };
   const siteEntry = (kind: string) => entries.find((e) => e.metadata?.structured?.kind === kind);
   const guard = "This is a software/agency client, NOT a shop: never mention a shop catalogue, flash sale, coupon, cart, stock, delivery or checkout. Quote prices exactly from the data."
@@ -1563,6 +1673,7 @@ export async function mirrorAnswerFor(
         "প্রকাশিত প্যাকেজ তথ্য থেকে:",
         "Prokashito package tottho theke:");
       return { ...base, cards: [], facts, fallback: `${intro}\n${uniq.join("\n")}`,
+        deterministic: true,
         sources: dedupeSources([{ title: txt3(script, "Published package/FAQ information", "প্রকাশিত প্যাকেজ/FAQ তথ্য", "Prokashito package/FAQ tottho"), url: settings.siteBaseUrl }], 1),
         leadOffer: { interest: entity?.name, source: "domain_question" } };
     }
@@ -1581,6 +1692,7 @@ export async function mirrorAnswerFor(
     const intro = txt3(script, "Our categories:", "আমাদের ক্যাটাগরি:", "Amader category gulo holo:");
     const fallback = `${intro}\n${names.map((name) => `• ${name}`).join("\n")}`;
     return { ...base, cards: [], facts: `${guard}\nCategories:\n${names.join(", ")}`, fallback,
+      deterministic: true,
       sources: dedupeSources([{ title: txt3(script, "Categories (website)", "ক্যাটাগরি (ওয়েবসাইট)", "Category (website)"), url: settings.siteBaseUrl }], 1) };
   }
   if (["faq", "process", "contact", "about", "terms", "privacy", "refund"].includes(topic)) {
@@ -1616,11 +1728,11 @@ export async function mirrorAnswerFor(
       fallback += `\n\n${txt3(script, `Full text: ${pageUrl}`, `সম্পূর্ণ লেখা: ${pageUrl}`, `Puro lekha: ${pageUrl}`)}`;
     return { ...base, cards: topic === "about" ? cards.slice(0, 3) : [],
       facts, fallback,
-      deterministic: topic === "contact",
+      deterministic: true, // mirrored body verbatim — no AI rewrite fluctuation
       leadOffer: topic === "contact" ? { interest: entity?.name, source: "support" } : undefined,
       sources: dedupeSources([
         ...(entry ? [{ title: String(entry.title || topic), url: pageUrl }] : []),
-        ...(topic === "about" ? cardSources() : []),
+        ...(topic === "about" ? cardSources(cards.slice(0, 3)) : []),
       ], 4) };
   }
 
@@ -1643,8 +1755,19 @@ export async function mirrorAnswerFor(
   const payloadCards = packageAnswer
     ? (entityCard ? sanitiseCards([entityCard]).slice(0, 1) : [])
     : cards.slice(0, settings.maxCards);
-  return { ...base, cards: payloadCards, facts, fallback, sources: cardSources(),
-    deterministic: topic === "offers" || topic === "discount",
+  // Package answer sources: the entity product alone (its packages
+  // page), or one source per product in a cross-product list.
+  const finalSources = packageAnswer
+    ? (entityCard ? cardSources([entityCard])
+      : cardSources([...new Map(cards
+          .filter((c) => c.type === "package")
+          .map((c) => [c.productSlug || c.slug, c])).values()]))
+    : cardSources(payloadCards);
+  return { ...base, cards: payloadCards, facts, fallback, sources: finalSources,
+    // Deterministic grounded answer: the advisor fallback IS the
+    // reply. An AI rewrite fluctuated selection/order/prices/links
+    // between identical questions (৳১,১৫০০, wrong-product links).
+    deterministic: true,
     leadOffer: topic === "discount" || topic === "offers"
       ? { interest: entity?.name, source: topic === "discount" ? "custom_quote" : "offer_followup" }
       : undefined };

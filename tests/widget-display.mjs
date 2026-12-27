@@ -256,4 +256,36 @@ ok(src.includes("isPackageTextSummary(msg.cards, msg.text)")
   && src.includes("cb-pkgconclude") && src.includes("See packages")
   && src.includes("Find best pick"), "conclusion wiring in widget source");
 
+// reopen history: question above answer (equal ts / shuffled / legacy),
+// merge dedupes, streaming placeholder stays last, pair stamps monotonic
+const histMerged = w.mergeWidgetHistory(
+  [{ role: "assistant", text: "Hello!" }],
+  [{ role: "assistant", text: "500", id: "c2", ts: 1000 },
+   { role: "user", text: "price?", id: "c1", ts: 1000 },
+   { role: "user", text: "price?", id: "c1", ts: 1000 }]);
+ok(histMerged.map((m) => m.text).join("|") === "price?|500",
+  "history merge: equal-ts question above answer, id dupe collapsed, greeting dropped");
+const histLegacy = w.mergeWidgetHistory([], [
+  { role: "assistant", text: "legacy answer", ts: 500 },
+  { role: "user", text: "legacy question", ts: 500 }]);
+ok(histLegacy[0].role === "user", "legacy equal-ts no-id: question above answer");
+const histLive = w.mergeWidgetHistory(
+  w.appendWidgetMsgs([{ role: "assistant", text: "Hello!" }],
+    [{ role: "user", text: "price?" }, { role: "assistant", text: "" }], 9000),
+  [{ role: "user", text: "old?", id: "c1", ts: 1000 },
+   { role: "assistant", text: "old answer", id: "c2", ts: 1001 },
+   { role: "user", text: "price?", id: "c3", ts: 9500 }]);
+ok(histLive.map((m) => `${m.role}:${m.text}`).join("|")
+  === "user:old?|assistant:old answer|user:price?|assistant:",
+  "history merge: sent turn deduped once, streaming placeholder last");
+const pairStamped = w.appendWidgetMsgs(
+  [{ role: "user", text: "q1", ts: 100, seq: 5 }],
+  [{ role: "user", text: "q2" }, { role: "assistant", text: "a2" }], 50);
+ok(pairStamped[1].ts === 101 && pairStamped[1].seq === 6
+  && pairStamped[2].ts === 102 && pairStamped[2].seq === 7,
+  "append stamps monotonic past existing, question before answer");
+ok(src.includes("mergeWidgetHistory(prev, restored)")
+  && src.includes("appendWidgetMsgs(prev,"),
+  "history merge + stamped appends wired in widget");
+
 console.log(`widget-display: ${n} pass, 0 fail`);

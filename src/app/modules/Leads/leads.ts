@@ -34,10 +34,15 @@ export function parseLeadDetails(text: string): LeadDetails {
   const named = rest.match(/\bmy name (?:is|it|iz)\s+([A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*(?:\s+[A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*){0,3})/i)
     || rest.match(/(?:^|[.;\n])\s*(?:name|naam|নাম)\s*[:\-–]\s*([A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*(?:\s+[A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*){0,3})/i)
     || rest.match(/\b(?:amar naam|amar nam|my naam)\s+(?:holo\s+)?([A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*(?:\s+[A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*){0,3})/i)
-    || rest.match(/\b(?:i am|i'm|this is|call me)\s+([A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*(?:\s+[A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*){0,3})/i);
+    || rest.match(/\b(?:i am|i'm|this is|call me)\s+([A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*(?:\s+[A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*){0,3})/i)
+    || rest.match(/(?:আমার নাম|নাম হলো|আমি)\s+([A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*(?:\s+[A-Za-z\u0980-\u09FF][A-Za-z\u0980-\u09FF.'-]*){0,3})/);
   if (named) {
     const cand = named[1].replace(/\b(and|phone|mobile|number|email|whatsapp|contact|please)\b.*$/i, "").trim();
-    if (cand && !/^(interested|looking|here|from|the|a)$/i.test(cand)) out.name = cand;
+    // "আমি স্কুল ওএস কিনতে চাই" — the candidate is a buy sentence,
+    // not a name (see sentence guard below); never echo it as one.
+    const sentenceCand = /(?:^|\s)(চাই|কিনতে|কিনব|নিতে|অর্ডার|স্কুল|প্যাকেজ|দাম)(?=\s|$)/.test(cand)
+      || /\b(want|buy|order|purchase|take|price|package|product|school|elite|chatbot)\b/i.test(cand);
+    if (cand && !sentenceCand && !/^(interested|looking|here|from|the|a)$/i.test(cand)) out.name = cand;
     return out;
   }
   const name = rest
@@ -46,7 +51,15 @@ export function parseLeadDetails(text: string): LeadDetails {
     .replace(/\s+/g, " ")
     .trim();
   // A name is at least one word of letters; pure digits/punctuation don't count.
-  if (name && /[A-Za-z\u0980-\u09FF]/.test(name) && name.length <= 60) out.name = name;
+  // A SENTENCE is never a name: the live transcript "আমি স্কুল ওএস কিনতে
+  // চাই" was captured whole as the customer's name and echoed back
+  // ("ধন্যবাদ, আমি স্কুল ওএস কিনতে চাই।"). Unlabelled leftovers that
+  // carry pronouns / buy verbs / request words are the visitor's
+  // sentence, not their name — only a short plausible name stands.
+  const sentenceLike = /(?:^|\s)(আমি|আমাকে|আমার|আপনি|তুমি|চাই|কিনতে|কিনব|নিতে|অর্ডার|দিন|বলুন|জানতে|প্যাকেজ|দাম|স্কুল|পণ্য|সেবা)(?=\s|$)/.test(name)
+    || /\b(i|you|want|wanna|buy|order|purchase|take|get|need|please|price|package|product|school|elite|chatbot|webcraft|kinte|chai|lagbe|dam|koto)\b/i.test(name)
+    || name.split(/\s+/).filter(Boolean).length > 4;
+  if (name && !sentenceLike && /[A-Za-z\u0980-\u09FF]/.test(name) && name.length <= 60) out.name = name;
   return out;
 }
 /** The customer declining a lead ask — always respected, never argued with. */

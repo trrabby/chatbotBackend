@@ -121,8 +121,10 @@ export const aiLanguageHint = (lang: Lang, script?: ReplyScript) =>
  * instruction removed (`stripped`: what to actually route, e.g. "Write me testosterone booster details").
  */
 export interface LanguageDirective { lang: Lang; pure: boolean; question: boolean; stripped: string }
-const BN_NAME = "(?:bengali|bangla|bangali|bangla language|bengali language|বাংলা|বাংলায়|বাঙলা)";
-const EN_NAME = "(?:english|inglish|ইংরেজি|ইংরেজিতে|ইংলিশ|ইংলিশে)";
+// Typo variants are first-class: the live transcript "can you write in
+// bemgali" must be a language question, not a product/memory search.
+const BN_NAME = "(?:bengali language|bangla language|bengali|bemgali|bengaly|bengli|bangla|bangali|bamgla|বাংলা|বাংলায়|বাঙলা)";
+const EN_NAME = "(?:english language|english|inglish|englis|engilsh|ইংরেজি|ইংরেজিতে|ইংলিশ|ইংলিশে)";
 const FILLER_AFTER_STRIP = /\b(write|writing|speak|talk|reply|respond|answer|say|tell|type|chat|me|us|you|please|pls|can|could|would|do|does|will|in|into|using|with|language|also|now|just|then|from|on|to|the|a)\b|[?!.,।]/gi;
 export function extractLanguageDirective(raw: string): LanguageDirective | null {
   const msg = raw.trim(); const low = msg.toLowerCase();

@@ -15,7 +15,7 @@ import { ReturnsService } from "../Returns/returns.service";
 import { StockAlertsService } from "../StockAlerts/stockalerts.service";
 import { parseContact } from "../StockAlerts/stockalerts";
 import { isVerified, phoneVerificationAttemptedButUnavailable, phoneVerificationUnavailable } from "../Verification/verification";
-import { detectIntent, extractAmount, extractOrderNumber, extractProductFilters, isConversationalQuery, isHealthProblem, isPriceQuestion, looksLikeClarifyingQuestion, parseBuyTarget, parseProductInfo, plausibleProductQuery, stripSearchFiller, usefulnessProductQuery } from "./chat.intent";
+import { detectIntent, extractAmount, isIdentityMessage, extractOrderNumber, extractProductFilters, isConversationalQuery, isHealthProblem, isPriceQuestion, looksLikeClarifyingQuestion, parseBuyTarget, parseProductInfo, plausibleProductQuery, stripSearchFiller, usefulnessProductQuery } from "./chat.intent";
 import { LISTING_FETCH_LIMIT, clearListing, nextListingBatch, startListing } from "./listing";
 import { SessionMemoryService, renderMemory, SessionMemory } from "./session.memory";
 // V4 modules
@@ -315,17 +315,23 @@ async function suggestSearchTerms(query: string): Promise<string[]> {
       .filter(s => s.length >= 3 && s.length <= 60 && !/AI-ANSWER|happy to help|search term/i.test(s)).slice(0, 2);
   } catch { return []; }
 }
+/* Monotonic per-process turn clock: question and answer must never
+   share a createdAt (one createMany gave both the same timestamp, so
+   history ordering by createdAt alone could reverse a turn on reopen). */
+let lastTurnTs = 0;
 async function persist(sessionId: string | undefined, clientKey: string, visitorId: string | undefined, userMsg: string, reply: ChatReply, channel: string = "web", replyTo?: ReplyQuote) {
   try {
     const session = sessionId
       ? await prisma.chatSession.upsert({ where: { id: sessionId }, create: { id: sessionId, clientKey, visitorId, channel }, update: {} })
       : await prisma.chatSession.create({ data: { clientKey, visitorId, channel } });
+    const turnTs = Math.max(Date.now(), lastTurnTs + 2);
+    lastTurnTs = turnTs + 1;
     await prisma.chatMessage.createMany({ data: [
       // V5.2: the quote rides in the user row's metadata JSON (the column
       // already exists — no migration), so transcripts keep WHICH message
       // was replied to, not just the follow-up text.
-      { sessionId: session.id, role: "user", content: userMsg, ...(replyTo ? { metadata: { replyTo } as any } : {}) },
-      { sessionId: session.id, role: "assistant", content: reply.reply, intent: reply.intent,
+      { sessionId: session.id, role: "user", content: userMsg, createdAt: new Date(turnTs), ...(replyTo ? { metadata: { replyTo } as any } : {}) },
+      { sessionId: session.id, role: "assistant", content: reply.reply, intent: reply.intent, createdAt: new Date(turnTs + 1),
         ...(reply.answerLogId || reply.cards?.length ? { metadata: { answerLogId: reply.answerLogId || null, faqEntryId: reply.faqEntryId || null, answering: reply.answering || null, cards: reply.cards || [], mirror: reply.mirror || null } as any } : {}) } ] });
     return session.id;
   } catch { return sessionId || "ephemeral-session"; }
@@ -499,8 +505,12 @@ export const ChatService = {
       if (!d.name || d.phone || d.email) return false;
       if (hasLeadNameLabel(msg)) return true;
       // A clear request ("পণ্য দেখান", browse/search/offers…) is never a name.
-      if (!["unknown", "buy", "human"].includes(intent)) return false;
-      if (/পণ্য|সেবা|দেখান|দাম|প্যাকেজ|অফার|কী|কি|চাই|আছে/.test(d.name)) return false;
+      // A short Bengali name ("রহিম উদ্দিন") classifies as product_search
+      // (any Bengali words look product-like) — in a pending lead ask
+      // it is the name half, so product_search is allowed through the
+      // word/request guards below instead of clearing the ask.
+      if (!["unknown", "buy", "human", "product_search"].includes(intent)) return false;
+      if (/পণ্য|সেবা|দেখান|দাম|প্যাকেজ|অফার|কী|কি|চাই|আছে|স্কুল|এলিট|চ্যাটবট|ওয়েবক্রাফট/.test(d.name)) return false;
       // A bare yes/no/thanks is a continuation, never a person's name
       // ("yes" after a lead offer was captured as the name "yes").
       if (/^(yes|yeah|yep|sure|ok|okay|ji|ha|hmm|no|thanks|thank you|ঠিক আছে|হ্যাঁ|জি|না|ধন্যবাদ)[.!\s]*$/i.test(msg.trim())) return false;
@@ -591,11 +601,18 @@ export const ChatService = {
         handledByFlow = true; replyIntent = "lead_capture";
       } else if (intent === "buy" && !pendingAskNow) {
         const details = parseLeadDetails(input.message);
+        // The product NAMED in this message wins ("আমি স্কুল ওএস
+        // কিনতে চাই" → interest "স্কুল ওএস"), never a stale remembered
+        // entity and never the visitor's whole sentence echoed back.
         // School/apartment interest is their own topic (admission,
         // maintenance…), never a remembered product/package entity.
+        const namedInterest = parseBuyTarget(input.message)?.name || undefined;
         const interest = bizType === "school" || bizType === "apartment"
           ? fallbackTopic(bizType, input.message) || undefined
-          : mem.lastEntity?.name;
+          : namedInterest || mem.lastEntity?.name;
+        if (interest && bizType !== "school" && bizType !== "apartment"
+            && mem.lastEntity?.name?.toLowerCase() !== interest.toLowerCase())
+          mem.lastEntity = { name: interest, topic: "buy" };
         if (details.name) mem.customer = { ...mem.customer, name: details.name };
         if (details.phone || details.email) {
           const lead = await LeadsService.upsertLead(clientKey, {
@@ -618,10 +635,14 @@ export const ChatService = {
               "Totthogulo save korte parini — phone number ba email miliye abar chesta korun, othoba shudhu kotha chaliye jan.");
         } else {
           LeadsService.setPendingLeadAsk(sessionKey, { productInterest: interest, channel, source: "buy_intent" });
+          // Natural acknowledgement of the interest — improvised
+          // around the named product, never the visitor's sentence
+          // repeated back at them.
+          const knownName = details.name || mem.customer?.name;
           reply = txt3(script,
-            `${details.name ? `Thank you, ${details.name}. ` : "Great — "}To start${interest ? ` with ${interest}` : ""}, please share your phone number (or email) so ${partyEn} can contact you${bizType === "webcraft" ? " and confirm the package" : ""}.`,
-            `${details.name ? `ধন্যবাদ, ${details.name}। ` : "দারুণ — "}${interest ? `${interest} ` : ""}শুরু করতে আপনার ফোন নম্বর (অথবা ইমেইল) দিন, ${partyBn} যোগাযোগ করবে।`,
-            `${details.name ? `Dhonnobad, ${details.name}. ` : "Darun — "}${interest ? `${interest} ` : ""}shuru korte apnar phone number (othoba email) din, ${partyBanglish} jogajog korbe.`);
+            `${knownName ? `Thank you, ${knownName}. ` : "Great choice! "}${interest ? `To get you started with ${interest}, ` : "To get you started, "}please share ${knownName ? "your phone number (or email)" : "your name and phone number (or email)"} so ${partyEn} can contact you${bizType === "webcraft" ? " and confirm the package and next steps" : ""}.`,
+            `${knownName ? `ধন্যবাদ, ${knownName}। ` : "দারুণ সিদ্ধান্ত! "}${interest ? `${interest} নিয়ে এগিয়ে যেতে ` : "এগিয়ে যেতে "}আপনার ${knownName ? "ফোন নম্বর (অথবা ইমেইল)" : "নাম ও ফোন নম্বর (অথবা ইমেইল)"} দিন — ${partyBn} যোগাযোগ করে ${bizType === "webcraft" ? "প্যাকেজ ও পরের ধাপ নিশ্চিত করবে" : "বিস্তারিত জানাবে"}।`,
+            `${knownName ? `Dhonnobad, ${knownName}. ` : "Darun siddhanto! "}${interest ? `${interest} niye egiye jete ` : "Egiye jete "}apnar ${knownName ? "phone number (othoba email)" : "naam o phone number (othoba email)"} din — ${partyBanglish} jogajog kore ${bizType === "webcraft" ? "package o porer dhap nishchit korbe" : "bistarito janabe"}.`);
         }
         handledByFlow = true; replyIntent = "lead_capture";
       }
@@ -630,7 +651,7 @@ export const ChatService = {
     // pricing/entity/domain/contact topics, incl. chip browse/offers.
     const mirrorActionOk = !input.action?.type
       || ["browse", "offers", "about", "support", "menu"].includes(input.action.type);
-    if (!handledByFlow && !dir?.pure && mirrorActionOk
+    if (!handledByFlow && !dir?.pure && !isIdentityMessage(input.message) && mirrorActionOk
         && !GiftService.hasFlow(sessionKey) && !ReturnsService.hasFlow(sessionKey)
         && !pendingBuy.has(sessionKey) && !pendingNumberAsk.has(sessionKey)
         && !LeadsService.getPendingLeadAsk(sessionKey)) {
@@ -1022,24 +1043,30 @@ export const ChatService = {
     }
     if (handledByFlow) { /* return flow answered above */ }
     else if (intent === "language") {
-      // V5.3: "Write me in Bengali" / "Do you write in Bengali?" — switch (standing preference, already applied to `lang`),
-      // and re-state the previous answer in that language so the customer gets what they asked for right away.
+      // "Write me in Bengali" / "can you write in bemgali" — a
+      // question about LANGUAGE: answer that, deterministically, in
+      // the requested script, and switch (standing preference,
+      // already applied). Never re-dump/rewrite the previous product
+      // answer — that read as a product list answering a language
+      // question, with AI-fluctuated prices.
       const bn = lang === "bn";
-      const confirm = dir?.question
-        ? txt(lang, `Yes — I can reply in ${bn ? "Bengali" : "English"}, and I'll keep doing so. What would you like to know?`, "জি, হ্যাঁ — আমি বাংলায় উত্তর দিতে পারি, এখন থেকে বাংলাতেই উত্তর দেব। আপনি কী জানতে চান?")
-        : txt(lang, `Sure — I'll reply in ${bn ? "Bengali" : "English"} from now on. What would you like to know?`, "অবশ্যই! এখন থেকে আমি বাংলায় উত্তর দেব। আপনি কী জানতে চান?");
-      const lastAnswer = [...mem.history].reverse().find(h => h.role === "assistant")?.content;
-      const rewritten = lastAnswer && lastAnswer.length > 25
-        ? await aiConverse(lang, input.message, `The customer asked you to answer in ${bn ? "Bangla (Bengali)" : "English"}. Re-write YOUR PREVIOUS ANSWER below in ${bn ? "Bangla" : "English"}. Keep every product name, price, number and fact exactly as it is and add nothing new. End with one short line saying you will keep answering in ${bn ? "Bangla" : "English"}.\n\nYOUR PREVIOUS ANSWER:\n${lastAnswer.slice(0, 1500)}`, aiCtx)
-        : null;
-      reply = rewritten || confirm;
+      reply = dir?.question
+        ? txt3(script,
+            `Yes — I can reply in ${bn ? "Bengali" : "English"}, and I'll keep doing so. What would you like to know?`,
+            "জি, হ্যাঁ — আমি বাংলায় উত্তর দিতে পারি, এখন থেকে বাংলাতেই উত্তর দেব। আপনি কী জানতে চান?",
+            "Ji, ha — ami Banglay uttor dite pari, ekhon theke Banglatei uttor debo. Apni ki jante chan?")
+        : txt3(script,
+            `Sure — I'll reply in ${bn ? "Bengali" : "English"} from now on. What would you like to know?`,
+            "অবশ্যই! এখন থেকে আমি বাংলায় উত্তর দেব। আপনি কী জানতে চান?",
+            "Obosshoi! Ekhon theke ami Banglay uttor debo. Apni ki jante chan?");
+      products = []; cards = []; sources = [];
     }
     else if (intent === "smalltalk") {
       // V4.8: thanks / goodbye / praise — one warm line. V4.7 sent "ok thank you" to product search
       // ("we don't carry ok thank you" + a lead pitch) and answered "thanks" with the capabilities blurb.
       const bye = /\b(bye|goodbye|good ?bye|see you|see ya|good night|take care)\b|বাই|হাফেজ/i.test(input.message);
-      const ai = await aiConverse(lang, input.message, "The customer is only being courteous (thanks / goodbye / praise). Reply in ONE short, warm sentence. Do NOT list products, features or capabilities; at most ask if there is anything else you can help with.", aiCtx);
-      reply = ai || (bye
+      // Deterministic courtesy line — no AI fluctuation, no dump.
+      reply = (bye
         ? txt(lang, "Goodbye! Come back any time — we're always happy to help.", "ধন্যবাদ! যে কোনো সময় আবার আসবেন — সাহায্য করতে পেরে খুশি হব।")
         : txt(lang, "You're welcome! Is there anything else I can help you with?", "আপনাকে স্বাগতম! আর কিছুতে সাহায্য করতে পারি?"));
     }
@@ -1053,10 +1080,16 @@ export const ChatService = {
       const greetFallback = nonShop
         ? greetingReply(bizType, script)
         : txt(lang, "Hello! What are you looking for today?", "হ্যালো! আজ কী খুঁজছেন?");
-      const res = await pipelineAnswer({ extraFacts: facts, fallbackReply: greetFallback });
-      if (!res || res.kind === "none") reply = await aiCompose(lang, input.message, facts, greetFallback, aiCtx);
-      // Concise greeting: a long AI capability dump becomes the short line.
-      if (reply.trim().length > 220) reply = greetFallback;
+      if (nonShop) {
+        // Deterministic identity greeting: the pipeline/AI turned
+        // greetings into fluctuating capability/product dumps.
+        reply = greetFallback; products = []; cards = []; sources = [];
+      } else {
+        const res = await pipelineAnswer({ extraFacts: facts, fallbackReply: greetFallback });
+        if (!res || res.kind === "none") reply = await aiCompose(lang, input.message, facts, greetFallback, aiCtx);
+        // Concise greeting: a long AI capability dump becomes the short line.
+        if (reply.trim().length > 220) reply = greetFallback;
+      }
       if (nonShop && (/(catalogue|flash sale|coupon|cart|stock|delivery|track)/i.test(reply)
         || isCrossBusinessLeak(bizType, reply))) reply = greetFallback;
     }
@@ -1445,17 +1478,22 @@ export const ChatService = {
         : txt(lang,
           "I'm this shop's virtual assistant — a chatbot here to make shopping easier. I can show you products and categories, check prices and stock, quote shipping costs, track a parcel or your order, help with returns and exchanges, check coupon codes and offers, and explain what a product is good for. Just tell me what you need!",
           "আমি এই শপের ভার্চুয়াল অ্যাসিস্ট্যান্ট — কেনাকাটা সহজ করতে এখানে আছি। আমি পণ্য ও ক্যাটাগরি দেখাতে, দাম ও স্টক জানাতে, শিপিং খরচ বলতে, পার্সেল বা অর্ডার ট্র্যাক করতে, রিটার্ন ও এক্সচেঞ্জে সাহায্য করতে, কুপন ও অফার যাচাই করতে এবং পণ্য কী কাজে লাগে তা বোঝাতে পারি। আপনার যা দরকার শুধু বলুন!");
-      const facts = nonShop ? identityFacts(bizType) : (await shopFactsForAi()).facts;
-      const res = await pipelineAnswer({
-        extraFacts: `${facts}\nAssistant identity and capabilities: ${aboutFallback}`,
-        fallbackReply: aboutFallback,
-      });
-      if (!res || res.kind === "none" || res.kind === "clarify"
-          || (nonShop && isCrossBusinessLeak(bizType, reply))) {
-        const ai = nonShop ? null : await aiConverse(lang, input.message, facts, aiCtx);
-        reply = ai || aboutFallback;
-        if (nonShop) { products = []; cards = []; }
-      } else if (res.matched.some((m) => m.kind === "memory")) intent = "knowledge" as typeof intent;
+      if (isIdentityMessage(input.message) || nonShop) {
+        // Identity (and non-shop about generally): deterministic
+        // identity/help line only. The pipeline matched product
+        // memory on "tell about yourself" and dumped products.
+        reply = aboutFallback; products = []; cards = []; sources = [];
+      } else {
+        const facts = (await shopFactsForAi()).facts;
+        const res = await pipelineAnswer({
+          extraFacts: `${facts}\nAssistant identity and capabilities: ${aboutFallback}`,
+          fallbackReply: aboutFallback,
+        });
+        if (!res || res.kind === "none" || res.kind === "clarify") {
+          const ai = await aiConverse(lang, input.message, facts, aiCtx);
+          reply = ai || aboutFallback;
+        } else if (res.matched.some((m) => m.kind === "memory")) intent = "knowledge" as typeof intent;
+      }
       if (nonShop && leadCaptureEnabled && !mem.pendingLeadOffer)
         mem.pendingLeadOffer = { source: "help" };
     }

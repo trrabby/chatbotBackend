@@ -49,6 +49,29 @@ export function extractOrderNumber(msg: string): string | undefined {
  */
 const GREETING_PREFIX = /^(?:good (?:morning|afternoon|evening)|hello|hiii*|hi|hey+|salam|assalamu ?alaikum|assalamualaikum|as-?salamu ?alaykum|আসসালামু আলাইকুম|আসসালামু|আস্সালামু আলাইকুম|হ্যালো|হ্যলো|হাই|নমস্কার)(?![\p{L}\p{N}-])/iu;
 const GREETING_REST_IS_CHITCHAT = /^(?:there|team|sir|madam|maam|bhai|apu|everyone|all|how are you|how r u|kemon acho|কেমন আছেন|কেমন আছো|are you there|anyone there)?[\s,.!?।]*$/iu;
+/**
+ * Identity intent — the visitor asks about the ASSISTANT itself
+ * ("tell about yourself", "who are you", "তোমার সম্পর্কে বলো",
+ * "tomar somporke bolo"). This is answered with the identity line
+ * only, deterministically: it must never reach the mirror/product
+ * pipeline, where core-word matching turned it into a product dump.
+ * Deliberately NOT matched: "tell me about your shop/company/
+ * product" (about the business — mirror/about owns those).
+ */
+export function isIdentityMessage(raw: string): boolean {
+  const t = String(raw || "").trim().toLowerCase().replace(/[?!.।]+$/g, "").trim();
+  if (!t) return false;
+  if (/^(?:please\s+)?(?:tell|say|talk|speak)\s+(?:me\s+|us\s+)?(?:something\s+|more\s+|a little\s+)?about\s+(?:yourself|you)$/.test(t)) return true;
+  if (/^(?:introduce yourself|about yourself|about you|who are you|what are you|who is this|what is your name|what'?s your name|your name)$/.test(t)) return true;
+  if (/^are you (?:a |an )?(?:chat ?bot|bot|robot|ai|human|real|person)$/.test(t)) return true;
+  if (/^(?:tumi|apni) ke$/.test(t)) return true;
+  if (/^(?:tomar|apnar|nijer) somporke (?:bolo|bolen|bolun|janau|janao)$/.test(t)) return true;
+  if (/^(?:nijer|tomar|apnar) porichoy (?:dao|din|den)$/.test(t)) return true;
+  if (/^(?:তুমি|আপনি) কে$/.test(t)) return true;
+  if (/^(?:তোমার|আপনার|নিজের) সম্পর্কে (?:বলো|বলুন|বলেন|জানাও|জানান)$/.test(t)) return true;
+  if (/^(?:নিজের|তোমার|আপনার) পরিচয় (?:দাও|দিন)$/.test(t)) return true;
+  return false;
+}
 export function detectIntent(raw: string): IntentResult {
   const msg = raw.trim(); const low = msg.toLowerCase();
   const gm = msg.match(GREETING_PREFIX);
@@ -58,6 +81,9 @@ export function detectIntent(raw: string): IntentResult {
     if (rest.length > 2) { const r = detectIntent(rest); return { ...r, query: msg }; }
   }
   if (isSmalltalkMessage(low)) return { intent: "smalltalk", query: msg };
+  // Identity before everything else: "tell about yourself" is about
+  // the assistant, never a product/company lookup.
+  if (isIdentityMessage(msg)) return { intent: "about", query: msg };
   // V5.2: "see more" — checked EARLY: the recommend rule's regex contains
   // "আরো" and the search catch-all would happily search for "see more"
   // as a product name. The service serves the next page of the current
@@ -102,7 +128,9 @@ export function detectIntent(raw: string): IntentResult {
   if (/gift|উপহার/.test(low)) return { intent: "gift", query: msg };
   if (/\breviews?\b|\bratings?\b|রিভিউ|রেটিং|(customers|buyers) (say|think|opinion)|how is the quality|quality of|কেমন হবে/.test(low)) return { intent: "reviews", query: msg };
   if (/^(menu|মেনু|options|start|get started|help|help me|সাহায্য|সাহায্য করুন)$/.test(bare.replace(/[?!.।]+$/g, "").trim())) return { intent: "menu", query: msg };
-  if (/^(what|how) can you (do|help( me)?( with)?)|^how can you help|^what do you do|কীভাবে সাহায্য করতে পারেন|কি সাহায্য করতে পারেন/.test(low.trim())) return { intent: "menu", query: msg };
+  // Capability questions are about the assistant (identity/help),
+  // not the tap-menu — smoke V4.5 expects "about" here.
+  if (/^(what|how) can you (do|help( me)?( with)?)|^how can you help|^what do you do|কীভাবে সাহায্য করতে পারেন|কি সাহায্য করতে পারেন/.test(low.trim())) return { intent: "about", query: msg };
   if (/reorder|re-order|order (it |this |that )?again|buy (it |this |that )?again|আবার অর্ডার/.test(low)) return { intent: "reorder", query: msg };
   if (/back in stock|notify me|let me know when|stock alert|স্টকে এলে|জানিয়ে দি/.test(low)) return { intent: "stock_alert", query: msg };
   if (/return|refund|exchange|ফেরত|রিটার্ন/.test(low)) return { intent: "return_policy", query: msg };
@@ -259,7 +287,7 @@ export function parseProductInfo(msg: string): ProductInfoTarget | null {
  * names nothing yet). "buy it again" is NOT buy — it is reorder, and is
  * excluded here.
  */
-const BUY_FILLER = /^(i|want|wanna|would|like|'d|to|buy|order|purchase|get|take|this|that|it|one|the|a|an|please|me|for|kinte|nite|kinbo|nibo|chai|chay|my|name|is|কিনতে|কিনবো?|অর্ডার|করতে|চাই|নিতে)$/i;
+const BUY_FILLER = /^(i|want|wanna|would|like|'d|to|buy|order|purchase|get|take|this|that|it|one|the|a|an|please|me|for|kinte|nite|kinbo|nibo|chai|chay|my|name|is|ami|amar|amake|কিনতে|কিনবো?|অর্ডার|করতে|চাই|নিতে|আমি|আমাকে|আমার|আমরা|দিন|দাও)$/i;
 export function parseBuyTarget(msg: string): { name: string | null; contextRef: boolean } | null {
   const low = msg.toLowerCase().trim().replace(/[?!.।]+$/g, "");
   if (/\bagain\b/.test(low)) return null; // "buy it again" → reorder
@@ -554,5 +582,5 @@ export function isSeeMoreMessage(low: string): boolean {
 
 /** V5.3: words that mean the "product query" is really a sentence TO the assistant (write / speak / translate /
  *  language names / "you" / "your"), never a product name — such a message is a conversation, not a catalogue search. */
-const CONVERSATIONAL_TERM = /\b(write|writing|speak|talk|translate|translation|language|languages|bengali|bangla|english|reply|respond|answer|understand|yourself|you|your|youre|thanks|hello)\b/i;
+const CONVERSATIONAL_TERM = /\b(write|writing|speak|talk|translate|translation|language|languages|bengali|bemgali|bengaly|bangla|bangali|english|inglish|reply|respond|answer|understand|yourself|you|your|youre|thanks|hello)\b/i;
 export const isConversationalQuery = (terms: string): boolean => CONVERSATIONAL_TERM.test(terms);

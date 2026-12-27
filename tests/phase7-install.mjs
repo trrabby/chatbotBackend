@@ -122,6 +122,20 @@ let hist = await chatHistory("ck_1", "sess1");
 eq(hist.messages.length, 2, "history returns own session messages");
 eq(hist.messages[0].content, "price?", "history chronological");
 eq(hist.messages[1].cards[0].name, "Chatbot Starter", "history keeps cards");
+/* Legacy turn: question+answer share one createdAt (single createMany)
+   and the DB tie order returns the answer first — history must still
+   put the question above the answer and drop the duplicate row. */
+prisma.chatMessage = { findMany: async () => [
+  { id: "cm2", role: "assistant", content: "answer", createdAt: new Date("2026-12-26T00:00:00Z"), metadata: null },
+  { id: "cm1", role: "user", content: "question", createdAt: new Date("2026-12-26T00:00:00Z"), metadata: null },
+  { id: "cm1", role: "user", content: "question", createdAt: new Date("2026-12-26T00:00:00Z"), metadata: null },
+] };
+hist = await chatHistory("ck_1", "sess1");
+eq(hist.messages.map((m) => m.content).join("|"), "question|answer",
+  "history equal-timestamp turn: question above answer, no duplicates");
+eq(hist.messages[0].id, "cm1", "history exposes row id for client dedupe/sort");
+ok(read("src/app/modules/Chat/chat.service.ts").includes("turnTs + 1"),
+  "persist stamps answer after question (distinct createdAt)");
 hist = await chatHistory("ck_other", "sess1");
 eq(hist.messages.length, 0, "foreign client history is empty (no leak)");
 hist = await chatHistory("ck_1", "nope");

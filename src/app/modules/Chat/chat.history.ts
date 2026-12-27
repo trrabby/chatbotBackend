@@ -16,6 +16,7 @@ import { prisma } from "../../../shared/prisma";
 import { orderAdvisorCards, type MirrorCard } from "../Mirror/mirror.service";
 
 export interface HistoryMessage {
+  id: string | null;
   role: "user" | "assistant";
   content: string;
   createdAt: string | null;
@@ -31,9 +32,37 @@ export async function chatHistory(clientKey: string, sessionId: string, limit = 
     const session: any = await (prisma as any).chatSession.findUnique({ where: { id: sid } });
     if (!session || session.clientKey !== clientKey) return { sessionId: sid, messages: [] };
     const rows: any[] = await (prisma as any).chatMessage.findMany({
-      where: { sessionId: sid }, orderBy: { createdAt: "desc" }, take,
+      where: { sessionId: sid },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }], take,
     });
-    const messages = rows.reverse()
+    /* Stable chronological order: a turn's question+answer were once
+       written in ONE createMany, so legacy rows share a createdAt and
+       ordering by it alone (then reversing) could put the answer above
+       the question. Sort by (createdAt, id) — cuid ids grow with
+       insertion — with question-before-answer only as the last tiebreak
+       when no id exists; dedupe by id so a row never shows twice. */
+    const seenIds = new Set<string>();
+    const ordered = rows
+      .map((r, i) => ({ r, i }))
+      .sort((a, b) => {
+        const ta = a.r?.createdAt ? +new Date(a.r.createdAt) : NaN;
+        const tb = b.r?.createdAt ? +new Date(b.r.createdAt) : NaN;
+        if (Number.isFinite(ta) && Number.isFinite(tb) && ta !== tb) return ta - tb;
+        const ia = typeof a.r?.id === "string" ? a.r.id : "";
+        const ib = typeof b.r?.id === "string" ? b.r.id : "";
+        if (ia && ib && ia !== ib) return ia < ib ? -1 : 1;
+        if (!ia && !ib && a.r?.role !== b.r?.role)
+          return a.r?.role === "user" ? -1 : 1;
+        return a.i - b.i;
+      })
+      .map(({ r }) => r)
+      .filter((r) => {
+        const id = typeof r?.id === "string" && r.id ? r.id : null;
+        if (!id) return true;
+        if (seenIds.has(id)) return false;
+        seenIds.add(id); return true;
+      });
+    const messages = ordered
       .filter((r) => r && (r.role === "user" || r.role === "assistant") && typeof r.content === "string")
       .map((r) => {
         const meta = (r.metadata && typeof r.metadata === "object") ? r.metadata : {};
@@ -44,6 +73,7 @@ export async function chatHistory(clientKey: string, sessionId: string, limit = 
                 ? { entity: meta.replyTo.entity } : {}) }
           : null;
         return {
+          id: typeof r.id === "string" && r.id ? r.id : null,
           role: r.role as "user" | "assistant",
           content: String(r.content).slice(0, 8000),
           createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : null,

@@ -26,7 +26,10 @@ const noteAiError = (provider: string, model: string, status: number, message: s
   Object.assign(lastAiError, { at: new Date().toISOString(), provider, model, status, message: message.slice(0, 300) });
   console.error(`[ai] ${provider}/${model} failed (HTTP ${status || "network"}): ${message.slice(0, 300)}`);
 };
-/** Models that accept ONLY the default temperature (gpt-5*, o-series): sending temperature=0.3 is a 400 → silent fallback. */
+/** Models that accept ONLY the default temperature (gpt-5*, o-series): sending a temperature is a 400 → silent fallback.
+ *  Everywhere else temperature is 0: identical questions must not
+ *  fluctuate between answers (grounded replies are deterministic
+ *  templates; this keeps composed replies stable too). */
 const rejectsTemperature = (model: string) => /^(gpt-5|o1|o3|o4)/i.test(model.trim());
 /** Merge consecutive same-role turns and make sure the first non-system turn is the user's — Anthropic/Gemini require it. */
 export function normaliseTurns(messages: AiMessage[]): { system: string; turns: { role: "user" | "assistant"; content: string }[] } {
@@ -50,7 +53,7 @@ export async function aiChat(messages: AiMessage[]): Promise<string | null> {
       const { system, turns } = normaliseTurns(messages);
       const r = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: AbortSignal.timeout(aiTimeoutMs()),
         headers: { "content-type": "application/json", "x-api-key": aiConfig.apiKey, "anthropic-version": "2023-06-01" },
-        body: JSON.stringify({ model, max_tokens: 700, system, messages: turns }) });
+        body: JSON.stringify({ model, max_tokens: 700, temperature: 0, system, messages: turns }) });
       if (!r.ok) { noteAiError(provider, model, r.status, await r.text().catch(() => "")); return null; }
       const j: any = await r.json();
       return j?.content?.find((c: any) => c?.type === "text")?.text ?? j?.content?.[0]?.text ?? null;
@@ -60,14 +63,14 @@ export async function aiChat(messages: AiMessage[]): Promise<string | null> {
       const { system, turns } = normaliseTurns(messages);
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
         { method: "POST", signal: AbortSignal.timeout(aiTimeoutMs()), headers: { "content-type": "application/json", "x-goog-api-key": aiConfig.apiKey },
-          body: JSON.stringify({ ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}), contents: turns.map(t => ({ role: t.role === "assistant" ? "model" : "user", parts: [{ text: t.content }] })) }) });
+          body: JSON.stringify({ ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}), generationConfig: { temperature: 0 }, contents: turns.map(t => ({ role: t.role === "assistant" ? "model" : "user", parts: [{ text: t.content }] })) }) });
       if (!r.ok) { noteAiError(provider, model, r.status, await r.text().catch(() => "")); return null; }
       const j: any = await r.json();
       return j?.candidates?.[0]?.content?.parts?.map((x: any) => x?.text || "").join("") || null;
     }
     const call = (withTemp: boolean) => fetch(`${aiConfig.baseUrl}/chat/completions`, { method: "POST", signal: AbortSignal.timeout(aiTimeoutMs()),
       headers: { "content-type": "application/json", authorization: `Bearer ${aiConfig.apiKey}` },
-      body: JSON.stringify({ model, messages, ...(withTemp ? { temperature: 0.3 } : {}) }) });
+      body: JSON.stringify({ model, messages, ...(withTemp ? { temperature: 0 } : {}) }) });
     let r = await call(!rejectsTemperature(model));
     if (r.status === 400) { const body = await r.clone().text().catch(() => ""); if (/temperature/i.test(body)) r = await call(false); }
     if (!r.ok) { noteAiError(provider, model, r.status, await r.text().catch(() => "")); return null; }
@@ -137,7 +140,7 @@ export async function aiVisionDescribe(imageBase64: string, mime = "image/jpeg")
     }
     const r = await fetch(`${aiConfig.baseUrl}/chat/completions`, { method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${aiConfig.apiKey}` },
-      body: JSON.stringify({ model: visionModel, temperature: 0.2, messages: [
+      body: JSON.stringify({ model: visionModel, temperature: 0, messages: [
         { role: "user", content: [
           { type: "text", text: VISION_PROMPT },
           { type: "image_url", image_url: { url: `data:${mime};base64,${imageBase64}` } },
@@ -188,7 +191,7 @@ export async function testAiConnection(): Promise<AiTestResult> {
     }
     const r = await fetch(`${aiConfig.baseUrl}/chat/completions`, { method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${aiConfig.apiKey}` },
-      body: JSON.stringify({ model: aiConfig.model, messages: [{ role: "user", content: prompt }], temperature: 0.3 }) });
+      body: JSON.stringify({ model: aiConfig.model, messages: [{ role: "user", content: prompt }], temperature: 0 }) });
     if (!r.ok) return fail(r);
     const j: any = await r.json();
     const text = String(j?.choices?.[0]?.message?.content || "").trim();

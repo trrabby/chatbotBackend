@@ -62,7 +62,8 @@
     "test:preset-audit": "node tests/preset-audit-bot.mjs",
     "test:advisor-transcript": "node tests/advisor-transcript.mjs",
     "test:school-memory": "node tests/school-memory-fallback.mjs",
-    "test:school-website-memory": "node tests/school-website-memory-discovery.mjs"
+    "test:school-website-memory": "node tests/school-website-memory-discovery.mjs",
+    "test:transcript-consistency": "node tests/transcript-consistency.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",
