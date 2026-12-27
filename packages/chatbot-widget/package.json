@@ -1,6 +1,6 @@
 {
   "name": "@webcraft/chatbot-widget",
-  "version": "6.5.0",
+  "version": "6.6.0",
   "description": "React/Next.js component that loads the WebCraft chatbot widget from the chatbot service \u2014 always the deployed version, never a stale copy.",
   "type": "module",
   "main": "dist/index.js",

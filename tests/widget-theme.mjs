@@ -155,7 +155,7 @@ ok(widget.includes("data-chatbot-theme-primary") && widget.includes("cb-footer")
 ok(widget.includes("linear-gradient(135deg, ${effColor}, ${effAccent})"), "header primary->accent gradient");
 const bundle = fs.readFileSync(new URL("../public/embed/widget.js", import.meta.url), "utf8");
 ok(bundle.includes("cb-accent") && bundle.includes("data-chatbot-theme-primary"), "bundle carries theme vars");
-eq(fs.readFileSync(new URL("../public/embed/widget.version", import.meta.url), "utf8").trim(), "6.5.0", "widget version 6.5.0");
+eq(fs.readFileSync(new URL("../public/embed/widget.version", import.meta.url), "utf8").trim(), "6.6.0", "widget version 6.6.0");
 
 server.close(); site.close();
 console.log(`widget-theme: ${n} assertions pass`);

@@ -13,6 +13,7 @@
  * Read-only: no usage counted, nothing written.
  */
 import { prisma } from "../../../shared/prisma";
+import { orderAdvisorCards, type MirrorCard } from "../Mirror/mirror.service";
 
 export interface HistoryMessage {
   role: "user" | "assistant";
@@ -46,7 +47,18 @@ export async function chatHistory(clientKey: string, sessionId: string, limit = 
           role: r.role as "user" | "assistant",
           content: String(r.content).slice(0, 8000),
           createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : null,
-          cards: Array.isArray(meta.cards) ? meta.cards.slice(0, 12) : [],
+          // Stored cards re-cleaned on read (prefixes/trial/future labels,
+          // dedupe) even from an old snapshot. A stored packages answer
+          // (package cards present) restores as text summary + at most
+          // one product card — package cards never come back.
+          cards: Array.isArray(meta.cards)
+            ? (() => {
+                const cleaned = orderAdvisorCards(meta.cards as MirrorCard[]);
+                return cleaned.some((c) => c.type === "package")
+                  ? cleaned.filter((c) => c.type === "product").slice(0, 1)
+                  : cleaned.slice(0, 12);
+              })()
+            : [],
           quote,
         };
       });

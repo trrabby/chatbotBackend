@@ -277,21 +277,24 @@ ok(r.j.data.created === 0 && r.j.data.updated === 0 && r.j.data.unchanged >= 10,
 /* card answer EN + BN */
 r = await chat("What is the chatbot pricing?", "en");
 let cards = r.j.data.cards || [];
-ok(cards.length >= 1 && cards[0].type === "package" && cards.some((c) => c.price === 500),
-  "EN pricing cards: " + JSON.stringify(cards).slice(0, 300));
-ok(/500/.test(r.j.data.reply) && cards[0].ctaUrl.includes("/packages/"), "EN reply quotes synced price + link");
+ok(cards.length <= 1 && cards.every((c) => c.type !== "package"),
+  "EN pricing: text summary, no package cards: " + JSON.stringify(cards).slice(0, 300));
+ok(/500/.test(r.j.data.reply) && /See packages: \S+\/packages\//.test(r.j.data.reply),
+  "EN reply quotes synced price + see-packages link:\n" + r.j.data.reply);
 ok(r.j.data.mirror?.topic === "pricing" && r.j.data.mirror.snapshotServed === false, "mirror meta internal");
 r = await chat("চ্যাটবটের মূল্য কত?", "bn");
 cards = r.j.data.cards || [];
-ok(cards.length >= 1 && cards.some((c) => c.nameBn === "চ্যাটবট স্টার্টার" && c.price === 500),
-  "BN pricing cards with Bn names: " + JSON.stringify(cards).slice(0, 300));
+ok(cards.length <= 1 && cards.every((c) => c.type !== "package") && /চ্যাটবট স্টার্টার/.test(r.j.data.reply),
+  "BN pricing summary with Bn names, no package cards:\n" + r.j.data.reply);
 ok(/৫০০|500/.test(r.j.data.reply), "BN reply quotes price: " + r.j.data.reply.slice(0, 200));
 r = await chat("What products do you offer?", "en");
 ok((r.j.data.cards || []).every((c) => c.type === "product") && r.j.data.cards.length === 3,
   "product cards: " + JSON.stringify(r.j.data.cards?.map((c) => c.slug)));
 r = await chat("School software pricing?", "en");
-ok((r.j.data.cards || []).some((c) => c.productSlug === "school-management" && c.price === 700),
-  "school package card");
+ok((r.j.data.cards || []).length <= 1
+  && (r.j.data.cards || []).every((c) => c.type !== "package")
+  && /700/.test(r.j.data.reply),
+  "school pricing text summary, no package card:\n" + r.j.data.reply);
 
 /* FAQ / process / contact from site-settings snapshot */
 r = await chat("How long does a project take? FAQ", "en");

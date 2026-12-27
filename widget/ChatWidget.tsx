@@ -70,6 +70,8 @@ export interface MirrorCard {
   features?: string[]; featuresBn?: string[];
   ctaUrl?: string; ctaLabel?: string; ctaLabelBn?: string;
   demoUrl?: string | null; highlighted?: boolean;
+  /** Explicit trial in the card data — sole licence to show a trial claim. */
+  trial?: boolean;
 }
 const safeCardUrl = (v: unknown): string => {
   const t = typeof v === "string" ? v.trim() : "";
@@ -97,16 +99,241 @@ export const sameDisplayText = (a: unknown, b: unknown): boolean => {
   const sx = strip(x), sy = strip(y);
   return !!sx && sx === sy;
 };
+/* 27 Dec display guards, mirrored from frontend lib/mirror-logic.ts:
+   title never repeats itself, feature prefixes cleaned, trial claims
+   only with an explicit trial field, card order/limit follows the
+   reply text, greeting concise + single-language. */
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const cleanCardTitle = (v: unknown): string => {
+  let s = String(v ?? "").replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  const paren = s.match(/^(.*?)\s*\(([^()]*)\)\s*$/);
+  if (paren && sameDisplayText(paren[1], paren[2])) s = paren[1].trim();
+  const segments = s.split(/\s*(?:—|–|\||•|·)\s*|\s+-\s+|\s*:\s+/).filter(Boolean);
+  if (segments.length > 1) {
+    const kept: string[] = [];
+    for (const seg of segments)
+      if (!kept.some((k) => sameDisplayText(k, seg))) kept.push(seg.trim());
+    if (kept.length < segments.length) s = kept.join(" — ");
+  }
+  const words = s.split(" ");
+  const norm = normalizeDisplayText(s).split(" ").filter(Boolean);
+  if (norm.length >= 2 && words.length === norm.length) {
+    for (let k = Math.floor(norm.length / 2); k >= 1; k--) {
+      const head = norm.slice(0, k).join(" ");
+      const rest = norm.slice(k);
+      if (rest.slice(0, k).join(" ") === head
+        && (rest.length === k || rest.slice(k).every((w) => GENERIC_CARD_WORDS.has(w))))
+        return words.slice(0, k).join(" ");
+    }
+  }
+  return s;
+};
+export const stripTitlePrefix = (text: unknown, titles: unknown[]): string => {
+  let s = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  for (const t of titles) {
+    const title = cleanCardTitle(t);
+    if (!title) continue;
+    if (sameDisplayText(s, title)) return "";
+    const re = new RegExp(
+      `^${escapeRe(title)}(?:\\s+(?:package|product|plan|service|প্যাকেজ|প্রোডাক্ট|প্ল্যান|সার্ভিস))?\\s*(?:—|–|-|\\||•|·|:)\\s*`, "i");
+    if (re.test(s)) { s = s.replace(re, "").trim(); break; }
+  }
+  return s;
+};
+const FEATURE_LABEL_RE =
+  /^(?:features?|included|includes?|package includes|what'?s included|what you get|benefits?|highlights?|সুবিধা(?:সমূহ)?|ফিচার(?:সমূহ)?|অন্তর্ভুক্ত|যা যা থাকছে|থাকছে|এই প্যাকেজে আছে)\s*[:：\-–—]\s*/i;
+export const cleanFeatureText = (v: unknown): string => {
+  let s = String(v ?? "").replace(/\s+/g, " ").trim();
+  for (let i = 0; i < 4 && s; i++) {
+    const before = s;
+    s = s.replace(/^(?:\*\*|__)\s*/, "")
+      .replace(/^(?:[•·●○▪▸►✓✔✅☑★☆➤➡→»›*+–—-]\s*)+/u, "")
+      .replace(/^\p{Extended_Pictographic}️?\s*/u, "")
+      .replace(/^(?:\(\s*[\d০-৯]+\s*\)|[\d০-৯]+\s*[.)])\s*/, "")
+      .replace(FEATURE_LABEL_RE, "").trim();
+    if (s === before) break;
+  }
+  if (/^\*\*.*\*\*$/.test(s)) s = s.slice(2, -2).trim();
+  return s.replace(/\*\*/g, "").trim();
+};
+const TRIAL_CLAIM_RE =
+  /(?:\bfree\s+trial\b|\btrial\s+(?:period|offer|version)\b|\b\d+\s*[- ]?\s*days?\s+(?:free\s+)?trial\b|\b(?:seven|fourteen|thirty)\s*[- ]?\s*days?\s+(?:free\s+)?trial\b|\btry\s+(?:it\s+)?free\b|ফ্রি\s*ট্রায়াল|ট্রায়াল|পরীক্ষামূলক\s*(?:ব্যবহার|সুযোগ))/i;
+const TRIAL_NEGATED_RE =
+  /(?:\bno\b|\bnot\b|\bnever\b|\bwithout\b|নেই|নয়|ছাড়া|দেওয়া হয় না)[^.!?।,;]{0,30}(?:trial|ট্রায়াল)|(?:trial|ট্রায়াল)[^.!?।,;]{0,20}(?:নেই|নয়|দেওয়া হয় না)/i;
+export const hasTrialClaim = (v: unknown): boolean => TRIAL_CLAIM_RE.test(String(v ?? ""));
+export const cardTrialOf = (o: any): boolean => {
+  if (!o || typeof o !== "object") return false;
+  const days = Number(o.trialDays ?? o.trial_days ?? o.freeTrialDays);
+  return (Number.isFinite(days) && days > 0) || o.trial === true
+    || o.freeTrial === true || o.hasTrial === true || o.trialAvailable === true
+    || (o.trial !== null && typeof o.trial === "object");
+};
+export const stripTrialClaim = (v: unknown, allowed: boolean): string => {
+  const s = String(v ?? "").trim();
+  if (!s || allowed || !hasTrialClaim(s)) return s;
+  const kept: string[] = [];
+  for (const sentence of s.split(/(?<=[.!?।])\s+/).filter(Boolean)) {
+    if (!hasTrialClaim(sentence) || TRIAL_NEGATED_RE.test(sentence)) { kept.push(sentence); continue; }
+    const clauses = sentence.split(/\s*(?:,|;|—|–)\s*/).filter(Boolean)
+      .filter((c) => !hasTrialClaim(c) || TRIAL_NEGATED_RE.test(c));
+    if (clauses.length) kept.push(clauses.join(", "));
+  }
+  return kept.join(" ").replace(/\s+/g, " ").trim();
+};
+export const conciseGreeting = (raw: unknown, lang: "bn" | "en" = "bn"): string => {
+  let s = String(raw ?? "").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  const halves = s.split(/\s+\/\s+/).filter(Boolean);
+  if (halves.length > 1) {
+    const bnHalf = halves.find((h) => /[ঀ-৿]/.test(h));
+    const enHalf = halves.find((h) => !/[ঀ-৿]/.test(h));
+    if (bnHalf && enHalf) s = lang === "bn" ? bnHalf : enHalf;
+  }
+  const sentences = s.split(/(?<=[.!?।])\s+/).filter(Boolean);
+  if (sentences.length > 2) s = sentences.slice(0, 2).join(" ");
+  if (s.length > 180) {
+    const first = sentences[0] || s;
+    s = first.length <= 180 ? first : `${s.slice(0, 177).replace(/\s+\S*$/, "")}…`;
+  }
+  return s.trim();
+};
+const COUNT_WORDS: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7,
+  eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
+  "এক": 1, "দুই": 2, "তিন": 3, "চার": 4, "পাঁচ": 5, "ছয়": 6,
+  "সাত": 7, "আট": 8, "নয়": 9, "দশ": 10,
+};
+export const statedCardCount = (replyText: unknown): number | null => {
+  const raw = String(replyText ?? "")
+    .replace(/[০-৯]/g, (d) => String(BN_DIGIT_CHARS.indexOf(d)));
+  const noun = "(?:packages?|products?|plans?|options?|services?|প্যাকেজ|প্রোডাক্ট|প্ল্যান|অপশন|সেবা)";
+  const digit = raw.match(new RegExp(`\\b(\\d{1,2})\\s*(?:টি\\s*)?(?:monthly\\s+|one[- ]time\\s+)?${noun}(?:\\b|(?=[\\s।.!?]|$))`, "i"))
+    || raw.match(/\b(?:top|first)\s+(\d{1,2})\b/i);
+  if (digit) { const n = Number(digit[1]); if (n >= 1 && n <= 12) return n; }
+  const word = raw.toLowerCase().match(new RegExp(
+    `\\b(${Object.keys(COUNT_WORDS).filter((w) => /^[a-z]+$/.test(w)).join("|")})\\s+(?:monthly\\s+|one[- ]time\\s+)?${noun}\\b`, "i"));
+  if (word) return COUNT_WORDS[word[1].toLowerCase()] ?? null;
+  const bnWord = raw.match(new RegExp(
+    `(${Object.keys(COUNT_WORDS).filter((w) => !/^[a-z]+$/.test(w)).join("|")})টি\\s*${noun}`));
+  if (bnWord) return COUNT_WORDS[bnWord[1]] ?? null;
+  return null;
+};
+export interface ReplyMatchedCards {
+  cards: MirrorCard[]; limited: boolean; mentioned: number;
+  statedCount: number | null;
+}
+export const cardsForReply = (cards: MirrorCard[], replyText: unknown): ReplyMatchedCards => {
+  const unique = dedupeMirrorCards(cards || []);
+  const reply = String(replyText ?? "");
+  const statedCount = statedCardCount(reply);
+  if (unique.length <= 1 || !reply.trim())
+    return { cards: unique, limited: false, mentioned: 0, statedCount };
+  const haystack = ` ${normalizeDisplayText(reply)} `;
+  const mentionPos = (c: MirrorCard): number => {
+    const candidates = [c.name, c.nameBn, c.slug].map((x) =>
+      normalizeDisplayText(cleanCardTitle(x))).filter((x) => x.length >= 3);
+    let best = -1;
+    for (const cand of candidates) {
+      for (const v of [cand, cand.split(" ").filter((w) => !GENERIC_CARD_WORDS.has(w)).join(" ")]) {
+        if (v.length < 3) continue;
+        const at = haystack.indexOf(` ${v} `);
+        if (at >= 0 && (best < 0 || at < best)) best = at;
+      }
+    }
+    return best;
+  };
+  const ranked = unique.map((c, i) => ({ c, i, pos: mentionPos(c) }));
+  const mentioned = ranked.filter((r) => r.pos >= 0)
+    .sort((a, b) => a.pos - b.pos || a.i - b.i);
+  const rest = ranked.filter((r) => r.pos < 0).map((r) => r.c);
+  if (mentioned.length >= 2) {
+    let out = mentioned.map((r) => r.c);
+    if (statedCount !== null && statedCount > out.length)
+      out = [...out, ...rest].slice(0, statedCount);
+    else if (statedCount !== null && statedCount < out.length)
+      out = out.slice(0, statedCount);
+    return { cards: out, limited: true, mentioned: mentioned.length, statedCount };
+  }
+  if (statedCount !== null && statedCount < unique.length)
+    return { cards: [...mentioned.map((r) => r.c), ...rest].slice(0, statedCount),
+      limited: true, mentioned: mentioned.length, statedCount };
+  if (mentioned.length === 1)
+    return { cards: [...mentioned.map((r) => r.c), ...rest],
+      limited: statedCount !== null && statedCount >= unique.length,
+      mentioned: 1, statedCount };
+  return { cards: unique,
+    limited: statedCount !== null && statedCount >= unique.length,
+    mentioned: 0, statedCount };
+};
+export const NEAR_BOTTOM_PX = 96;
+export const isNearBottom = (m: {
+  scrollTop: number; clientHeight: number; scrollHeight: number;
+}, threshold = NEAR_BOTTOM_PX): boolean => {
+  if (!m || !Number.isFinite(m.scrollHeight)) return true;
+  return m.scrollHeight - m.scrollTop - m.clientHeight <= threshold;
+};
+/* Package text summary vs cards (owner): reply already summarising
+   >=2 packages (per-package lines/bullets/prices) suppresses the
+   duplicate cards; display concludes See packages / Find best pick. */
+export const isPackageTextSummary = (cards: MirrorCard[],
+  replyText: unknown): boolean => {
+  const reply = String(replyText ?? "");
+  if (!reply.trim() || (cards || []).length < 2) return false;
+  const matched = cardsForReply(cards, reply);
+  if (matched.mentioned < 2) return false;
+  if (matched.cards.filter((c) => c.type === "package" || !!c.planType).length < 2)
+    return false;
+  const lines = reply.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const bulletLines = lines.filter((l) => /^(?:[•·*-]|\d+[.)])\s+/.test(l)).length;
+  const hayLines = lines.map((l) => ` ${normalizeDisplayText(l)} `);
+  const namedLines = hayLines.filter((l) => matched.cards.some((c) =>
+    [c.name, c.nameBn].some((n) => {
+      const key = normalizeDisplayText(cleanCardTitle(n));
+      return key.length >= 3 && l.includes(` ${key} `);
+    }))).length;
+  const priceMentions = (reply.match(
+    /৳\s*[\d০-৯]|[\d০-৯][\d০-৯,]*\s*(?:টাকা|taka|tk\b|\/\s*(?:month|মাস))/gi) || []).length;
+  return namedLines >= 2 || bulletLines >= 2 || priceMentions >= 2
+    || reply.length >= 320;
+};
+export const packagesUrlOf = (cards: MirrorCard[]): string => {
+  const urls = [...new Set((cards || []).map((c) => c.ctaUrl || "").filter(Boolean))];
+  if (!urls.length) return "";
+  if (urls.length === 1) return urls[0];
+  try {
+    const parsed = urls.map((u) => new URL(u, "https://placeholder.invalid"));
+    if (new Set(parsed.map((u) => u.origin)).size > 1) return "";
+    const segLists = parsed.map((u) => u.pathname.split("/").filter(Boolean));
+    const shared: string[] = [];
+    for (let i = 0; ; i++) {
+      const seg = segLists[0][i];
+      if (!seg || !segLists.every((l) => l[i] === seg)) break;
+      shared.push(seg);
+    }
+    const at = shared.indexOf("packages");
+    if (at < 0) return "";
+    const keep = shared.slice(0, Math.min(shared.length, at + 2));
+    const origin = parsed[0].hostname === "placeholder.invalid"
+      ? "" : parsed[0].origin;
+    return `${origin}/${keep.join("/")}`;
+  } catch { return ""; }
+};
 const cleanCard = (c: any): MirrorCard => {
-  const name = String(c.name || c.title || ""), nameBn = String(c.nameBn || c.titleBn || "");
+  const name = cleanCardTitle(c.name || c.title || "");
+  const nameBn = cleanCardTitle(c.nameBn || c.titleBn || "");
+  const trial = cardTrialOf(c);
   const rawTag = String(c.tagline || c.subtitle || c.description || "");
   const rawTagBn = String(c.taglineBn || c.subtitleBn || c.descriptionBn || "");
-  const tagline = sameDisplayText(rawTag, name) || sameDisplayText(rawTag, nameBn) ? "" : rawTag;
-  const taglineBn = sameDisplayText(rawTagBn, nameBn) || sameDisplayText(rawTagBn, name) ? "" : rawTagBn;
+  const tagline = stripTrialClaim(stripTitlePrefix(rawTag, [name, nameBn]), trial);
+  const taglineBn = stripTrialClaim(stripTitlePrefix(rawTagBn, [nameBn, name]), trial);
   const dedupeFeats = (feats: unknown, against: string): string[] => {
     const seen = new Set<string>(); const out: string[] = [];
     for (const f of Array.isArray(feats) ? feats : []) {
-      const t = String(f ?? "").trim(); if (!t) continue;
+      const t = stripTrialClaim(
+        stripTitlePrefix(cleanFeatureText(f), [name, nameBn]), trial);
+      if (!t) continue;
       if (sameDisplayText(t, against) || sameDisplayText(t, name) || sameDisplayText(t, nameBn)) continue;
       const k = normalizeDisplayText(t); if (seen.has(k)) continue;
       seen.add(k); out.push(t);
@@ -114,7 +341,12 @@ const cleanCard = (c: any): MirrorCard => {
     return out;
   };
   return { ...c, name: name || nameBn, nameBn: nameBn || name, tagline, taglineBn,
+    trial,
     features: dedupeFeats(c.features, name), featuresBn: dedupeFeats(c.featuresBn, nameBn),
+    priceLabel: stripTrialClaim(c.priceLabel || "", trial),
+    priceLabelBn: stripTrialClaim(c.priceLabelBn || "", trial),
+    ctaLabel: stripTrialClaim(c.ctaLabel || "", trial),
+    ctaLabelBn: stripTrialClaim(c.ctaLabelBn || "", trial),
     image: safeCardUrl(c.image) || null,
     ctaUrl: safeCardUrl(c.ctaUrl), demoUrl: safeCardUrl(c.demoUrl) || null };
 };
@@ -129,10 +361,12 @@ export const dedupeMirrorCards = (cards: MirrorCard[]): MirrorCard[] => {
   }
   return out;
 };
-const safeCards = (v: unknown): MirrorCard[] => dedupeMirrorCards(
-  (Array.isArray(v) ? v : [])
-    .filter((c: any) => c && typeof c === "object" && (c.name || c.nameBn || c.title || c.ctaUrl))
-    .map(cleanCard)).slice(0, 12);
+const safeCards = (v: unknown, replyText?: unknown): MirrorCard[] =>
+  cardsForReply(
+    (Array.isArray(v) ? v : [])
+      .filter((c: any) => c && typeof c === "object" && (c.name || c.nameBn || c.title || c.ctaUrl))
+      .map(cleanCard),
+    replyText || "").cards.slice(0, 12);
 /** Many cards go compact: smaller thumb/type, fewer bullets, first
  *  four until expanded (same layout rule as the frontend chat). */
 export const cardLayout = (count: number) => {
@@ -405,7 +639,7 @@ export const swipeReplyOffset = (dx: number): number => {
   return SWIPE_REPLY_THRESHOLD + Math.min(24, (dx - SWIPE_REPLY_THRESHOLD) * 0.32);
 };
 export const swipeReplyArmed = (dx: number): boolean => dx >= SWIPE_REPLY_THRESHOLD;
-export const WIDGET_VERSION = "6.5.0";
+export const WIDGET_VERSION = "6.6.0";
 const API = process.env.NEXT_PUBLIC_CHATBOT_API_URL || "http://localhost:5200/api";
 const CLIENT_KEY = process.env.NEXT_PUBLIC_CHATBOT_KEY || "";
 const ACTIONS_PREVIEW = 3; // actions shown before the "More" button
@@ -643,6 +877,12 @@ const WIDGET_CSS = `
 .cb-input.composer-scrollable::-webkit-scrollbar-thumb {
   background: var(--cb-accent-a45); border-radius: 99px; }
 .cb-input.composer-scrollable::-webkit-scrollbar-track { background: transparent; }
+.cb-newbelow { position: absolute; left: 50%; transform: translateX(-50%); bottom: 104px; z-index: 6;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 7px 14px;
+  border-radius: 999px; border: 1px solid rgba(0,0,0,.08); cursor: pointer; font: inherit;
+  font-size: 12.5px; font-weight: 700; color: #fff; box-shadow: 0 8px 22px rgba(0,0,0,.22); }
+.cb-pkgconclude { margin: 8px 0 0 38px; display: grid; gap: 8px; }
+.cb-pkgconclude p { margin: 0; font-size: 13px; line-height: 1.55; color: #374151; }
 .cb-reference { font-size: 11.5px; color: #6b7280; margin: 6px 0 0 38px; line-height: 1.5; }
 .cb-reference a { color: var(--cb-accent,#475569); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
 .cb-rich { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -865,7 +1105,11 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   const bnChrome = chromeScript === "bn";
   const t3 = (en: string, bn: string, roman: string) =>
     chromeScript === "bn" ? bn : chromeScript === "banglish" ? roman : en;
-  const effGreeting = greeting || serverCfg.greeting || (effLang === "bn" ? "হ্যালো! আমাদের পণ্য, সেবা, প্যাকেজ বা মূল্য সম্পর্কে জিজ্ঞেস করুন।" : "Hi! Ask me about our products, services, packages or pricing.");
+  const effGreeting = conciseGreeting(
+    greeting || serverCfg.greeting
+      || (effLang === "bn" ? "হ্যালো! পণ্য, প্যাকেজ বা দাম সম্পর্কে জিজ্ঞেস করুন।"
+        : "Hi! Ask about products, packages or pricing."),
+    effLang === "bn" ? "bn" : "en");
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [quick, setQuick] = useState<string[]>([]);
   const [text, setText] = useState("");
@@ -1011,7 +1255,15 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   useEffect(() => { try { if (!document.querySelector('link[data-chatbot-fonts]')) { const pre1 = document.createElement('link'); pre1.rel = 'preconnect'; pre1.href = 'https://fonts.googleapis.com'; const pre2 = document.createElement('link'); pre2.rel = 'preconnect'; pre2.href = 'https://fonts.gstatic.com'; pre2.crossOrigin = 'anonymous'; const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Galada&family=Noto+Sans+Bengali:wght@100..900&family=Nunito:ital,wght@0,200..1000;1,200..1000&display=swap'; l.setAttribute('data-chatbot-fonts','1'); document.head.append(pre1, pre2, l); } } catch { /* font is progressive enhancement */ } }, []);
   // V3.2: the greeting is the first message — set it once config is known
   // (prop, or the service's resolved settings) and the chat is still empty.
-  useEffect(() => { setMsgs((prev) => (prev.length ? prev : [{ role: "assistant", text: effGreeting }])); }, [effGreeting]);
+  const greetingOnlyRef = useRef(false);
+  useEffect(() => { setMsgs((prev) => {
+    if (!prev.length) { greetingOnlyRef.current = true;
+      return [{ role: "assistant", text: effGreeting }]; }
+    if (greetingOnlyRef.current && prev.length === 1
+      && prev[0].role === "assistant" && prev[0].text !== effGreeting)
+      return [{ role: "assistant", text: effGreeting }];
+    return prev;
+  }); }, [effGreeting]);
 
   // Phase 7 history parity: a returning visitor (same browser, stored
   // sessionId) sees their earlier conversation again — text, cards and
@@ -1027,10 +1279,11 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       .then((j) => {
         const rows = Array.isArray(j?.data?.messages) ? j.data.messages : [];
         if (cancelled || interactedRef.current || !rows.length) return;
+        greetingOnlyRef.current = false;
         setMsgs((prev) => (prev.length > 1 ? prev : rows.map((m: any) => ({
           role: m.role === "user" ? "user" : "assistant",
           text: String(m.content || m.text || ""),
-          cards: safeCards(m.cards),
+          cards: safeCards(m.cards, m.content || m.text),
           sources: safeSources(m.sources),
           replyActions: replyActionsOf(m),
           script: replyScriptOf(m) || undefined,
@@ -1042,7 +1295,64 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apiUrl, clientKey]);
 
-  useEffect(() => { bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }); }, [msgs, open, vp.h]);
+  /* No auto-scroll on response (owner): a reply accumulates below;
+     smooth-scroll only when already near the bottom or on down-arrow
+     tap. Opening lands at the bottom instantly. Streaming growth
+     counts as accumulation too (signature = count + last text/cards). */
+  const nearBottomRef = useRef(true);
+  const autoScrollRef = useRef(false);
+  const [newBelow, setNewBelow] = useState(false);
+  const prevContentSigRef = useRef(0);
+  const scrollBodyToBottom = (behavior: ScrollBehavior) => {
+    const el = bodyRef.current; if (!el) return;
+    autoScrollRef.current = behavior === "smooth";
+    el.scrollTo({ top: el.scrollHeight, behavior });
+    if (behavior !== "smooth") { nearBottomRef.current = true; setNewBelow(false); }
+  };
+  const contentSig = msgs.length * 100000
+    + (msgs[msgs.length - 1]?.text?.length || 0)
+    + (msgs[msgs.length - 1]?.cards?.length || 0) * 1000;
+  useEffect(() => {
+    if (!open) return;
+    prevContentSigRef.current = contentSig;
+    const id = requestAnimationFrame(() => scrollBodyToBottom("auto"));
+    return () => cancelAnimationFrame(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  useEffect(() => {
+    if (!open) { prevContentSigRef.current = contentSig; return; }
+    const grew = contentSig > prevContentSigRef.current;
+    prevContentSigRef.current = contentSig;
+    if (!grew) return;
+    if (nearBottomRef.current) scrollBodyToBottom("smooth");
+    else setNewBelow(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [msgs, open]);
+  useEffect(() => {
+    /* Keyboard/viewport resize keeps a bottom-pinned reader pinned;
+       a reader scrolled up is never yanked down. */
+    if (open && nearBottomRef.current) scrollBodyToBottom("auto");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vp.h]);
+  const onBodyScroll = () => {
+    const el = bodyRef.current; if (!el) return;
+    if (autoScrollRef.current) {
+      if (isNearBottom(el, 8)) {
+        autoScrollRef.current = false;
+        nearBottomRef.current = true; setNewBelow(false);
+      }
+      return;
+    }
+    nearBottomRef.current = isNearBottom(el);
+    if (nearBottomRef.current) setNewBelow(false);
+  };
+  const onBodyUserScrollIntent = () => {
+    if (autoScrollRef.current) {
+      autoScrollRef.current = false;
+      const el = bodyRef.current;
+      if (el) nearBottomRef.current = isNearBottom(el);
+    }
+  };
 
   // V4.4 draft persistence: restore once on mount, then save as they type.
   useEffect(() => { try { const d = localStorage.getItem(draftKey); if (d) setText((prev) => prev || d); } catch { /* storage unavailable */ } }, [draftKey]);
@@ -1124,7 +1434,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
 
   async function send(message: string, chipAction?: ChipAction, presetId?: string) {
     const m = message.trim(); if (!m || busy) return;
-    interactedRef.current = true;
+    interactedRef.current = true; greetingOnlyRef.current = false;
     // V5.2: a pending quote rides with THIS send (and is then cleared);
     // the sent bubble renders it, the server feeds it to the AI.
     const quote = replyTo ? { role: replyTo.role, content: replyTo.content.slice(0, 300),
@@ -1156,11 +1466,11 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
             // V4.4: keep the reply's tap-to-shop actions (dropped before V4.4).
             if (Array.isArray(data.actions)) setLastActions(data.actions);
             const script = noteReplyScript(data);
-            patchLast((msg) => ({ ...msg, products: data.products, recommendations: data.recommendations, sources: safeSources(data.sources), cards: safeCards(data.cards), hasMore: !!data.hasMore, replyActions: replyActionsOf(data), script: script || msg.script, actions: Array.isArray(data.actions) ? data.actions.filter((a: any) => a && !a.type && !a.kind) : msg.actions })); }
+            patchLast((msg) => ({ ...msg, products: data.products, recommendations: data.recommendations, sources: safeSources(data.sources), cards: safeCards(data.cards, data.reply), hasMore: !!data.hasMore, replyActions: replyActionsOf(data), script: script || msg.script, actions: Array.isArray(data.actions) ? data.actions.filter((a: any) => a && !a.type && !a.kind) : msg.actions })); }
           if (event === "token") patchLast((msg) => ({ ...msg, text: msg.text + data.text }));
           // V4.8: the final event carries the COMPLETE reply — reconcile so a streamed text can never end up truncated or garbled.
           if (event === "done" && typeof data.reply === "string") { noteReplyScript(data); patchLast((msg) => ({ ...msg, text: data.reply,
-            cards: Array.isArray(data.cards) && data.cards.length ? safeCards(data.cards) : msg.cards,
+            cards: Array.isArray(data.cards) && data.cards.length ? safeCards(data.cards, data.reply) : msg.cards,
             products: Array.isArray(data.products) && data.products.length ? data.products : msg.products,
             recommendations: Array.isArray(data.recommendations) && data.recommendations.length ? data.recommendations : msg.recommendations,
             sources: Array.isArray(data.sources) && data.sources.length ? safeSources(data.sources) : msg.sources,
@@ -1183,7 +1493,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
         // V4.2: on an error body (e.g. licence 403) show the server's own
         // message + fix instruction in the chat, not a generic failure.
         const errText = !r.ok && j?.message ? (j.fix ? `${j.message} ${j.fix}` : j.message) : null;
-        patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: safeSources(j?.data?.sources), cards: safeCards(j?.data?.cards), hasMore: !!j?.data?.hasMore, replyActions: replyActionsOf(j?.data), script: noteReplyScript(j?.data), actions: Array.isArray(j?.data?.actions) ? j.data.actions.filter((a: any) => a && !a.type && !a.kind) : undefined }));
+        patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: safeSources(j?.data?.sources), cards: safeCards(j?.data?.cards, j?.data?.reply), hasMore: !!j?.data?.hasMore, replyActions: replyActionsOf(j?.data), script: noteReplyScript(j?.data), actions: Array.isArray(j?.data?.actions) ? j.data.actions.filter((a: any) => a && !a.type && !a.kind) : undefined }));
       } catch { patchLast(() => ({ role: "assistant", text: "Sorry, I could not reach the chat service. Please try again." })); }
     } finally { setBusy(false); }
   }
@@ -1199,7 +1509,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   // back on every reply so the button survives page after page).
   async function sendAction(action: { type: "add_to_cart" | "apply_coupon" | "product_details" | "see_more"; productId?: string; variantId?: number; quantity?: number; code?: string }, displayText: string) {
     const m = displayText.trim(); if (!m || busy) return;
-    interactedRef.current = true;
+    interactedRef.current = true; greetingOnlyRef.current = false;
     setBusy(true);
     setMsgs((prev) => [...prev, { role: "user", text: m }, { role: "assistant", text: "" }]);
     const patchLast = (fn: (msg: Msg) => Msg) => setMsgs((prev) => { const c = [...prev]; c[c.length - 1] = fn(c[c.length - 1]); return c; });
@@ -1213,7 +1523,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       if (Array.isArray(j?.data?.actions)) setLastActions(j.data.actions);
       // V4.2: surface server error message + fix (e.g. licence 403) in chat.
       const errText = !r.ok && j?.message ? (j.fix ? `${j.message} ${j.fix}` : j.message) : null;
-      patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: safeSources(j?.data?.sources), cards: safeCards(j?.data?.cards), hasMore: !!j?.data?.hasMore, replyActions: replyActionsOf(j?.data), script: noteReplyScript(j?.data), checkoutUrl: j?.data?.cart?.checkoutUrl, actions: Array.isArray(j?.data?.actions) ? j.data.actions.filter((a: any) => a && !a.type && !a.kind) : undefined }));
+      patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || "Sorry, something went wrong.", products: j?.data?.products, recommendations: j?.data?.recommendations, sources: safeSources(j?.data?.sources), cards: safeCards(j?.data?.cards, j?.data?.reply), hasMore: !!j?.data?.hasMore, replyActions: replyActionsOf(j?.data), script: noteReplyScript(j?.data), checkoutUrl: j?.data?.cart?.checkoutUrl, actions: Array.isArray(j?.data?.actions) ? j.data.actions.filter((a: any) => a && !a.type && !a.kind) : undefined }));
     } catch { patchLast(() => ({ role: "assistant", text: "Sorry, I could not reach the chat service. Please try again." })); }
     finally { setBusy(false); }
   }
@@ -1293,7 +1603,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   // V2 picture search: posts the file to /chat/image-search. The file is kept
   // only temporarily by the service (auto-delete, metadata-only in the DB).
   async function sendImage(file: File) {
-    if (busy) return; interactedRef.current = true; setBusy(true);
+    if (busy) return; interactedRef.current = true; greetingOnlyRef.current = false; setBusy(true);
     setMsgs((prev) => [...prev, { role: "user", text: `📷 ${file.name}` }, { role: "assistant", text: "" }]);
     const patchLast = (fn: (msg: Msg) => Msg) => setMsgs((prev) => { const c = [...prev]; c[c.length - 1] = fn(c[c.length - 1]); return c; });
     try {
@@ -1312,7 +1622,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
       const errText = !r.ok && j?.message ? (j.fix ? `${j.message} ${j.fix}` : j.message) : null;
       patchLast(() => ({ role: "assistant", text: errText || j?.data?.reply || j?.message || "Sorry, I could not read that picture.",
         products: j?.data?.products, recommendations: j?.data?.recommendations, sources: safeSources(j?.data?.sources),
-        cards: safeCards(j?.data?.cards), hasMore: !!j?.data?.hasMore,
+        cards: safeCards(j?.data?.cards, j?.data?.reply), hasMore: !!j?.data?.hasMore,
         replyActions: replyActionsOf(j?.data), script: noteReplyScript(j?.data),
         checkoutUrl: j?.data?.cart?.checkoutUrl,
         actions: Array.isArray(j?.data?.actions) ? j.data.actions.filter((a: any) => a && !a.type && !a.kind) : undefined }));
@@ -1462,16 +1772,21 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
   const taka = (n: number) => `৳${Math.round(n).toLocaleString("en-IN")}`
     .replace(/[0-9]/g, (d) => (bn ? "০১২৩৪৫৬৭৮৯"[Number(d)] : d));
   const renderMirrorCard = (c: MirrorCard, i: number, compact = false, featureCap = 6) => {
-    const name = (bn ? c.nameBn || c.name : c.name || c.nameBn) || "";
+    const name = cleanCardTitle(bn ? c.nameBn || c.name : c.name || c.nameBn);
     const rawTag = bn ? c.taglineBn || c.tagline : c.tagline || c.taglineBn;
-    const tag = rawTag && !sameDisplayText(rawTag, name)
-      && !sameDisplayText(rawTag, c.name) && !sameDisplayText(rawTag, c.nameBn) ? rawTag : "";
-    const feats = (bn && c.featuresBn?.length ? c.featuresBn : c.features || []).slice(0, featureCap);
+    const tag = stripTrialClaim(
+      stripTitlePrefix(rawTag || "", [c.name, c.nameBn]), c.trial === true);
+    const feats = (bn && c.featuresBn?.length ? c.featuresBn : c.features || [])
+      .map((f) => stripTrialClaim(
+        stripTitlePrefix(cleanFeatureText(f), [c.name, c.nameBn]),
+        c.trial === true))
+      .filter(Boolean).slice(0, featureCap);
     const plan = /SUBSCRIPTION|MONTHLY/i.test(String(c.planType || ""))
       ? (bn ? "/মাস" : "/month")
       : /ONE.?TIME/i.test(String(c.planType || "")) ? (bn ? " এককালীন" : " one-time") : "";
     const priceText = c.price !== null && c.price !== undefined && Number.isFinite(Number(c.price))
-      ? `${taka(Number(c.price))}${plan}` : (bn ? c.priceLabelBn : c.priceLabel) || "";
+      ? `${taka(Number(c.price))}${plan}`
+      : stripTrialClaim(bn ? c.priceLabelBn : c.priceLabel, c.trial === true);
     const key = `card-${c.id || c.slug || name}-${i}`;
     const quote: Quote = { role: "assistant",
       content: `${name}${priceText ? ` — ${priceText}` : ""}`,
@@ -1501,7 +1816,8 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
             {feats.map((f, j) => <li key={j}>{String(f)}</li>)}</ul> : null}
           {c.ctaUrl ? <a href={c.ctaUrl} target="_blank" rel="noopener noreferrer"
             style={{ ...s.mirrorCta, background: effColor }}>
-            {(bn ? c.ctaLabelBn || c.ctaLabel : c.ctaLabel || c.ctaLabelBn)
+            {stripTrialClaim(bn ? c.ctaLabelBn || c.ctaLabel
+                : c.ctaLabel || c.ctaLabelBn, c.trial === true)
               || (bn ? "প্যাকেজটি দেখুন" : "View package")}</a> : null}
           {c.demoUrl && c.demoUrl !== c.ctaUrl ? <a href={c.demoUrl} target="_blank"
             rel="noopener noreferrer" style={s.mirrorDemo}>{bn ? "ডেমো দেখুন" : "View demo"}</a> : null}
@@ -1548,7 +1864,7 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
             <button type="button" aria-label="Close chat" style={s.closeBtn} onClick={togglePanel}>×</button>
           </div>
           {notice ? <div style={{ background: "#fff7ed", color: "#9a3412", fontSize: 13, padding: "8px 14px", textAlign: "center", lineHeight: 1.6 }}>{notice.title} — {notice.message} <a href={notice.renewalUrl || notice.contactUrl || "https://webcraft.com.bd"} target="_blank" rel="noreferrer">webcraft.com.bd</a></div> : null}
-          <div style={s.body} ref={bodyRef} className="cb-body">
+          <div style={s.body} ref={bodyRef} className="cb-body" onScroll={onBodyScroll} onWheel={onBodyUserScrollIntent} onTouchMove={onBodyUserScrollIntent}>
             {msgs.map((msg, i) => (
               <div key={i} style={{ display: "flex", flexDirection: "column" }}>
                 <div className={`cb-msgrow ${msg.role}`}>
@@ -1577,12 +1893,40 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
                 </div>
                 </div>
                 {msg.cards?.length ? (() => {
-                  const layout = cardLayout(msg.cards.length);
-                  const shown = expandedCards[i] ? msg.cards : msg.cards.slice(0, layout.initialVisible);
-                  const hiddenCount = msg.cards.length - shown.length;
+                  const matched = cardsForReply(msg.cards, msg.text);
+                  /* Package text summary = no cards both (owner):
+                     conclude See packages / Find best pick instead. */
+                  if (isPackageTextSummary(msg.cards, msg.text)) {
+                    const seeUrl = packagesUrlOf(matched.cards);
+                    const alreadyConcluded = /best (?:pick|package|option)|which (?:one|package)|কোনটি|সবচেয়ে ভালো|see (?:the )?packages|প্যাকেজগুলো দেখুন/i.test(msg.text || "");
+                    return (
+                      <div className="cb-pkgconclude">
+                        {!alreadyConcluded ? <p>{t3(
+                          "See all the packages, or shall I find your best pick?",
+                          "সব প্যাকেজ দেখুন, অথবা আপনার জন্য সেরাটি খুঁজে দিই?",
+                          "Sob package dekhun, othoba apnar jonno serati khuje dii?")}</p> : null}
+                        <span style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                          {seeUrl ? <a href={seeUrl} target="_blank" rel="noopener noreferrer"
+                            style={{ ...s.mirrorCta, background: effColor }}>
+                            {t3("See packages", "প্যাকেজগুলো দেখুন", "Packagegulo dekhun")}</a> : null}
+                          <button type="button" disabled={busy}
+                            style={{ ...s.mirrorDemo, cursor: "pointer", font: "inherit" }}
+                            onClick={() => send(t3(
+                              "Which package is the best pick for me?",
+                              "আমার জন্য কোন প্যাকেজটি সবচেয়ে ভালো হবে?",
+                              "Amar jonno kon package-ti sobcheye bhalo hobe?"))}>
+                            {t3("Find best pick", "সেরাটি খুঁজুন", "Serati khujun")}</button>
+                        </span>
+                      </div>);
+                  }
+                  const layout = cardLayout(matched.cards.length);
+                  const initialVisible = matched.limited
+                    ? matched.cards.length : layout.initialVisible;
+                  const shown = expandedCards[i] ? matched.cards : matched.cards.slice(0, initialVisible);
+                  const hiddenCount = matched.cards.length - shown.length;
                   return (<>
                     {shown.map((c, j) => renderMirrorCard(c, j, layout.compact, layout.featureCap))}
-                    {(hiddenCount > 0 || expandedCards[i]) && msg.cards.length > layout.initialVisible ? (
+                    {(hiddenCount > 0 || expandedCards[i]) && matched.cards.length > initialVisible ? (
                       <button type="button" style={s.seeMore} aria-expanded={!!expandedCards[i]}
                         onClick={() => setExpandedCards((x) => ({ ...x, [i]: !x[i] }))}>
                         {expandedCards[i]
@@ -1641,6 +1985,14 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
               </div>
             ))}
           </div>
+          {newBelow ? (
+            <button type="button" className="cb-newbelow"
+              style={{ background: effColor }}
+              aria-label={t3("New reply below — go to it", "নিচে নতুন উত্তর — সেখানে যান", "Niche notun uttor — sekhane jan")}
+              onClick={() => { setNewBelow(false); scrollBodyToBottom("smooth"); }}>
+              <span aria-hidden="true">↓</span>
+              {t3("New below", "নিচে নতুন উত্তর", "Niche notun uttor")}
+            </button>) : null}
           {!(atChatStart && presetLines.length > 0) && rowActions.length > 0 ? (
             <div style={{ ...s.actionRow, overflowX: "visible" }}>
               <ScrollRow label={t3("actions", "অ্যাকশন", "actions")} style={{ flex: 1, minWidth: 0 }}>

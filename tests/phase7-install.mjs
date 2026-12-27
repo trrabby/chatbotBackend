@@ -21,11 +21,11 @@ const eq = (a, b, m) => { assert.equal(a, b, m); n++; console.log("ok -", m); };
 const read = (p) => fs.readFileSync(new URL("../" + p, import.meta.url), "utf8");
 
 /* ── versions + shipped dist ── */
-eq(read("public/embed/widget.version").trim(), "6.5.0", "widget bundle version 6.5.0");
-ok(read("widget/ChatWidget.tsx").includes('WIDGET_VERSION = "6.5.0"'), "widget source version");
-ok(read("src/app/modules/Developer/widget.version.ts").includes('"6.5.0"'), "backend current widget version");
+eq(read("public/embed/widget.version").trim(), "6.6.0", "widget bundle version 6.6.0");
+ok(read("widget/ChatWidget.tsx").includes('WIDGET_VERSION = "6.6.0"'), "widget source version");
+ok(read("src/app/modules/Developer/widget.version.ts").includes('"6.6.0"'), "backend current widget version");
 for (const pkg of ["chatbot-server", "chatbot-widget", "chatbot-cli"]) {
-  eq(JSON.parse(read(`packages/${pkg}/package.json`)).version, "6.5.0", `${pkg} version 6.5.0`);
+  eq(JSON.parse(read(`packages/${pkg}/package.json`)).version, "6.6.0", `${pkg} version 6.6.0`);
 }
 for (const pkg of ["chatbot-server", "chatbot-widget"]) {
   ok(fs.existsSync(new URL(`../packages/${pkg}/dist/index.js`, import.meta.url)), `${pkg} shipped dist/index.js exists`);
@@ -61,7 +61,7 @@ const widgetSrc = read("widget/ChatWidget.tsx");
 ok(widgetSrc.includes("normaliseWidgetLanguage"), "widget language normaliser");
 ok(widgetSrc.includes("/chat/history?sessionId="), "widget history restore fetch");
 ok(widgetSrc.includes("interactedRef"), "history never overwrites a sent message");
-for (const [f, min] of [["cards: safeCards(j?.data?.cards)", 3], ["sources: safeSources(j?.data?.sources)", 3], ["checkoutUrl: j?.data?.cart?.checkoutUrl", 2]]) {
+for (const [f, min] of [["cards: safeCards(j?.data?.cards, j?.data?.reply)", 3], ["sources: safeSources(j?.data?.sources)", 3], ["checkoutUrl: j?.data?.cart?.checkoutUrl", 2]]) {
   ok(widgetSrc.split(f).length - 1 >= min, `photo/text/action parity field kept: ${f}`);
 }
 ok(read("src/app/modules/ImageSearch/imagesearch.controller.ts").includes("language:"), "image-search accepts language");
@@ -225,7 +225,7 @@ try {
     const dup = await dump("dup");
     eq(dup.hosts, 1, "browser: duplicate snippet = exactly one host");
     eq(dup.state.mounts, 1, "browser: duplicate script ignored (mounts=1)");
-    eq(dup.state.version, "6.5.0", "browser: widget 6.5.0");
+    eq(dup.state.version, "6.6.0", "browser: widget 6.6.0");
     ok(dup.body.includes("history-question-marker") && dup.body.includes("history-answer-marker"), "browser: history restored on reopen");
     ok(dup.body.includes("History Card Marker"), "browser: history card rendered");
     const hidden = await dump("hidden");

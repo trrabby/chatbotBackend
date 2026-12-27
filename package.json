@@ -58,7 +58,8 @@
     "test:parent-licence": "node tests/parent-licence-status.mjs",
     "test:widget-theme": "node tests/widget-theme.mjs",
     "test:connector-evidence": "node tests/connector-evidence-routes.mjs",
-    "test:preset-audit": "node tests/preset-audit-bot.mjs"
+    "test:preset-audit": "node tests/preset-audit-bot.mjs",
+    "test:advisor-transcript": "node tests/advisor-transcript.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",

@@ -173,7 +173,7 @@ ok(/Monthly packages:/.test(d.reply) && /One-time packages:/.test(d.reply),
 ok(d.reply.includes("\u09f3700/month") && d.reply.includes("\u09f330,000 one-time")
   && d.reply.includes("\u09f31,500/month") && d.reply.includes("\u09f340,000 one-time"),
   "accurate prices retained:\n" + d.reply);
-ok(/two ways to pay for the same package/.test(d.reply) && /never pay both/.test(d.reply),
+ok(/two ways to pay/.test(d.reply) && /never both/.test(d.reply),
   "same package both ways clarified (no double-pay confusion)");
 ok(/My suggestion: start with/.test(d.reply) && /\?\s*$/.test(d.reply.trim()),
   "recommendation + next question close: " + d.reply.slice(-260));
@@ -181,21 +181,23 @@ ok(/https?:\/\/\S+/.test(d.reply) && d.reply.includes("schoolos.webcraft.com.bd"
   "links + demo retained");
 ok(d.cards.length >= 1 && d.cards.every((c) => (c.productSlug || c.slug) === "school-management"),
   "cards are school only: " + d.cards.map((c) => c.slug).join(","));
-ok(d.cards.some((c) => c.type === "package" && c.price === 700)
-  && d.cards.some((c) => c.type === "package" && c.price === 30000), "card prices intact");
+ok(d.cards.length <= 1 && d.cards.every((c) => c.type !== "package"),
+  "packages text summary only, at most one product card: " + JSON.stringify(d.cards.map((c) => c.type)));
+ok(/See packages:/.test(d.reply) && /find your best pick/i.test(d.reply),
+  "conclude see packages + find best pick:\n" + d.reply);
 
 /* BN + Banglish language match, same advisor shape */
 d = await chat("স্কুল ম্যানেজমেন্ট অ্যাপ সম্পর্কে জানতে চাই");
 ok(d.replyScript === "bn", "BN prompt: bn script, got " + d.replyScript);
 ok(!HARSH.test(d.reply) && /মাসিক প্যাকেজ:/.test(d.reply) && /এককালীন প্যাকেজ:/.test(d.reply),
   "BN grouped packages:\n" + d.reply);
-ok(/দুটোই দিতে হবে না/.test(d.reply) && /আমার পরামর্শ:/.test(d.reply), "BN clarification + recommendation");
+ok(/দুটোই নয়/.test(d.reply) && /আমার পরামর্শ:/.test(d.reply), "BN clarification + recommendation");
 ok(d.reply.includes("\u09f3\u09ed\u09e6\u09e6/মাস"), "BN price in Bangla digits: " + d.reply.slice(0, 300));
 d = await chat("school management app somporke jante chai");
 ok(d.replyScript === "banglish" && !BN_SCRIPT.test(d.reply),
   "Banglish prompt: Roman Bangla, got " + d.replyScript + ": " + d.reply.slice(0, 160));
 ok(/Masik package:/.test(d.reply) && /Ekkalin package:/.test(d.reply)
-  && /dutoi dite hobe na/.test(d.reply) && /Amar poramorsho:/.test(d.reply),
+  && /dutoi noy/.test(d.reply) && /Amar poramorsho:/.test(d.reply),
   "Banglish grouped + clarified + recommendation:\n" + d.reply);
 ok(d.reply.includes("\u09f3700/mash") && d.reply.includes("\u09f330,000 ekkalin"),
   "Banglish prices retained");
@@ -206,7 +208,7 @@ ok(!HARSH.test(d.reply) && /let me walk you through/i.test(d.reply) && /My sugge
 /* AI prompt carries the same advisor format (locked answering intact) */
 const SOP = await import("../dist/app/modules/Ai/ai.sop.js");
 const prompt = SOP.buildSopSystemPrompt({ lang: "en", nonShop: true, facts: "x" });
-ok(/ADVISOR FORMAT/.test(prompt) && /never pay both|two ways to pay/.test(prompt)
+ok(/ADVISOR FORMAT/.test(prompt) && /never both|two ways to pay/.test(prompt)
   && /Here is X and its packages/.test(prompt), "SOP non-shop advisor format present");
 
 /* ── 2. stats: live counts, soft-deleted excluded, failure isolation ── */

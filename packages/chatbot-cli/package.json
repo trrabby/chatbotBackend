@@ -1,6 +1,6 @@
 {
   "name": "@webcraft/chatbot-cli",
-  "version": "6.5.0",
+  "version": "6.6.0",
   "description": "CLI for the WebCraft Chatbot Platform: scaffold a widget install (script / React / Next) and ping a chatbot service.",
   "type": "commonjs",
   "bin": {

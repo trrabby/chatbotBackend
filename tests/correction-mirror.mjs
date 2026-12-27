@@ -165,8 +165,9 @@ noShop(d, "ki ki ponno ache");
 d = await chat("পণ্য দেখান");
 ok(d.cards.length >= 3 && d.replyScript === "bn", "পণ্য দেখান cards + BN"); noShop(d, "পণ্য দেখান");
 d = await chat("What offers are running?");
-ok(d.cards.length >= 1 && d.cards.every((c) => c.type === "package"), "offers = package cards");
-ok(d.cards[0].comparePrice > d.cards[0].price, "offers: current discounted package first");
+ok(d.cards.every((c) => c.type !== "package") && d.cards.length <= 1,
+  "offers = text summary, no package cards, at most one product card");
+ok(/৳/.test(d.reply) && /See packages:/.test(d.reply), "offers summary prices + see packages in text:\n" + d.reply);
 english(d, "offers"); noShop(d, "offers");
 ok(/current package offers/i.test(d.reply), "offers wording is package offers");
 
@@ -176,8 +177,8 @@ ok(d.cards.length >= 1 && d.cards.every((c) => (c.productSlug || c.slug) === "e-
   "e-commerce: elite cards only: " + d.cards.map((c) => c.slug).join(","));
 english(d, "e-commerce"); noShop(d, "e-commerce");
 d = await chat("What is the one time price?");
-ok(d.cards.length >= 1 && d.cards.every((c) => c.type === "package" && !/SUBSCRIPTION|MONTHLY/i.test(c.planType || "")),
-  "one-time price: one-time packages only: " + d.cards.map((c) => c.name + "/" + c.planType).join(","));
+ok(d.cards.every((c) => c.type !== "package") && /one-time/i.test(d.reply) && !/\/month/.test(d.reply),
+  "one-time price: text summary one-time only, no package cards:\n" + d.reply);
 english(d, "one time price"); noShop(d, "one time price");
 d = await chat("tell me about webcraft");
 ok(/custom software/i.test(d.reply), "about webcraft from mirror about: " + d.reply.slice(0, 160));
@@ -200,7 +201,7 @@ noShop(d, "school er jonno");
 /* 10 — discount negotiation */
 d = await chat("Can you give a larger waiver?");
 ok(/can't add an extra waiver|current published/i.test(d.reply), "waiver: polite, no unauthorized discount: " + d.reply.slice(0, 200));
-ok(d.cards.every((c) => c.type === "package"), "waiver: current offer package cards");
+ok(d.cards.every((c) => c.type !== "package") && d.cards.length <= 1, "waiver: text summary, no package cards");
 english(d, "waiver"); noShop(d, "waiver");
 d = await chat("more waver please");
 ok(/waiver|published/i.test(d.reply), "waver typo -> waiver answer"); noShop(d, "waver");
@@ -225,7 +226,7 @@ ok(/can't confirm/i.test(d.reply) && /\+8801707076736/.test(d.reply), "wrong num
 /* 5 — context follow-ups */
 const sCtx = "corr-context";
 d = await chat("What is the pricing of your packages?", sCtx);
-ok(d.cards.length >= 2, "context: generic pricing first");
+ok(d.cards.length <= 1 && d.cards.every((c) => c.type !== "package") && /Monthly packages:/.test(d.reply), "context: generic pricing summary first:\n" + d.reply);
 d = await chat("i was saying about elite store only", sCtx);
 ok(d.cards.length >= 1 && d.cards.every((c) => (c.productSlug || c.slug) === "e-commerce-website"),
   "elite store only narrows: " + d.cards.map((c) => c.slug).join(","));

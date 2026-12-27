@@ -86,7 +86,7 @@ ok(w.replyActionsOf({ leadCapture: true })[0]?.kind === "lead"
 
 // source wiring: guards used on every reply path + UI corrections
 const src = fs.readFileSync("widget/ChatWidget.tsx", "utf8");
-for (const t of ["referenceSource(msg.sources", "cardLayout(msg.cards.length",
+for (const t of ["referenceSource(msg.sources", "cardLayout(matched.cards.length",
   "cb-leadprompt", "noteReplyScript(data)", "noteReplyScript(j?.data)",
   "safeSources(data.sources)", "safeSources(j?.data?.sources)",
   "cb-recbar", "cb-recdot", "cb-recwave", "cancelVoice", "finishVoice",
@@ -187,5 +187,73 @@ ok(src.includes("cb-profileoverlay") && src.includes("openProfile(msg.role")
   && src.includes('bnChrome ? "আপনি" : "You"'),
   "avatar modal bot summary + user pen/name/bio/localStorage/20-word cap");
 ok(bundle.includes("cb-profileoverlay"), "bundle carries avatar modal");
+
+// 27 Dec display correction: title dedupe, feature prefixes, trial
+// truth, reply order/limit, concise greeting (frontend parity).
+ok(w.cleanCardTitle("Chatbot Starter — Chatbot Starter") === "Chatbot Starter"
+  && w.cleanCardTitle("Chatbot Starter Chatbot Starter") === "Chatbot Starter"
+  && w.cleanCardTitle("Elite Store — Fashion & Electronics")
+    === "Elite Store — Fashion & Electronics", "title repeats collapse");
+ok(w.stripTitlePrefix("Chatbot Starter — answers 24/7", ["Chatbot Starter"])
+    === "answers 24/7", "tagline title prefix remainder only");
+ok(w.cleanFeatureText("✓ Feature: 24/7 answers") === "24/7 answers"
+  && w.cleanFeatureText("✅ সুবিধা: দিনরাত উত্তর") === "দিনরাত উত্তর"
+  && w.cleanFeatureText("Free delivery: nationwide")
+    === "Free delivery: nationwide", "feature prefixes cleaned");
+ok(w.stripTrialClaim("Answers 24/7. 7-day free trial included.", false)
+    === "Answers 24/7."
+  && w.stripTrialClaim("Start free trial", false) === ""
+  && w.stripTrialClaim("7-day free trial", true) === "7-day free trial"
+  && w.stripTrialClaim("No free trial — paid from day one", false)
+    === "No free trial — paid from day one"
+  && w.cardTrialOf({ trialDays: 7 }) && !w.cardTrialOf({}),
+  "trial claim only with explicit trial field");
+const pool27 = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"].map((n, i) =>
+  ({ name: `${n} Plan`, price: (i + 1) * 100, slug: `${n.toLowerCase()}-plan` }));
+ok(w.cardsForReply(pool27, "Gamma Plan first, then Alpha Plan.").cards
+    .map((c) => c.name).join(",") === "Gamma Plan,Alpha Plan"
+  && w.cardsForReply(pool27, "Gamma Plan first, then Alpha Plan.").limited,
+  "reply enumeration order + limit");
+ok(w.cardsForReply(pool27, "Here are 3 packages.").cards.length === 3
+  && w.cardsForReply(pool27, "আপনার জন্য ৩টি প্যাকেজ আছে।").cards.length === 3
+  && w.statedCardCount("Monthly price is 500 taka.") === null,
+  "stated count caps EN/BN");
+ok(w.cardsForReply(pool27, "Gamma Plan suits you.").cards[0].name === "Gamma Plan"
+  && w.cardsForReply(pool27, "Gamma Plan suits you.").cards.length === 5,
+  "single mention reorders only");
+const bilingual27 = "আসসালামু আলাইকুম! আমি সহকারী। জিজ্ঞেস করুন। / Ask me about pricing.";
+ok(w.conciseGreeting(bilingual27, "bn").startsWith("আসসালামু")
+  && !w.conciseGreeting(bilingual27, "bn").includes("Ask me")
+  && w.conciseGreeting(bilingual27, "en") === "Ask me about pricing."
+  && w.conciseGreeting("Hello! Ask me. More. Even more.", "en")
+    === "Hello! Ask me.", "greeting concise + single language");
+ok(src.includes("cardsForReply(msg.cards, msg.text)")
+  && src.includes("matched.limited")
+  && src.includes("safeCards(data.cards, data.reply)")
+  && src.includes("conciseGreeting(")
+  && src.includes("greetingOnlyRef"), "27 Dec wiring in widget source");
+
+
+// Owner addition: no auto-scroll on response + package summary conclusion.
+ok(w.isNearBottom({ scrollTop: 900, clientHeight: 400, scrollHeight: 1300 })
+  && !w.isNearBottom({ scrollTop: 200, clientHeight: 400, scrollHeight: 1300 }),
+  "near-bottom threshold");
+ok(!src.includes("bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }); }, [msgs, open, vp.h])")
+  && src.includes("nearBottomRef") && src.includes("cb-newbelow")
+  && src.includes('scrollBodyToBottom("smooth")')
+  && src.includes("onBodyUserScrollIntent"),
+  "no auto-scroll wiring + down-arrow indicator");
+const pkgPool27 = ["Starter", "Growth", "Pro"].map((n, i) => ({
+  type: "package", name: `Chatbot ${n}`, price: 500 + i, planType: "subscription",
+  slug: `chatbot-${n.toLowerCase()}`,
+  ctaUrl: "https://webcraft.com.bd/packages/chatbot" }));
+const summary27 = "Monthly packages:\n\u2022 Chatbot Starter \u2014 \u09f3500/month\n\u2022 Chatbot Growth \u2014 \u09f3999/month\n\u2022 Chatbot Pro \u2014 \u09f31,999/month";
+ok(w.isPackageTextSummary(pkgPool27, summary27)
+  && !w.isPackageTextSummary(pkgPool27, "Chatbot Growth first, then Chatbot Starter.")
+  && w.packagesUrlOf(pkgPool27) === "https://webcraft.com.bd/packages/chatbot",
+  "package summary detected, short intro not, shared packages URL");
+ok(src.includes("isPackageTextSummary(msg.cards, msg.text)")
+  && src.includes("cb-pkgconclude") && src.includes("See packages")
+  && src.includes("Find best pick"), "conclusion wiring in widget source");
 
 console.log(`widget-display: ${n} pass, 0 fail`);

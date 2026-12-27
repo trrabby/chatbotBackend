@@ -1,6 +1,6 @@
 {
   "name": "@webcraft/chatbot-server",
-  "version": "6.5.0",
+  "version": "6.6.0",
   "description": "Server SDK for the WebCraft Chatbot Platform: config from env, chat/knowledge client, AI tool definitions, portal SSO tokens, WebCraft provisioning/report helpers.",
   "type": "module",
   "main": "dist/index.js",

@@ -29,7 +29,7 @@ import { ReviewsService } from "../Reviews/reviews.service";
 import { SettingsService } from "../Settings/settings.service";
 import { ShoppingResult, ShoppingService } from "../Shopping/shopping.service";
 import { runAnswering, type AnsweringResult } from "../Answering/answering.pipeline";
-import { dedupeSources, getClientRouting, mirrorAnswerFor, sanitiseCards, type MirrorCard } from "../Mirror/mirror.service";
+import { advisorSignals, dedupeSources, getClientRouting, hasTrialClaim, mirrorAnswerFor, sanitiseCards, type MirrorCard } from "../Mirror/mirror.service";
 export interface ChatReply { sessionId: string; reply: string; intent: string; language: Lang; products: ShopProduct[]; recommendations: ShopProduct[]; sources: SourceLink[]; quickReplies: string[];
   /** V4: tap-to-shop menu actions for this reply (widget buttons / Messenger quick replies). */
   actions: MenuAction[]; /** V4: cart snapshot after a shopping action. */ cart?: ShoppingResult["cart"];
@@ -639,7 +639,28 @@ export const ChatService = {
           // by the grounded advisor fallback (same prices/links/cards).
           const harshDump = /^\s*Here (is|are)\b[^\n]{0,80}\b(packages?|products?|services?|pricing|offers?)\b[^\n]*:/im.test(reply)
             || /\band its packages\s*:/i.test(reply);
-          if (shopFail || wrongScript || englishList || harshDump || !reply.trim()) reply = mirror.fallback;
+          // Transcript guard: highlighted-push, unproven trial, feature
+          // group prefixes, or future features claimed current in an AI
+          // rewrite -> grounded fallback (same cards/prices).
+          const sig = advisorSignals(input.message);
+          const recAt = Math.max(reply.toLowerCase().lastIndexOf("suggest"),
+            reply.toLowerCase().lastIndexOf("recommend"), reply.lastIndexOf("পরামর্শ"),
+            reply.toLowerCase().lastIndexOf("poramorsho"));
+          const recSegment = recAt >= 0 ? reply.slice(recAt) : "";
+          const highlightedPush = /highlighted package|হাইলাইট করা প্যাকেজ|highlight kora package/i.test(reply)
+            || (!sig.oneTime && !sig.scale && mirror.cards.some((c) =>
+              c.highlighted && c.type === "package"
+              && !/SUBSCRIPTION|MONTHLY|RECURRING/i.test(c.planType || "")
+              && recSegment.toLowerCase().includes(
+                (c.name.split("—").pop() || c.name).trim().toLowerCase())));
+          const trialSlip = hasTrialClaim(reply)
+            && !mirror.cards.some((c) => (c.trialDays ?? 0) > 0);
+          const prefixSlip = /(?:^|[•\-\n]\s*)(?:storefront(?:\s*&\s*shopping)?|catalog(?:ue)?|chatbot|স্টোরফ্রন্ট|ক্যাটালগ|চ্যাটবট)\s*[:：]/im.test(reply);
+          const futureSlip = reply.split(/(?<=[.!?।])\s+|\n+/).some((seg) =>
+            /\bgift\s*(?:mode|wrapping|wrap)\b|\b(?:image|photo|picture)\s+search\b|গিফট/i.test(seg)
+            && !/coming soon|শীঘ্রই|future|আসছে/i.test(seg));
+          if (shopFail || wrongScript || englishList || harshDump || highlightedPush
+            || trialSlip || prefixSlip || futureSlip || !reply.trim()) reply = mirror.fallback;
         }
         products = []; // structured mirror cards replace shop product cards
         cards = sanitiseCards(mirror.cards);
@@ -997,15 +1018,17 @@ export const ChatService = {
       // is configured; the familiar template is the fallback.
       // Correction round: non-shop clients greet as what they are.
       const { facts } = nonShop
-        ? { facts: "This is a software/agency/informative business. Greet warmly and offer help with products, services, packages, pricing, or starting a project. Never mention a shop catalogue, cart, stock, delivery or order tracking." }
+        ? { facts: "This is a software/agency/informative business. Greet back in ONE short sentence and ask what they would like to know (products, packages, pricing, or starting a project). No capability list. Never mention a shop catalogue, cart, stock, delivery or order tracking." }
         : await shopFactsForAi();
       const greetFallback = nonShop
-        ? txt3(script, "Hello! I can help with our products, services, packages and pricing, or with starting a project. What would you like to know?",
-            "হ্যালো! আমি আমাদের পণ্য, সেবা, প্যাকেজ ও মূল্য সম্পর্কে, অথবা প্রজেক্ট শুরু করতে সাহায্য করতে পারি। আপনি কী জানতে চান?",
-            "Hello! Ami amader ponno, seba, package o dam somporke, othoba project shuru korte sahajjo korte pari. Apni ki jante chan?")
-        : txt(lang, "Hello! I can help you find products, check shipping costs, track a shipment or a verified order, or explain what a product is good for. What are you looking for?", "হ্যালো! আমি পণ্য খুঁজতে, শিপিং খরচ জানতে, পার্সেল বা যাচাই করা অর্ডার ট্র্যাক করতে এবং পণ্য কী কাজে লাগে তা জানাতে সাহায্য করতে পারি। আপনি কী খুঁজছেন?");
+        ? txt3(script, "Hello! What would you like to know — our products, packages, or pricing?",
+            "হ্যালো! কী জানতে চান — আমাদের পণ্য, প্যাকেজ, নাকি মূল্য?",
+            "Hello! Ki jante chan — amader ponno, package, naki dam?")
+        : txt(lang, "Hello! What are you looking for today?", "হ্যালো! আজ কী খুঁজছেন?");
       const res = await pipelineAnswer({ extraFacts: facts, fallbackReply: greetFallback });
       if (!res || res.kind === "none") reply = await aiCompose(lang, input.message, facts, greetFallback, aiCtx);
+      // Concise greeting: a long AI capability dump becomes the short line.
+      if (reply.trim().length > 220) reply = greetFallback;
       if (nonShop && /(catalogue|flash sale|coupon|cart|stock|delivery|track)/i.test(reply)) reply = greetFallback;
     }
     else if (intent === "human") {
