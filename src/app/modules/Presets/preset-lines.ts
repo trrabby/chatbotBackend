@@ -94,15 +94,17 @@ export type ClientUrlValues = Partial<Record<PresetUrlPlaceholderField, string |
 export function normaliseBusinessType(raw: unknown): PresetBusinessType {
   const t = String(raw || "").trim().toLowerCase().replace(/[\s_]+/g, "-");
   if (!t) return "generic";
-  if (/(webcraft|agency|software-company|it-company)/.test(t)) return "webcraft";
-  // Real estate before ecommerce/apartment: "property shop", "flat sale"
-  // and "housing developer" are sellers, not shops or resident housing.
-  if (/(real-?estate|realtor|propert|housing-developer|land-sale|plot-sale|flat-sale|রিয়েল-?এস্টেট)/.test(t)) return "real-estate";
-  if (/(e-?commerce|shop|store|retail|elite|fashion|grocery)/.test(t)) return "ecommerce";
-  if (/(school|college|madrasa|education|academy|university|institute)/.test(t)) return "school";
-  if (/(apartment|housing|residential|owner|flat|building|society)/.test(t)) return "apartment";
-  if (/(informative|info|website|platform|service|agency|clinic|restaurant|consult)/.test(t)) return "informative";
   if ((PRESET_BUSINESS_TYPES as string[]).includes(t)) return t as PresetBusinessType;
+  if (PRESET_BUSINESS_TYPE_ALIASES[t]) return PRESET_BUSINESS_TYPE_ALIASES[t];
+  // School/education BEFORE shop words: "School Store"/"schoolos" is a
+  // school client, never ecommerce (live bug 27 Dec: School Clerk showed
+  // shop greeting + Shop by category / Track my order chips).
+  if (/(school|schoolos|college|madrasa|education|academy|university|institute|স্কুল)/.test(t)) return "school";
+  if (/(webcraft|agency|software-company|it-company)/.test(t)) return "webcraft";
+  if (/(real-?estate|realtor|propert|housing-developer|land-sale|plot-sale|flat-sale|রিয়েল-?এস্টেট)/.test(t)) return "real-estate";
+  if (/(apartment|housing|residential|flat|building|society)/.test(t)) return "apartment";
+  if (/(e-?commerce|shop|store|retail|elite|fashion|grocery)/.test(t)) return "ecommerce";
+  if (/(informative|info|website|platform|service|clinic|restaurant|consult)/.test(t)) return "informative";
   return "generic";
 }
 
@@ -142,8 +144,12 @@ const DEFAULTS: Record<PresetBusinessType, Omit<PresetLine, "enabled" | "order">
     line("admission", "Admission information", "ভর্তির তথ্য", "book", "send-query",
       "Tell me about admission", "ভর্তি সম্পর্কে জানতে চাই"),
     line("fees", "Fees", "বেতন ও ফি", "wallet", "send-query", "What are the fees?", "বেতন ও ফি কত?"),
-    line("routine", "Class routine", "ক্লাস রুটিন", "clock", "send-query", "What is the class routine?", "ক্লাস রুটিন কী?"),
-    line("transport", "Transport", "পরিবহন", "truck", "send-query", "Is transport available?", "পরিবহন সুবিধা আছে কি?"),
+    line("notices", "Latest notices", "সর্বশেষ নোটিশ", "bell", "send-query",
+      "What are the latest notices?", "সর্বশেষ নোটিশ কী?"),
+    line("classes", "Classes", "ক্লাসসমূহ", "calendar", "send-query",
+      "Which classes are available?", "কোন কোন ক্লাস আছে?"),
+    line("contact", "Contact the school", "স্কুলে যোগাযোগ", "pin", "send-query",
+      "How can I contact the school?", "স্কুলে যোগাযোগের উপায় কী?"),
     line("visit-website", "School website", "স্কুলের ওয়েবসাইট", "link", "open-link",
       "Open the school website", "স্কুলের ওয়েবসাইট খুলুন", "{websiteUrl}/admission"),
     line("office-callback", "Talk to the office", "অফিসে কথা বলুন", "phone", "lead",
@@ -387,12 +393,39 @@ export interface ResolvedPresetLines {
   source: "client" | "platform" | "default";
   businessType: PresetBusinessType;
 }
-/** Stored value wins; unset/invalid falls back to businessType defaults. */
+/** Effective type: an explicit connector preset (school/apartment/…)
+ *  is the owner's project selection and wins over a stale/wrong stored
+ *  businessType; then stored businessType; then the client name/domain
+ *  the owner set (e.g. "School Clerk", schoolos.…). */
+export function effectiveBusinessType(opts: {
+  businessType?: unknown; connectorPreset?: unknown; name?: unknown; domain?: unknown;
+}): PresetBusinessType {
+  const preset = String(opts.connectorPreset || "").trim().toLowerCase();
+  const presetMap: Record<string, PresetBusinessType> = {
+    school: "school", apartment: "apartment", webcraft: "webcraft",
+    "real-estate": "real-estate", ecommerce: "ecommerce", elite: "ecommerce", "elite-store": "ecommerce",
+  };
+  if (presetMap[preset]) return presetMap[preset];
+  const bt = normaliseBusinessType(opts.businessType);
+  if (bt !== "generic") return bt;
+  const hint = normaliseBusinessType(`${opts.name || ""} ${opts.domain || ""}`);
+  return hint;
+}
+const sameLines = (a: PresetLine[], b: PresetLine[]) =>
+  a.length === b.length && a.every((l, i) => l.id === b[i].id
+    && l.labelEn === b[i].labelEn && l.action === b[i].action && l.enabled === b[i].enabled);
+/** Stored value wins; unset/invalid falls back to businessType defaults.
+ *  Self-heal: a stored set IDENTICAL to another type's seeded defaults
+ *  (seeded at create before the type was fixed) is replaced by the
+ *  effective type's defaults — customised sets are never touched. */
 export function resolvePresetLines(opts: {
   stored?: unknown; storedSource?: string; businessType?: unknown;
 }): ResolvedPresetLines {
   const businessType = normaliseBusinessType(opts.businessType);
   const parsed = parseStoredPresetLines(opts.stored);
+  if (parsed && parsed.length && !sameLines(parsed, defaultPresetLines(businessType))
+    && PRESET_BUSINESS_TYPES.some((t) => t !== businessType && sameLines(parsed, defaultPresetLines(t))))
+    return { presetLines: defaultPresetLines(businessType), source: "default", businessType };
   if (parsed) return {
     presetLines: parsed,
     source: opts.storedSource === "platform" ? "platform" : "client",

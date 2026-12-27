@@ -32,7 +32,8 @@ import {
 } from "./mirror.settings";
 import { normaliseFuzzyMessage } from "../Chat/fuzzy";
 import { txt3, type ReplyScript } from "../Language/language";
-import { normaliseBusinessType, type PresetBusinessType } from "../Presets/preset-lines";
+import { effectiveBusinessType, normaliseBusinessType, type PresetBusinessType } from "../Presets/preset-lines";
+import { loadConnectorRoutes } from "../Connector/connector.routes-config";
 
 const db = prisma as any;
 export const MIRROR_STATUS_KEY = "__mirror_status";
@@ -938,7 +939,11 @@ export async function getClientRouting(clientKey: string): Promise<ClientRouting
     db.clientConfig.findUnique({ where: { clientKey } }).catch(() => null),
     getMirrorSettings(clientKey).catch(() => null),
   ]);
-  const businessType = normaliseBusinessType(row?.businessType || row?.config?.businessType);
+  const routesCfg: any = await loadConnectorRoutes(clientKey).catch(() => null);
+  const businessType = effectiveBusinessType({
+    businessType: row?.businessType || row?.config?.businessType,
+    connectorPreset: routesCfg?.preset, name: row?.shopName,
+    domain: (row?.allowedDomains || [])[0] || row?.config?.domain });
   const mirrorEnabled = settings?.enabled === true;
   const nonShop = mirrorEnabled
     || ["webcraft", "informative", "school", "apartment", "real-estate"].includes(businessType);

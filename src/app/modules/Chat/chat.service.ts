@@ -413,6 +413,7 @@ export const ChatService = {
     // NOT shops — no catalogue/flash/coupon/cart/stock routing for them.
     const routing = await getClientRouting(clientKey).catch(() => null);
     const nonShop = routing?.nonShop === true;
+    const bizType = routing?.businessType;
     const aiCtx: AiCtx = {
       script, nonShop,
       history: mem.history.slice(-12),
@@ -1020,7 +1021,11 @@ export const ChatService = {
       const { facts } = nonShop
         ? { facts: "This is a software/agency/informative business. Greet back in ONE short sentence and ask what they would like to know (products, packages, pricing, or starting a project). No capability list. Never mention a shop catalogue, cart, stock, delivery or order tracking." }
         : await shopFactsForAi();
-      const greetFallback = nonShop
+      const greetFallback = bizType === "school"
+        ? txt3(script, "Hello! Ask me about admission, fees, notices or classes — what would you like to know?",
+            "হ্যালো! ভর্তি, বেতন ও ফি, নোটিশ বা ক্লাস সম্পর্কে জিজ্ঞেস করুন — কী জানতে চান?",
+            "Hello! Vorti, beton o fee, notice ba class somporke jigges korun — ki jante chan?")
+        : nonShop
         ? txt3(script, "Hello! What would you like to know — our products, packages, or pricing?",
             "হ্যালো! কী জানতে চান — আমাদের পণ্য, প্যাকেজ, নাকি মূল্য?",
             "Hello! Ki jante chan — amader ponno, package, naki dam?")
@@ -1385,7 +1390,13 @@ export const ChatService = {
       // V6 K-04: client knowledge first — grounded in published chunks only;
       // private-tier chunks need a verified user (internal flag or shop JWT).
       const { facts } = await shopFactsForAi();
-      const aboutFallback = txt(lang,
+      const aboutFallback = bizType === "school" ? txt(lang,
+        "I'm the school's virtual assistant. I can help with admission information, fees, latest notices, classes and how to contact the school office. What would you like to know?",
+        "আমি স্কুলের ভার্চুয়াল অ্যাসিস্ট্যান্ট। ভর্তির তথ্য, বেতন ও ফি, সর্বশেষ নোটিশ, ক্লাস এবং স্কুল অফিসে যোগাযোগের উপায় জানাতে পারি। কী জানতে চান?")
+        : nonShop ? txt(lang,
+        "I'm this organisation's virtual assistant. Ask me about our services, pricing or how to contact us — how can I help?",
+        "আমি এই প্রতিষ্ঠানের ভার্চুয়াল অ্যাসিস্ট্যান্ট। আমাদের সেবা, মূল্য বা যোগাযোগের উপায় সম্পর্কে জিজ্ঞেস করুন — কীভাবে সাহায্য করতে পারি?")
+        : txt(lang,
         "I'm this shop's virtual assistant — a chatbot here to make shopping easier. I can show you products and categories, check prices and stock, quote shipping costs, track a parcel or your order, help with returns and exchanges, check coupon codes and offers, and explain what a product is good for. Just tell me what you need!",
         "আমি এই শপের ভার্চুয়াল অ্যাসিস্ট্যান্ট — কেনাকাটা সহজ করতে এখানে আছি। আমি পণ্য ও ক্যাটাগরি দেখাতে, দাম ও স্টক জানাতে, শিপিং খরচ বলতে, পার্সেল বা অর্ডার ট্র্যাক করতে, রিটার্ন ও এক্সচেঞ্জে সাহায্য করতে, কুপন ও অফার যাচাই করতে এবং পণ্য কী কাজে লাগে তা বোঝাতে পারি। আপনার যা দরকার শুধু বলুন!");
       const res = await pipelineAnswer({
@@ -1394,9 +1405,7 @@ export const ChatService = {
       });
       if (!res || res.kind === "none") {
         const ai = await aiConverse(lang, input.message, facts, aiCtx);
-        reply = ai || txt(lang,
-          "I'm this shop's virtual assistant — a chatbot here to make shopping easier. I can show you products and categories, check prices and stock, quote shipping costs, track a parcel or your order, help with returns and exchanges, check coupon codes and offers, and explain what a product is good for. Just tell me what you need!",
-          "আমি এই শপের ভার্চুয়াল অ্যাসিস্ট্যান্ট — কেনাকাটা সহজ করতে এখানে আছি। আমি পণ্য ও ক্যাটাগরি দেখাতে, দাম ও স্টক জানাতে, শিপিং খরচ বলতে, পার্সেল বা অর্ডার ট্র্যাক করতে, রিটার্ন ও এক্সচেঞ্জে সাহায্য করতে, কুপন ও অফার যাচাই করতে এবং পণ্য কী কাজে লাগে তা বোঝাতে পারি। আপনার যা দরকার শুধু বলুন!");
+        reply = ai || aboutFallback;
       } else if (res.matched.some((m) => m.kind === "memory")) intent = "knowledge" as typeof intent;
     }
     else if (intent === "usefulness") {
@@ -1664,7 +1673,7 @@ export const ChatService = {
     // Messenger, where it renders as quick replies).
     const actions: MenuAction[] = menuEnabled && !nonShop && (replyIntent === "greeting" || replyIntent === "menu" || intent === "about") ? menuFor(lang) : [];
     const out: ChatReply = { sessionId: input.sessionId || "", reply, intent: handledByFlow ? replyIntent : intent, language: lang, replyScript: script, products, recommendations, sources,
-      answerLogId: answeringLogId, feedbackId: answeringLogId, faqEntryId: answeringFaqId, answering: answeringMeta, quickReplies: flowQuickReplies ?? suggestionsFor({ lang, intent: handledByFlow ? replyIntent : intent, productCount: products.length, firstProductOutOfStock: products.length > 0 && products[0].stock !== undefined && products[0].stock <= 0, pending: mem.pendingFlow?.kind === "checkout" ? undefined : mem.pendingFlow?.kind, shoppingEnabled: shopConfig.cartActionsEnabled, hadNoResults, shopUnavailable, nonShop, script }), actions, cart, cards, mirror: mirrorMeta, hasMore: listingHasMore || undefined };
+      answerLogId: answeringLogId, feedbackId: answeringLogId, faqEntryId: answeringFaqId, answering: answeringMeta, quickReplies: flowQuickReplies ?? suggestionsFor({ lang, intent: handledByFlow ? replyIntent : intent, productCount: products.length, firstProductOutOfStock: products.length > 0 && products[0].stock !== undefined && products[0].stock <= 0, pending: mem.pendingFlow?.kind === "checkout" ? undefined : mem.pendingFlow?.kind, shoppingEnabled: shopConfig.cartActionsEnabled, hadNoResults, shopUnavailable, nonShop, businessType: bizType, script }), actions, cart, cards, mirror: mirrorMeta, hasMore: listingHasMore || undefined };
     out.sessionId = await persist(input.sessionId, clientKey, input.visitorId, input.message, out, channel, replyTo);
     await SessionMemoryService.save(clientKey, out.sessionId).catch(() => undefined);
     if (unanswered) await AdminService.logUnanswered(clientKey, input.message, intent, out.sessionId);

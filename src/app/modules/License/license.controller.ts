@@ -5,7 +5,8 @@ import { noteWidgetVersion } from "../Developer/dev.service";
 import { SettingsService } from "../Settings/settings.service";
 import { LicenseService } from "./license.service";
 import { prisma } from "../../../shared/prisma";
-import { publicPresetLines, resolvePresetLines } from "../Presets/preset-lines";
+import { effectiveBusinessType, publicPresetLines, resolvePresetLines } from "../Presets/preset-lines";
+import { loadConnectorRoutes } from "../Connector/connector.routes-config";
 import { clientUrlValues } from "../Presets/client-urls";
 import { resolveClientTheme } from "../Settings/theme.service";
 // Public config the widget calls before rendering: renders nothing if disabled.
@@ -55,10 +56,15 @@ export const LicenseController = {
     // older widgets) derive from send-query/lead presets.
     const clientRow: any = clientKey
       ? await (prisma as any).clientConfig.findUnique({ where: { clientKey } }).catch(() => null) : null;
+    const routesCfg: any = clientKey ? await loadConnectorRoutes(clientKey).catch(() => null) : null;
     const presets = resolvePresetLines({
       stored: resolved?.presetLines,
       storedSource: resolved?.sources?.chatbot_preset_lines === "db" ? "client" : undefined,
-      businessType: clientRow?.businessType || clientRow?.config?.businessType,
+      businessType: effectiveBusinessType({
+        businessType: clientRow?.businessType || clientRow?.config?.businessType,
+        connectorPreset: routesCfg?.preset, name: clientRow?.shopName,
+        domain: (clientRow?.allowedDomains || [])[0] || clientRow?.config?.domain,
+      }),
     });
     // Phase 3: {websiteUrl}-style placeholder urls resolve against the
     // client's editable URLs (unresolved -> site-relative remainder).
@@ -86,7 +92,7 @@ export const LicenseController = {
       shoppingEnabled: enabled && shopping.enabled,
       giftEnabled: enabled && gift.enabled,
       messengerEnabled: enabled && messenger.enabled,
-      menu: menuEnabled && (presets.businessType === "ecommerce" || !clientRow?.businessType) ? menuFor(lang) : [],
+      menu: menuEnabled && presets.businessType === "ecommerce" ? menuFor(lang) : [],
       presetLines, presetLinesSource: presets.source, businessType: presets.businessType,
       // Phase 3 integration: the resolved client URLs ride along so the
       // frontend own-widget / fallback chat resolves {websiteUrl} /

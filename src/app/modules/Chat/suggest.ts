@@ -17,7 +17,7 @@ export interface SuggestInput {
   shoppingEnabled?: boolean; leadAsked?: boolean; hadNoResults?: boolean; shopUnavailable?: boolean; loggedIn?: boolean;
   /** Correction round: agency/informative/mirror (non-shop) clients get
    *  project quick messages, never the generic e-commerce list. */
-  nonShop?: boolean; script?: "en" | "bn" | "banglish";
+  nonShop?: boolean; businessType?: string; script?: "en" | "bn" | "banglish";
 }
 const L = (lang: Lang, en: string, bn: string) => txt(lang, en, bn);
 export function suggestionsFor(c: SuggestInput): string[] {
@@ -31,6 +31,13 @@ export function suggestionsFor(c: SuggestInput): string[] {
     const push3 = (en: string, bn: string, roman: string) => {
       const v = t3(en, bn, roman); if (!out.includes(v)) out.push(v);
     };
+    if (c.businessType === "school") {
+      if (["greeting","menu","about","smalltalk","human"].includes(c.intent)) return out;
+      push3("Admission information", "ভর্তির তথ্য", "Vortir tottho");
+      push3("Fees", "বেতন ও ফি", "Beton o fee");
+      push3("Latest notices", "সর্বশেষ নোটিশ", "Sorboshesh notice");
+      return out.slice(0, 3);
+    }
     switch (c.intent) {
       case "greeting": case "menu": case "about": case "smalltalk": case "human":
         return out; // preset lines (settings, project-wise) are the start list
