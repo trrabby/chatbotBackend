@@ -1,6 +1,8 @@
 # WebCraft Chatbot Platform — V7
 
 **One platform, many clients.** A separate, resellable customer-chatbot
+
+> 28 Dec 2026: School unified route is exactly `https://schoolapi.webcraft.com.bd/api/bot/public/all` (Backend base URL `https://schoolapi.webcraft.com.bd`, never `api.schoolapi…`); discovery preserves a backend host and self-heals a stored `api.<x>api` host. Paste the client secret value in Backend Routes → Secret value (encrypted, never shown) — no server env var name is required for School.
 service: each client (shop, school, apartment, any business) gets its own
 portal, knowledge base, settings, channels and licence — on one deployment.
 **WebCraft is OPTIONAL.** Each client has exactly one licence commander:

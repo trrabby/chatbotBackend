@@ -48,6 +48,10 @@ export interface ConnectorConfig {
   baseUrl?: string;
   authHeader?: string;
   authEnv?: string;
+  /** Transient pasted secret: encrypted into connectorRoutes on save,
+   *  never stored in the legacy mirror or returned. */
+  authSecret?: string;
+  secretSet?: boolean;
   endpoints?: { products?: string; product?: string; order?: string;
     properties?: string; property?: string; services?: string; packages?: string };
   listPath?: string;
@@ -103,6 +107,8 @@ export function normaliseConnectorConfig(raw: any): ConnectorConfig | null {
     baseUrl: raw.baseUrl ? String(raw.baseUrl).replace(/\/+$/, "") : undefined,
     authHeader: raw.authHeader ? String(raw.authHeader) : undefined,
     authEnv: raw.authEnv ? String(raw.authEnv) : undefined,
+    authSecret: typeof (raw.authSecret ?? raw.auth?.secret) === "string" && (raw.authSecret ?? raw.auth?.secret).trim()
+      ? String(raw.authSecret ?? raw.auth?.secret).trim() : undefined,
     endpoints: raw.endpoints && typeof raw.endpoints === "object" ? raw.endpoints : undefined,
     listPath: raw.listPath ? String(raw.listPath) : undefined,
     itemPath: raw.itemPath ? String(raw.itemPath) : undefined,
@@ -291,7 +297,8 @@ export const ConnectorService = {
           fieldMapping: cfg.fieldMap || cfg.listPath || cfg.itemPath
             ? { listPath: cfg.listPath, itemPath: cfg.itemPath, fields: cfg.fieldMap }
             : seed?.fieldMapping ?? existing?.fieldMapping,
-          auth: { headerName: cfg.authHeader, envName: cfg.authEnv },
+          auth: { headerName: cfg.authHeader, envName: cfg.authEnv ?? "",
+            ...(cfg.authSecret ? { secret: cfg.authSecret } : {}) },
           timeoutMs: cfg.timeoutMs ?? existing?.timeoutMs,
         }, { confirmOverwrite: raw?.confirmOverwrite === true });
         savedView = connectorRoutesView(saved);
@@ -302,6 +309,7 @@ export const ConnectorService = {
         if (e?.status && e.status < 500) throw e;
       }
     }
+    delete cfg.authSecret; // encrypted at rest in connectorRoutes only
     // Re-read: saveConnectorRoutes updated config.connectorRoutes; merging
     // into the stale row would clobber it.
     const fresh: any = await prisma.clientConfig.findUnique({ where: { clientKey } }).catch(() => null);

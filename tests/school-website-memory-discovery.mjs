@@ -103,6 +103,52 @@ ok(crawl.deriveBackendCandidates("https://www.example.com/")[0].origin === "http
 ok(crawl.deriveBackendCandidates("https://schoolos.webcraft.com.bd/",
   { backendBaseUrl: "https://configured.example.com" })[0].via === "configured backendBaseUrl",
   "configured backendBaseUrl tried first");
+/* 28 Dec owner report: discovery invented api.schoolapi… — never again */
+const fromBackendHost = crawl.deriveBackendCandidates("https://schoolapi.webcraft.com.bd/");
+ok(fromBackendHost.length === 1
+  && fromBackendHost[0].url === "https://schoolapi.webcraft.com.bd/api/bot/public/all",
+  "schoolapi host preserved exactly, sole candidate, no api.schoolapi");
+const configuredOnly = crawl.deriveBackendCandidates("https://schoolapi.webcraft.com.bd/",
+  { backendBaseUrl: "https://schoolapi.webcraft.com.bd" });
+ok(configuredOnly.length === 1
+  && configuredOnly[0].url === "https://schoolapi.webcraft.com.bd/api/bot/public/all",
+  "configured schoolapi + schoolapi start: one exact candidate, no invented hosts");
+const healedHost = crawl.deriveBackendCandidates("https://api.schoolapi.webcraft.com.bd/");
+ok(healedHost.length === 1
+  && healedHost[0].url === "https://schoolapi.webcraft.com.bd/api/bot/public/all",
+  "stored api.schoolapi self-heals to schoolapi");
+const osCands = crawl.deriveBackendCandidates("https://schoolos.webcraft.com.bd/");
+ok(osCands[0].url === "https://schoolapi.webcraft.com.bd/api/bot/public/all"
+  && !osCands.some((c) => /api\.school|schoolosapi/.test(c.url)),
+  "schoolos derives schoolapi only, no api.schoolos/schoolosapi guesses");
+const fullUrlBase = cfg.normaliseConnectorRoutes({
+  preset: "school",
+  backendBaseUrl: "https://schoolapi.webcraft.com.bd/api/bot/public/all",
+  websiteUrl: "https://schoolos.webcraft.com.bd" });
+ok(fullUrlBase.backendBaseUrl === "https://schoolapi.webcraft.com.bd"
+  && cfg.resolveRouteUrl(fullUrlBase, "botPublicAll") === "https://schoolapi.webcraft.com.bd/api/bot/public/all",
+  "full unified URL in Backend base URL normalises to origin, path never doubled");
+const doubledHostBase = cfg.normaliseConnectorRoutes({
+  preset: "school", backendBaseUrl: "https://api.schoolapi.webcraft.com.bd",
+  websiteUrl: "https://schoolos.webcraft.com.bd" });
+ok(doubledHostBase.backendBaseUrl === "https://schoolapi.webcraft.com.bd"
+  && cfg.resolveRouteUrl(doubledHostBase, "botPublicAll") === "https://schoolapi.webcraft.com.bd/api/bot/public/all",
+  "api.schoolapi backendBaseUrl self-heals to schoolapi on save/load");
+
+/* pasted secret: encrypted at rest, sent in header, never in view */
+const secretCfg = cfg.normaliseConnectorRoutes({
+  preset: "school", backendBaseUrl: "https://schoolapi.webcraft.com.bd",
+  websiteUrl: "https://schoolos.webcraft.com.bd",
+  authHeader: "x-chatbot-client-secret", authEnv: "", authSecret: "school-secret-123" });
+ok(secretCfg.auth.secretSet === true && !!secretCfg.auth.secretEncrypted
+  && !secretCfg.auth.secretEncrypted.includes("school-secret-123")
+  && !secretCfg.auth.envName,
+  "pasted secret encrypted, no env name required for school");
+ok(cfg.authHeadersForRoute(secretCfg, cat.catalogByKey.get("botPublicAll"))["x-chatbot-client-secret"] === "school-secret-123",
+  "pasted secret sent as x-chatbot-client-secret");
+const secretView = cfg.connectorRoutesView(secretCfg);
+ok(secretView.auth.secretSet === true && !JSON.stringify(secretView).includes("school-secret-123"),
+  "secret value never returned in view, only secretSet");
 
 /* ── preset audit: school website pages ── */
 const school = cfg.presetRoutes("school");

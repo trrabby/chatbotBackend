@@ -257,6 +257,15 @@ export function presetRoutes(presetIn: ConnectorPreset | string): Pick<Connector
     fieldMapping: fm(REAL_ESTATE_FIELD_MAPPING) };
 }
 
+/** api.schoolapi.example.com -> schoolapi.example.com: a backend host
+ *  that already ends in "api" never gains an api. prefix (owner
+ *  report 28 Dec 2026 — discovery invented api.schoolapi…). */
+export const collapseApiPrefixHost = (hostname: string): string => {
+  const labels = hostname.toLowerCase().split(".").filter(Boolean);
+  if (labels.length >= 3 && labels[0] === "api" && /api$/i.test(labels[1]) && labels[1].length > 3)
+    return labels.slice(1).join(".");
+  return hostname.toLowerCase();
+};
 const cleanUrl = (v: unknown, label: string): string => {
   const s = String(v || "").trim().replace(/\/+$/, "");
   if (!s) return "";
@@ -265,13 +274,19 @@ const cleanUrl = (v: unknown, label: string): string => {
   try { u = new URL(s); } catch { throw new ClassifiedError(400, `${label} is not a valid URL: ${s}`, "CONNECTOR_ROUTES_INVALID"); }
   if (!/^https?:$/.test(u.protocol)) throw new ClassifiedError(400, `${label} must start with http:// or https://`, "CONNECTOR_ROUTES_INVALID");
   if (u.username || u.password) throw new ClassifiedError(400, `${label} must not contain credentials.`, "CONNECTOR_ROUTES_INVALID");
-  return s;
+  u.hostname = collapseApiPrefixHost(u.hostname);
+  return u.toString().replace(/\/+$/, "");
 };
 const cleanPath = (v: unknown, key: string): string => {
   const s = String(v || "").trim();
   if (!s) return "";
   if (s.length > 500) throw new ClassifiedError(400, `Route "${key}" path is too long (max 500).`, "CONNECTOR_ROUTES_INVALID");
-  if (/^https?:\/\//i.test(s)) { cleanUrl(s.split("{")[0].replace(/\/+$/, "") || s, `Route "${key}"`); return s; }
+  if (/^https?:\/\//i.test(s)) {
+    cleanUrl(s.split("{")[0].replace(/\/+$/, "") || s, `Route "${key}"`);
+    try { const u = new URL(s); const collapsed = collapseApiPrefixHost(u.hostname);
+      return collapsed === u.hostname ? s : s.replace(u.hostname, collapsed); }
+    catch { return s; }
+  }
   if (!s.startsWith("/")) throw new ClassifiedError(400, `Route "${key}" path must start with "/" or be a full http(s) URL.`, "CONNECTOR_ROUTES_INVALID");
   return s;
 };
@@ -386,7 +401,7 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
   let headerName = String(authRaw.headerName || raw.authHeaderName || raw.authHeader || existing?.auth.headerName || "Authorization").trim();
   if (BOT_PRESETS.includes(preset) && headerName.toLowerCase() === "authorization")
     headerName = BOT_CLIENT_SECRET_HEADER;
-  const envNameRaw = String(authRaw.envName || raw.authEnv || existing?.auth.envName || "").trim();
+  const envNameRaw = String(authRaw.envName ?? raw.authEnv ?? existing?.auth.envName ?? "").trim(); // explicit "" clears
   const envName = /^[A-Z][A-Z0-9_]*$/.test(envNameRaw) ? envNameRaw : undefined;
   if (!/^[A-Za-z0-9-]+$/.test(headerName))
     throw new ClassifiedError(400, "auth.headerName must be a valid HTTP header name.", "CONNECTOR_ROUTES_INVALID");
@@ -405,10 +420,17 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
     preset,
     ...(businessType ? { businessType } : {}),
     backendBaseUrl: (() => { const u = cleanUrl(raw.backendBaseUrl ?? raw.baseUrl ?? existing?.backendBaseUrl, "backendBaseUrl");
-      // Elite/project preset paths include /api, so backendBaseUrl is
-      // the origin only (generic/custom keep whatever base was given).
-      return ["elite-store", "school", "apartment", "webcraft", "real-estate"].includes(preset)
-        ? u.replace(/\/api$/, "") : u; })(),
+      if (!u) return u;
+      // Project preset paths include /api, so backendBaseUrl is the
+      // origin only. Pasting the full unified route
+      // (https://schoolapi.webcraft.com.bd/api/bot/public/all) into
+      // Backend base URL normalises to the origin — the route path is
+      // added back by resolveRouteUrl, never doubled.
+      if (["elite-store", "school", "apartment", "webcraft"].includes(preset)) {
+        try { return new URL(u).origin; } catch { return u; }
+      }
+      return preset === "real-estate"
+        ? u.replace(/\/api\/bot\/public\/all$/, "").replace(/\/api$/, "") : u; })(),
     websiteUrl: cleanUrl(raw.websiteUrl ?? existing?.websiteUrl
       ?? (() => { try { return raw.baseUrl ? new URL(String(raw.baseUrl)).origin : ""; } catch { return ""; } })(), "websiteUrl"),
     routes, customRoutes, pagePatterns,

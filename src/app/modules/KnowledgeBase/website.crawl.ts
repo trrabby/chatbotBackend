@@ -658,12 +658,25 @@ async function deleteWebsiteEntries(clientKey: string, match: (metadata: any) =>
  * derived ONLY from the client's approved website host or its
  * configured connector backendBaseUrl — never an arbitrary host:
  *   schoolos.webcraft.com.bd -> schoolapi.webcraft.com.bd (os->api)
+ *   schoolapi.webcraft.com.bd -> itself, exactly (already a backend
+ *     host: NEVER api.schoolapi.webcraft.com.bd)
  *   www.example.com          -> api.example.com
  *   shop.example.com         -> api.shop.example.com, shopapi.example.com
  *   (same host last, skipped when robots disallows /api/)
+ * A configured backendBaseUrl is tried first; derivation from the
+ * website host remains only as a rescue for a wrong configured host,
+ * and never derives anything from a backend host itself. An
+ * accidentally stored api.<x>api host self-heals to <x>api.
  * The configured connector secret (if any) rides in the
  * x-chatbot-client-secret header exactly as for a defined route. */
 export interface BackendCandidate { origin: string; url: string; via: string }
+/** api.schoolapi.example.com -> schoolapi.example.com (never doubled). */
+export function collapseApiPrefixHost(hostname: string): string {
+  const labels = hostname.toLowerCase().split(".").filter(Boolean);
+  if (labels.length >= 3 && labels[0] === "api" && /api$/i.test(labels[1]) && labels[1].length > 3)
+    return labels.slice(1).join(".");
+  return hostname.toLowerCase();
+}
 export function deriveBackendCandidates(
   startUrl: string,
   opts: { backendBaseUrl?: string; botPath?: string; robotsDisallowsApi?: boolean } = {},
@@ -674,6 +687,7 @@ export function deriveBackendCandidates(
     try {
       const o = new URL(origin);
       if (!/^https?:$/.test(o.protocol) || o.username || o.password) return;
+      o.hostname = collapseApiPrefixHost(o.hostname);
       const url = `${o.origin}${botPath.startsWith("/") ? botPath : `/${botPath}`}`;
       if (seen.has(url)) return; seen.add(url);
       out.push({ origin: o.origin, url, via });
@@ -682,14 +696,27 @@ export function deriveBackendCandidates(
   if (opts.backendBaseUrl) add(opts.backendBaseUrl, "configured backendBaseUrl");
   let start: URL;
   try { start = new URL(startUrl); } catch { return out; }
+  start.hostname = collapseApiPrefixHost(start.hostname);
   const labels = start.hostname.toLowerCase().split(".").filter(Boolean);
   const parent = labels.slice(1).join(".");
   const first = labels[0] || "";
   const host = (label: string) => `${start.protocol}//${label}${parent ? `.${parent}` : ""}`;
-  if (/os$/i.test(first) && first.length > 2) add(host(`${first.slice(0, -2)}api`), "derived os->api backend host");
+  // Already a backend host (schoolapi…, api…): preserve it exactly and
+  // derive nothing — api.schoolapi… must never be invented.
+  if (first === "api" || /api$/i.test(first)) {
+    add(start.origin, "backend host as given");
+    return out;
+  }
+  if (/os$/i.test(first) && first.length > 2) {
+    // schoolos -> schoolapi is THE backend host; no api.schoolos /
+    // schoolosapi guesses beside it.
+    add(host(`${first.slice(0, -2)}api`), "derived os->api backend host");
+    if (!opts.robotsDisallowsApi) add(start.origin, "same host");
+    return out.slice(0, 6);
+  }
   if (first === "www" && parent) add(host("api"), "derived api host");
   else if (labels.length >= 2) add(`${start.protocol}//api.${start.hostname}`, "derived api subdomain");
-  if (first && !/api$/i.test(first) && labels.length >= 2) add(host(`${first}api`), "derived <site>api backend host");
+  if (first && labels.length >= 2) add(host(`${first}api`), "derived <site>api backend host");
   if (!opts.robotsDisallowsApi) add(start.origin, "same host");
   return out.slice(0, 6);
 }
