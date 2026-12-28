@@ -18,6 +18,9 @@ export interface SuggestInput {
   /** Correction round: agency/informative/mirror (non-shop) clients get
    *  project quick messages, never the generic e-commerce list. */
   nonShop?: boolean; businessType?: string; script?: "en" | "bn" | "banglish";
+  /** topic just answered (admission/fees/notices/classes/contact…) —
+   *  contextual pills hide it and lead with the primary next action */
+  topic?: string | null;
 }
 const L = (lang: Lang, en: string, bn: string) => txt(lang, en, bn);
 export function suggestionsFor(c: SuggestInput): string[] {
@@ -32,10 +35,18 @@ export function suggestionsFor(c: SuggestInput): string[] {
       const v = t3(en, bn, roman); if (!out.includes(v)) out.push(v);
     };
     if (c.businessType === "school") {
-      if (["greeting","menu","about","smalltalk","human"].includes(c.intent)) return out;
-      push3("Admission information", "ভর্তির তথ্য", "Vortir tottho");
-      push3("Fees", "বেতন ও ফি", "Beton o fee");
-      push3("Latest notices", "সর্বশেষ নোটিশ", "Sorboshesh notice");
+      if (["greeting","menu","about","smalltalk","lead_capture"].includes(c.intent)) return out;
+      // Contextual next steps: primary action first, topic just
+      // answered hidden (no irrelevant repeat pill).
+      const sets: Record<string, [string,string,string][]> = {
+        admission: [["Contact the school office","অফিসে কথা বলুন","Office e kotha bolun"],["Fees","বেতন ও ফি","Beton o fee"],["Latest notices","সর্বশেষ নোটিশ","Sorboshesh notice"]],
+        fees: [["Admission information","ভর্তির তথ্য","Vortir tottho"],["Contact the school office","অফিসে কথা বলুন","Office e kotha bolun"],["Latest notices","সর্বশেষ নোটিশ","Sorboshesh notice"]],
+        notices: [["Admission information","ভর্তির তথ্য","Vortir tottho"],["Fees","বেতন ও ফি","Beton o fee"],["Contact the school office","অফিসে কথা বলুন","Office e kotha bolun"]],
+        classes: [["Admission information","ভর্তির তথ্য","Vortir tottho"],["Fees","বেতন ও ফি","Beton o fee"],["Latest notices","সর্বশেষ নোটিশ","Sorboshesh notice"]],
+        contact: [["Admission information","ভর্তির তথ্য","Vortir tottho"],["Fees","বেতন ও ফি","Beton o fee"],["Latest notices","সর্বশেষ নোটিশ","Sorboshesh notice"]],
+      };
+      const set = (c.topic && sets[c.topic]) || sets.contact;
+      for (const [en,bn,ro] of set) push3(en,bn,ro);
       return out.slice(0, 3);
     }
     if (c.businessType === "apartment") {

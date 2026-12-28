@@ -510,7 +510,10 @@ export const ChatService = {
       // it is the name half, so product_search is allowed through the
       // word/request guards below instead of clearing the ask.
       if (!["unknown", "buy", "human", "product_search"].includes(intent)) return false;
-      if (/পণ্য|সেবা|দেখান|দাম|প্যাকেজ|অফার|কী|কি|চাই|আছে|স্কুল|এলিট|চ্যাটবট|ওয়েবক্রাফট/.test(d.name)) return false;
+      if (/পণ্য|সেবা|দেখান|দাম|প্যাকেজ|অফার|কী|কি|চাই|আছে|স্কুল|এলিট|চ্যাটবট|ওয়েবক্রাফট|ভর্তি|বেতন|ফি|নোটিশ|ক্লাস|অফিস|কথা|যোগাযোগ|কল করুন/.test(d.name)) return false;
+      // Topic words are questions, never a person's name ("Fees" was
+      // captured as a name after a lead ask).
+      if (/^(fees?|admission|notices?|classes|contact|office|tuition|routine|call( me)?|talk to (the )?office)$/i.test(msg.trim())) return false;
       // A bare yes/no/thanks is a continuation, never a person's name
       // ("yes" after a lead offer was captured as the name "yes").
       if (/^(yes|yeah|yep|sure|ok|okay|ji|ha|hmm|no|thanks|thank you|ঠিক আছে|হ্যাঁ|জি|না|ধন্যবাদ)[.!\s]*$/i.test(msg.trim())) return false;
@@ -1770,7 +1773,7 @@ export const ChatService = {
     // Messenger, where it renders as quick replies).
     const actions: MenuAction[] = menuEnabled && !nonShop && (replyIntent === "greeting" || replyIntent === "menu" || intent === "about") ? menuFor(lang) : [];
     const out: ChatReply = { sessionId: input.sessionId || "", reply, intent: handledByFlow ? replyIntent : intent, language: lang, replyScript: script, products, recommendations, sources,
-      answerLogId: answeringLogId, feedbackId: answeringLogId, faqEntryId: answeringFaqId, answering: answeringMeta, quickReplies: flowQuickReplies ?? suggestionsFor({ lang, intent: handledByFlow ? replyIntent : intent, productCount: products.length, firstProductOutOfStock: products.length > 0 && products[0].stock !== undefined && products[0].stock <= 0, pending: mem.pendingFlow?.kind === "checkout" ? undefined : mem.pendingFlow?.kind, shoppingEnabled: shopConfig.cartActionsEnabled, hadNoResults, shopUnavailable, nonShop, businessType: bizType, script }), actions, cart, cards, mirror: mirrorMeta, hasMore: listingHasMore || undefined };
+      answerLogId: answeringLogId, feedbackId: answeringLogId, faqEntryId: answeringFaqId, answering: answeringMeta, quickReplies: flowQuickReplies ?? suggestionsFor({ lang, intent: handledByFlow ? replyIntent : intent, productCount: products.length, firstProductOutOfStock: products.length > 0 && products[0].stock !== undefined && products[0].stock <= 0, pending: mem.pendingFlow?.kind === "checkout" ? undefined : mem.pendingFlow?.kind, shoppingEnabled: shopConfig.cartActionsEnabled, hadNoResults, shopUnavailable, nonShop, businessType: bizType, script, topic: fallbackTopic(bizType, input.message) || (replyIntent === "human" ? "contact" : null) }), actions, cart, cards, mirror: mirrorMeta, hasMore: listingHasMore || undefined };
     out.sessionId = await persist(input.sessionId, clientKey, input.visitorId, input.message, out, channel, replyTo);
     await SessionMemoryService.save(clientKey, out.sessionId).catch(() => undefined);
     if (unanswered) await AdminService.logUnanswered(clientKey, input.message, intent, out.sessionId);

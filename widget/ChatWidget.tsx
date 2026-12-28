@@ -718,7 +718,7 @@ export const swipeReplyOffset = (dx: number): number => {
   return SWIPE_REPLY_THRESHOLD + Math.min(24, (dx - SWIPE_REPLY_THRESHOLD) * 0.32);
 };
 export const swipeReplyArmed = (dx: number): boolean => dx >= SWIPE_REPLY_THRESHOLD;
-export const WIDGET_VERSION = "6.6.1";
+export const WIDGET_VERSION = "6.6.2";
 const API = process.env.NEXT_PUBLIC_CHATBOT_API_URL || "http://localhost:5200/api";
 const CLIENT_KEY = process.env.NEXT_PUBLIC_CHATBOT_KEY || "";
 const ACTIONS_PREVIEW = 3; // actions shown before the "More" button
@@ -895,6 +895,15 @@ const WIDGET_CSS = `
 .cb-preset:hover { transform: translateY(-1px); box-shadow: 0 4px 12px var(--cb-accent-a18); }
 .cb-preset:active { transform: scale(.96); }
 .cb-preset:focus-visible { outline: 2px solid var(--cb-accent,#475569); outline-offset: 2px; }
+.cb-quick { display:inline-flex; align-items:center; gap:6px; flex:none; border:1px solid var(--cb-accent-border,#e2e8f0);
+  background:linear-gradient(180deg,#fff,var(--cb-accent-soft,#f8fafc)); color:var(--cb-primary,#111827);
+  border-radius:999px; padding:7px 13px; font-size:12.5px; font-weight:600; cursor:pointer; white-space:nowrap;
+  box-shadow:0 2px 8px rgba(15,23,42,.06); transition:transform .15s ease, box-shadow .15s ease; }
+.cb-quick:hover { transform:translateY(-1px); box-shadow:0 4px 12px var(--cb-accent-a18); }
+.cb-quick:active { transform:scale(.96); }
+.cb-quick:focus-visible { outline:2px solid var(--cb-accent,#475569); outline-offset:2px; }
+.cb-quick--primary { background:var(--cb-accent,#475569); border-color:transparent; color:#fff;
+  box-shadow:0 4px 14px var(--cb-accent-a35); }
 /* Quick-message / preset / action rows: one scrollable line; on large
    devices overflow gets prev/next buttons (small devices swipe). */
 .cb-scrollwrap { display: flex; align-items: center; gap: 4px; }
@@ -2093,16 +2102,18 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
             <div className="cb-preset-row" aria-label={bnChrome ? "দ্রুত প্রশ্ন" : "Quick questions"}>
               <ScrollRow label={t3("quick messages", "দ্রুত প্রশ্ন", "quick messages")}>
                 {presetLines.map((l) => (
-                  <button key={l.id} type="button" className="cb-preset" disabled={busy} onClick={() => tapPreset(l)}>
+                  <button key={l.id} type="button" className={presetLines.indexOf(l) === 0 ? "cb-preset cb-quick--primary" : "cb-preset"} disabled={busy} onClick={() => tapPreset(l)}>
                     <PresetIcon name={l.icon} />{bnChrome ? (l.labelBn || l.label) : (l.labelEn || l.label)}
                   </button>
                 ))}
               </ScrollRow>
             </div>
-          ) : quick.length > 0 ? (
+          ) : quick.length > 0 && !busy ? (
             <div style={{ ...s.quickRow, overflowX: "visible" }}>
               <ScrollRow label={t3("quick messages", "দ্রুত প্রশ্ন", "quick messages")} style={{ flex: 1, minWidth: 0 }}>
-                {quick.map((q) => <button key={q} style={s.quick} onClick={() => send(q, CHIP_ACTION_BY_LABEL[q])}>{q}</button>)}
+                {quick.map((q, qi) => <button key={q} type="button"
+                  className={qi === 0 ? "cb-quick cb-quick--primary" : "cb-quick"}
+                  onClick={() => send(q, CHIP_ACTION_BY_LABEL[q])}>{q}</button>)}
               </ScrollRow>
             </div>
           ) : null}

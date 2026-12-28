@@ -1,6 +1,6 @@
 # Widget installation (embed — do NOT copy ChatWidget.tsx)
 
-The chatbot serves the widget itself (`/embed/widget.js`, widget 6.6.1).
+The chatbot serves the widget itself (`/embed/widget.js`, widget 6.6.2).
 Copying `ChatWidget.tsx` into a shop is the old way and causes stale-widget
 drift — do not do it.
 

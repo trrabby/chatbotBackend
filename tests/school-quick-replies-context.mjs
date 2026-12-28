@@ -1,0 +1,20 @@
+import assert from "node:assert";
+const S = await import("../dist/app/modules/Chat/suggest.js");
+const A = await import("../dist/app/modules/Answering/answering.pipeline.js");
+const base = { lang:"en", intent:"knowledge", productCount:0, nonShop:true, businessType:"school", script:"en" };
+let q = S.suggestionsFor({...base, topic:"admission"});
+assert.equal(q[0], "Contact the school office"); assert.ok(!q.includes("Admission information"), q.join());
+q = S.suggestionsFor({...base, topic:"fees"});
+assert.equal(q[0], "Admission information"); assert.ok(!q.includes("Fees"));
+q = S.suggestionsFor({...base, topic:"notices"});
+assert.ok(!q.includes("Latest notices")); assert.ok(q.includes("Fees"));
+q = S.suggestionsFor({...base, topic:"contact", lang:"bn", script:"bn"});
+assert.ok(q[0].includes("ভর্তি")); assert.ok(!q.some(x=>x.includes("অফিসে কথা")));
+assert.deepEqual(S.suggestionsFor({...base, intent:"lead_capture", topic:"fees"}), []);
+const dump = [{kind:"live_route",id:"r",title:"Public information (live)",score:.9,
+ text:"data: generatedAt: 2026-12-28T16:43:33.645Z\nschool: name: Greenfield Model School\ncirculars: titleEn: Admission at Spring 2027\napplicationFee: 500\nseats: 60\nBot public information: Greenfield Model School\nSection: Memory Text\nDescription: Admission circular: Admission at Spring 2027 | application fee BDT 500"}];
+const clean = A.cleanFallbackText(dump, "Admission information");
+assert.ok(!/generatedAt|Bot public|Section:|Description:|data:/.test(clean), clean);
+assert.ok(clean.includes("Admission at Spring 2027"), clean);
+assert.equal(clean.split("Admission at Spring 2027").length-1 >= 1, true);
+console.log("school-quick-replies-context OK");

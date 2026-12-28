@@ -600,12 +600,37 @@ async function composeClarify(
 /** No-AI fallback: the matched saved data itself, never preset wording.
  *  Internal labels never reach the customer: a saved FAQ shows only its
  *  answer, not "Saved FAQ: … Q: … A: …". */
-function dataFallback(items: MatchedItem[]): string {
-  return items.slice(0, 4).map((i) => {
-    if (i.kind === "product") return i.text;
-    if (i.kind === "faq") return i.text.replace(/^Q:[\s\S]*?\nA:\s*/, "");
-    return `${i.title}\n${i.text}`;
-  }).join("\n\n").slice(0, 2500);
+/** Clean customer-facing text from matched data when AI is
+ *  unavailable: never a raw public-info dump (no generatedAt, JSON
+ *  keys, "Bot public information", Section:/Description: labels,
+ *  duplicate lines). Lines relevant to the question lead. */
+export function cleanFallbackText(items: MatchedItem[], message = ""): string {
+  const seen = new Set<string>(); const lines: string[] = [];
+  for (const i of items.slice(0, 4)) {
+    const raw = i.kind === "faq" ? i.text.replace(/^Q:[\s\S]*?\nA:\s*/, "") : i.text;
+    for (let line of raw.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").split(/\n|;\s+(?=[A-Z][a-z]+:)/)) {
+      line = line.trim()
+        .replace(/^(data|section|description|memory ?text|bot public information|public information \(live\))\s*:\s*/i, "")
+        .replace(/^generatedAt\s*:.*$/i, "")
+        .replace(/^(titleBn|titleEn|publishAt|createdAt|updatedAt|pinned|category|session|groupNames|circularFileUrl|admissionSessionLabel|admissionOpen|establishedYear)\s*:\s*/i, (m) => m.toLowerCase().startsWith("category") ? "" : "\u0000")
+        .replace(/^(applicationStart|applicationEnd|examDate|vivaDate|resultDate|applicationFee|seats|contactName|contactPhone|officeHours|tagline|name|body|title)\s*:\s*/i, "")
+        .replace(/\b\d{4}-\d{2}-\d{2}T[\d:.]+Z\b/g, (d) => d.slice(0, 10))
+        .trim();
+      if (!line || line.includes("\u0000") || line.length < 3) continue;
+      const k = line.toLowerCase().replace(/\s+/g, " ");
+      if (seen.has(k)) continue; seen.add(k); lines.push(line);
+    }
+  }
+  const words = message.toLowerCase().split(/[^a-z\u0980-\u09ff]+/).filter((w) => w.length > 3);
+  const ranked = lines.map((l, i) => ({ l, i,
+    score: words.filter((w) => l.toLowerCase().includes(w)).length }))
+    .sort((a, b) => b.score - a.score || a.i - b.i);
+  const picked = (ranked.some((r) => r.score > 0) ? ranked.filter((r) => r.score > 0) : ranked)
+    .slice(0, 6).sort((a, b) => a.i - b.i).map((r) => r.l);
+  return picked.join("\n").slice(0, 1400);
+}
+function dataFallback(items: MatchedItem[], message = ""): string {
+  return cleanFallbackText(items, message);
 }
 
 /* ── the pipeline ────────────────────────────────────────────────────── */
@@ -673,7 +698,8 @@ export async function runAnswering(input: AnsweringInput, deps: AnsweringDeps = 
     kind: i.kind, id: i.id, title: i.title, score: Math.round(i.score * 1000) / 1000, query: i.query,
   }));
   const sources: SourceLink[] = dedupeSources(items
-    .filter((i) => i.kind === "memory" && i.score >= 0.3)
+    .filter((i) => i.kind === "memory" && i.score >= 0.3
+      && !/^(bot public information|public information|memory ?text)$/i.test(i.title.trim()))
     .map((i) => ({ title: i.title, url: "", snippet: i.text.slice(0, 200) })), 4);
 
   // Confidence gate: weak/ambiguous match → ONE clarifying question.
@@ -712,7 +738,7 @@ export async function runAnswering(input: AnsweringInput, deps: AnsweringDeps = 
 
   // 4. Unified grounded answer from ALL matched data.
   const composed = await composeUnified(input, extraction, items, ai);
-  let reply = composed || input.fallbackReply || dataFallback(items);
+  let reply = composed || input.fallbackReply || dataFallback(items, input.message);
   const healthContext = input.intent === "solution"
     || (!["product_search", "product_details", "reviews", "browse", "recommend"].includes(String(input.intent))
       && (extraction.health || isHealthProblem(input.message)));
