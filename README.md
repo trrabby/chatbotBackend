@@ -2,7 +2,7 @@
 
 **One platform, many clients.** A separate, resellable customer-chatbot
 
-> 28 Dec 2026: School unified route is exactly `https://schoolapi.webcraft.com.bd/api/bot/public/all` (Backend base URL `https://schoolapi.webcraft.com.bd`, never `api.schoolapi…`); discovery preserves a backend host and self-heals a stored `api.<x>api` host. Paste the client secret value in Backend Routes → Secret value (encrypted, never shown) — no server env var name is required for School.
+> 28 Dec 2026: School unified route is exactly `https://schoolapi.webcraft.com.bd/api/bot/public/all` (Backend base URL `https://schoolapi.webcraft.com.bd`, never `api.schoolapi…`); discovery preserves a backend host and self-heals a stored `api.<x>api` host. **One client secret everywhere:** the secret generated at client create / regenerate in the Owner Portal is auto-set (encrypted) as the Backend Routes connector secret — paste the shown-once value only into School Settings → Chatbot client secret. Existing clients: regenerate once in Owner Console → Client 360 → Key & security, then paste the shown value into School Settings. No server env var name is required for School.
 service: each client (shop, school, apartment, any business) gets its own
 portal, knowledge base, settings, channels and licence — on one deployment.
 **WebCraft is OPTIONAL.** Each client has exactly one licence commander:

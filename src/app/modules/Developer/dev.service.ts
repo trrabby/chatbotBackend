@@ -40,6 +40,9 @@ import { audit } from "../Platform/platform.audit";
 import { startupSecurityWarnings } from "../../../shared/durable-state";
 import { classifySettingsClient } from "../Settings/settings.connection";
 import {
+  connectorSecretMatchesClientSecret, syncGeneratedClientSecret,
+} from "../Connector/connector.routes-config";
+import {
   FeatureValue,
   MESSAGE_CAP_KEY,
   ParentLicenceSummary,
@@ -145,6 +148,10 @@ export interface ClientView {
   rateLimitPerMin: number | null;
   licenceKeySet: boolean;
   clientSecretSet: boolean;
+  /** Backend Routes connector secret present (encrypted, value never shown). */
+  connectorSecretSet: boolean;
+  /** Connector secret === client secret (one secret everywhere). */
+  secretUnified: boolean;
   clientSecretPrefix: string | null;
   clientSecretRevokedAt: string | null;
   ownerEditable: true;
@@ -230,6 +237,11 @@ export const viewOf = (row: any, sessions = 0): ClientView => {
     rateLimitPerMin: Number(cfg.rateLimitPerMin) > 0 ? Math.floor(Number(cfg.rateLimitPerMin)) : null,
     licenceKeySet: !!bookkeepingOf(row).webcraftKeyHash,
     clientSecretSet: !!cfg.clientSecret?.hash && !cfg.clientSecret?.revokedAt,
+    // One secret everywhere: connector (Backend Routes) secret state +
+    // whether it is the same value as the client secret (never the value).
+    connectorSecretSet: !!cfg.connectorRoutes?.auth?.secretEncrypted,
+    secretUnified: connectorSecretMatchesClientSecret(cfg.connectorRoutes, cfg.clientSecret?.hash)
+      && !cfg.clientSecret?.revokedAt,
     clientSecretPrefix: cfg.clientSecret?.prefix || null,
     clientSecretRevokedAt: cfg.clientSecret?.revokedAt || null,
     ownerEditable: true,
@@ -289,7 +301,7 @@ const envClientView = (sessions: number): ClientView | null => {
     webcraftProjectId: null,
     clientId: config.clientKey, name: "Legacy single-shop client (from .env)", businessType: null,
     mode: "admin-only", domain: null, monthlyCap: null, rateLimit: null, rateLimitPerMin: null,
-    licenceKeySet: false, clientSecretSet: false, clientSecretPrefix: null, clientSecretRevokedAt: null,
+    licenceKeySet: false, clientSecretSet: false, connectorSecretSet: false, secretUnified: false, clientSecretPrefix: null, clientSecretRevokedAt: null,
     ownerEditable: true, statusManagedBy: "owner",
     licenceCommander: "admin-only",
     licenceKeySource: "none",
@@ -628,6 +640,14 @@ export const DevService = {
       },
     });
     invalidateLicenseCache(row.clientKey); invalidateAllowedDomains(row.clientKey);
+    // One secret everywhere: the generated client secret is auto-set as
+    // the Backend Routes connector secret (encrypted) right now — the
+    // owner pastes the shown-once value only into the project settings
+    // (School/Shop Settings → Chatbot client secret).
+    const secretSync = await syncGeneratedClientSecret(String(row.clientKey), clientSecret, {
+      businessType: v.businessType, backendBaseUrl: v.shopApiBaseUrl || undefined,
+      websiteUrl: domain && !domain.startsWith("*.") && domain !== "localhost" ? `https://${domain}` : undefined,
+    }).catch(() => ({ connectorSecretSet: false, preset: null }));
     if (wizardPresets)
       await updateSettingsRegistry("client", String(row.clientKey),
         { [PRESET_LINES_KEY]: wizardPresets }, { actorType: "owner", actorId: "owner" }).catch(() => undefined);
@@ -652,6 +672,8 @@ export const DevService = {
       entityId: String(row.id), metadata: { mode: modeOfCommander(commander), domain, businessType: v.businessType ?? null,
         monthlyCap: v.cap ?? null, rateLimitPerMin: v.rateLimitPerMin ?? null, ownerInvited: !!invite?.inviteToken } });
     return { ...viewOf(row), clientSecret, invite, portalUser,
+      connectorSecretSet: secretSync.connectorSecretSet, secretUnified: secretSync.connectorSecretSet,
+      secretHeader: "x-chatbot-client-secret",
       presetLines: wizardPresets ?? defaultPresetLines(v.businessType) } as any;
   },
   /**
@@ -756,8 +778,10 @@ export const DevService = {
       entityId: String(row.id), metadata: { fields: Object.keys(b || {}).filter((k) => !/key|secret/i.test(k)) } });
     return viewOf(next);
   },
-  /** Rotate the client secret: new secret shown ONCE, old stops at once. */
-  async rotateSecret(id: string): Promise<ClientView & { clientSecret: string }> {
+  /** Regenerate the ONE client secret: shown ONCE (paste into School/Shop
+   *  Settings), old stops at once, and the Backend Routes connector
+   *  secret is updated to the same new value automatically. */
+  async rotateSecret(id: string): Promise<ClientView & { clientSecret: string; secretHeader: string }> {
     const row = await prisma.clientConfig.findUnique({ where: { id } });
     if (!row) throw new DevError(404, "Client not found.", "CLIENT_NOT_FOUND");
     const clientSecret = generateClientSecret();
@@ -765,8 +789,12 @@ export const DevService = {
     const next = await prisma.clientConfig.update({ where: { id }, data: { config: { ...cfg,
       clientSecret: { hash: hashClientSecret(clientSecret), prefix: clientSecret.slice(0, 11), createdAt: new Date().toISOString(), revokedAt: null } } } });
     invalidateAllowedDomains(String(row.clientKey));
+    const secretSync = await syncGeneratedClientSecret(String(row.clientKey), clientSecret)
+      .catch(() => ({ connectorSecretSet: false, preset: null }));
     void audit({ clientKey: String(row.clientKey), actorType: "owner", action: "client.secret.rotate", entity: "ClientConfig", entityId: String(row.id) });
-    return { ...viewOf(next), clientSecret };
+    return { ...viewOf(next), clientSecret,
+      connectorSecretSet: secretSync.connectorSecretSet, secretUnified: secretSync.connectorSecretSet,
+      secretHeader: "x-chatbot-client-secret" };
   },
   async revokeSecret(id: string): Promise<ClientView> {
     const row = await prisma.clientConfig.findUnique({ where: { id } });
@@ -775,6 +803,7 @@ export const DevService = {
     const next = await prisma.clientConfig.update({ where: { id }, data: { config: { ...cfg,
       clientSecret: { hash: null, prefix: cfg.clientSecret?.prefix || null, createdAt: cfg.clientSecret?.createdAt || null, revokedAt: new Date().toISOString() } } } });
     invalidateAllowedDomains(String(row.clientKey));
+    await syncGeneratedClientSecret(String(row.clientKey), null).catch(() => undefined);
     void audit({ clientKey: String(row.clientKey), actorType: "owner", action: "client.secret.revoke", entity: "ClientConfig", entityId: String(row.id) });
     return viewOf(next);
   },

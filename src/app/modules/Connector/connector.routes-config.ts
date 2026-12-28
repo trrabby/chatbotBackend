@@ -47,6 +47,7 @@
 import { prisma } from "../../../shared/prisma";
 import { ClassifiedError } from "../../../shared/errors";
 import { decryptSecret, encryptSecret } from "../Platform/platform.crypto";
+import { hashClientSecret } from "../Platform/public.guard";
 import {
   APARTMENT_FIELD_MAPPING, CONNECTOR_CATALOG, CONNECTOR_PRESETS, CONNECTOR_PRESET_ALIASES,
   DISABLED_MODULES, ELITE_CATALOG, ELITE_FIELD_MAPPING, REAL_ESTATE_FIELD_MAPPING,
@@ -176,7 +177,11 @@ export interface ConnectorRoutesConfig {
   customRoutes: CustomConnectorRoute[];
   pagePatterns: string[];
   fieldMapping: { listPath: string; itemPath: string; fields: Record<string, string> };
-  auth: { headerName: string; secretEncrypted?: string; secretSet: boolean; envName?: string };
+  auth: { headerName: string; secretEncrypted?: string; secretSet: boolean; envName?: string;
+    /** generated = the one client secret, auto-set on create/regenerate;
+     *  manual = pasted in Backend Routes (bot presets: also rebinds the
+     *  client-secret hash, so the two can never diverge). */
+    secretSource?: "generated" | "manual" };
   timeoutMs: number;
   updatedAt?: string;
 }
@@ -405,10 +410,14 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
   const envName = /^[A-Z][A-Z0-9_]*$/.test(envNameRaw) ? envNameRaw : undefined;
   if (!/^[A-Za-z0-9-]+$/.test(headerName))
     throw new ClassifiedError(400, "auth.headerName must be a valid HTTP header name.", "CONNECTOR_ROUTES_INVALID");
-  const secretIn = authRaw.secret ?? authRaw.value ?? raw.authSecret;
+  const secretIn = "secret" in authRaw ? authRaw.secret : "value" in authRaw ? authRaw.value : raw.authSecret; // explicit null = clear (?? would swallow it)
   let secretEncrypted = existing?.auth.secretEncrypted;
-  if (secretIn === null) secretEncrypted = undefined;              // explicit clear
-  else if (typeof secretIn === "string" && secretIn.trim()) secretEncrypted = encryptSecret(secretIn.trim());
+  let secretSource = existing?.auth.secretSource;
+  if (secretIn === null) { secretEncrypted = undefined; secretSource = undefined; } // explicit clear
+  else if (typeof secretIn === "string" && secretIn.trim()) {
+    secretEncrypted = encryptSecret(secretIn.trim());
+    secretSource = authRaw.secretSource === "generated" ? "generated" : "manual";
+  }
   const timeoutMs = Math.min(60_000, Math.max(1_000, Number(raw.timeoutMs) || existing?.timeoutMs || 8_000));
   // Custom routes: an explicit payload (even []) replaces them; omitting
   // the field preserves the stored ones, so older editors / preset
@@ -439,7 +448,7 @@ export function normaliseConnectorRoutes(raw: any, existing?: ConnectorRoutesCon
       itemPath: String(fm.itemPath ?? existing?.fieldMapping.itemPath ?? "data").slice(0, 120),
       fields: Object.keys(fields).length ? fields : { ...(existing?.fieldMapping.fields || DEFAULT_FIELDS) },
     },
-    auth: { headerName, ...(secretEncrypted ? { secretEncrypted } : {}), secretSet: !!secretEncrypted, ...(envName ? { envName } : {}) },
+    auth: { headerName, ...(secretEncrypted ? { secretEncrypted } : {}), secretSet: !!secretEncrypted, ...(envName ? { envName } : {}), ...(secretEncrypted && secretSource ? { secretSource } : {}) },
     timeoutMs,
     updatedAt: new Date().toISOString(),
   };
@@ -526,7 +535,7 @@ export const connectorRoutesView = (
   })),
   customRouteKeys: (cfg.customRoutes || []).map((r) => r.key),
   pagePatterns: cfg.pagePatterns, fieldMapping: cfg.fieldMapping,
-  auth: { headerName: cfg.auth.headerName, secretSet: !!cfg.auth.secretSet, envName: cfg.auth.envName || null },
+  auth: { headerName: cfg.auth.headerName, secretSet: !!cfg.auth.secretSet, envName: cfg.auth.envName || null, secretSource: cfg.auth.secretSource || null },
   timeoutMs: cfg.timeoutMs, updatedAt: cfg.updatedAt || null,
   definedRoutes: ROUTE_KEYS.filter((k) => cfg.routes[k]?.path),
   // Catalog filtered by THIS client's preset (kind/verified/presets on
@@ -576,7 +585,7 @@ export async function loadConnectorRoutes(clientKey: string): Promise<ConnectorR
   // only a fallback for rows that never set one.
   const businessType = row.businessType || row.config?.businessType || raw.businessType;
   try { return normaliseConnectorRoutes({ ...raw, businessType, auth: { headerName: raw.auth?.headerName, envName: raw.auth?.envName } },
-    { ...raw, businessType, auth: { headerName: raw.auth?.headerName || "Authorization", secretEncrypted: raw.auth?.secretEncrypted, secretSet: !!raw.auth?.secretEncrypted, envName: raw.auth?.envName } } as ConnectorRoutesConfig); }
+    { ...raw, businessType, auth: { headerName: raw.auth?.headerName || "Authorization", secretEncrypted: raw.auth?.secretEncrypted, secretSet: !!raw.auth?.secretEncrypted, envName: raw.auth?.envName, secretSource: raw.auth?.secretSource } } as ConnectorRoutesConfig); }
   catch { return null; }
 }
 
@@ -612,7 +621,21 @@ export async function saveConnectorRoutes(clientKey: string, raw: any,
   const rowBusinessType = row.businessType || row.config?.businessType;
   const cfg = normaliseConnectorRoutes(
     rowBusinessType ? { ...raw, businessType: rowBusinessType } : raw, existing);
-  const config = { ...((row.config && typeof row.config === "object") ? row.config : {}), connectorRoutes: cfg };
+  const config: Record<string, any> = { ...((row.config && typeof row.config === "object") ? row.config : {}), connectorRoutes: cfg };
+  // One secret everywhere (28 Dec 2026): for bot presets (school / elite /
+  // apartment / webcraft) the connector secret IS the client secret. A
+  // value pasted here therefore also rebinds the client-secret hash, so
+  // Backend Routes, School/Shop Settings and server-to-server auth can
+  // never hold two different values. Generic/custom backends keep their
+  // own API key separate (no rebind).
+  const secretIn = raw?.auth && "secret" in raw.auth ? raw.auth.secret : raw?.auth && "value" in raw.auth ? raw.auth.value : raw?.authSecret;
+  if (typeof secretIn === "string" && secretIn.trim() && BOT_PRESETS.includes(cfg.preset)) {
+    const value = secretIn.trim();
+    const hash = hashClientSecret(value);
+    if (config.clientSecret?.hash !== hash)
+      config.clientSecret = { hash, prefix: value.startsWith("cs_") ? value.slice(0, 11) : value.slice(0, 3) + "…",
+        createdAt: new Date().toISOString(), revokedAt: null };
+  }
   await db.clientConfig.update({ where: { clientKey }, data: { config } });
   return cfg;
 }
@@ -660,6 +683,59 @@ export async function applyConnectorPreset(clientKey: string, presetRaw: string,
       : existing?.auth.headerName || "Authorization" },
     timeoutMs: existing?.timeoutMs,
   }, { confirmOverwrite: urls.confirmReplace === true });
+}
+
+/**
+ * One secret everywhere (owner, 28 Dec 2026): the client secret generated
+ * in the Owner Portal is auto-set as the Backend Routes connector secret
+ * at create and on every regenerate — the owner pastes the shown-once
+ * value only into the project settings (e.g. School Settings → Chatbot
+ * client secret), never into Backend Routes as a second step. Existing
+ * routes/URLs/custom routes are preserved; a client with no connector
+ * yet gets its recommended preset seeded so the secret has a home.
+ * `secret: null` (revoke) clears the connector secret too.
+ */
+export async function syncGeneratedClientSecret(
+  clientKey: string, secret: string | null,
+  opts: { businessType?: unknown; backendBaseUrl?: string; websiteUrl?: string } = {},
+): Promise<{ connectorSecretSet: boolean; preset: ConnectorPreset | null }> {
+  const existing = await loadConnectorRoutes(clientKey);
+  if (!secret) {
+    if (!existing?.auth.secretEncrypted) return { connectorSecretSet: false, preset: existing?.preset ?? null };
+    const cfg = await saveConnectorRoutes(clientKey, { ...existing,
+      auth: { headerName: existing.auth.headerName, secret: null, envName: "" } });
+    return { connectorSecretSet: false, preset: cfg.preset };
+  }
+  if (existing) {
+    const cfg = await saveConnectorRoutes(clientKey, { ...existing,
+      auth: { headerName: BOT_PRESETS.includes(existing.preset) ? BOT_CLIENT_SECRET_HEADER : existing.auth.headerName,
+        secret, secretSource: "generated", envName: "" } });
+    return { connectorSecretSet: true, preset: cfg.preset };
+  }
+  const row: any = await db.clientConfig.findUnique({ where: { clientKey } }).catch(() => null);
+  const businessType = opts.businessType ?? row?.businessType ?? row?.config?.businessType;
+  const preset = recommendedConnectorPreset(businessType);
+  const seed = presetRoutes(preset);
+  const cfg = await saveConnectorRoutes(clientKey, {
+    preset, businessType, backendBaseUrl: opts.backendBaseUrl || "",
+    websiteUrl: opts.websiteUrl || "", routes: seed.routes,
+    pagePatterns: seed.pagePatterns, fieldMapping: seed.fieldMapping,
+    customRoutes: [],
+    auth: { headerName: preset === "real-estate" ? "Authorization" : BOT_CLIENT_SECRET_HEADER,
+      secret, secretSource: "generated", envName: "" },
+  });
+  return { connectorSecretSet: true, preset: cfg.preset };
+}
+
+/** True when the stored connector secret decrypts to the same value the
+ *  client-secret hash was made from (value itself never leaves here). */
+export function connectorSecretMatchesClientSecret(
+  connectorRoutesRaw: any, clientSecretHash: unknown,
+): boolean {
+  const enc = connectorRoutesRaw?.auth?.secretEncrypted;
+  if (!enc || !clientSecretHash) return false;
+  try { return hashClientSecret(decryptSecret(String(enc))) === String(clientSecretHash); }
+  catch { return false; }
 }
 
 export const getPathValue = (obj: any, path?: string): any => {
