@@ -103,7 +103,7 @@ export function renderMemory(mem: SessionMemory): string {
   if (mem.pendingFlow) lines.push(`In progress: ${mem.pendingFlow.kind} — ${mem.pendingFlow.summary}${mem.pendingFlow.prompt ? `. You last asked the customer: "${mem.pendingFlow.prompt}"` : ""}`);
   const c = mem.customer;
   if (c && (c.name || c.phone || c.email)) lines.push(`Customer details already given: ${[c.name && `name ${c.name}`, c.phone && `phone ${c.phone}`, c.email && `email ${c.email}`].filter(Boolean).join(", ")}`);
-  if (mem.languagePref) lines.push(`The customer explicitly asked for replies in ${mem.languagePref === "bn" ? "Bangla" : "English"} — keep using it until they say otherwise`);
+  if (mem.languagePref) lines.push(`The customer once asked for replies in ${mem.languagePref === "bn" ? "Bangla" : "English"} — but always answer in the language of their latest message when it is clear`);
   else if (mem.language) lines.push(`Customer's language so far: ${mem.language === "bn" ? "Bangla" : "English"}`);
   if (mem.cartSummary) lines.push(`Cart: ${mem.cartSummary}`);
   if (mem.lastEntity) lines.push(`Topic/entity in focus ("this" / "it" / "only that"): ${mem.lastEntity.name}${mem.lastTopic ? ` (last topic: ${mem.lastTopic})` : ""}`);

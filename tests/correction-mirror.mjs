@@ -190,8 +190,8 @@ d = await chat("cahtbot");
 ok(d.cards.length >= 1 && d.cards.every((c) => (c.productSlug || c.slug) === "ai-chatbot"),
   "cahtbot typo -> chatbot cards: " + d.cards.map((c) => c.slug).join(","));
 d = await chat("elite sotre packege price");
-ok(d.cards.length >= 1 && d.cards.every((c) => (c.productSlug || c.slug) === "e-commerce-website"),
-  "sotre/packege typos -> elite packages");
+ok(d.cards.length === 0 && /Elite Store/.test(d.reply) && /Starter/.test(d.reply),
+  "sotre/packege typos -> elite packages text, no duplicate card:\n" + d.reply);
 d = await chat("school er jonno kichu ache");
 ok(d.cards.length >= 1 && d.cards.every((c) => (c.productSlug || c.slug) === "school-management"),
   "school er jonno: school cards only: " + d.cards.map((c) => c.slug).join(","));

@@ -62,6 +62,18 @@ export function parseLeadDetails(text: string): LeadDetails {
   if (name && !sentenceLike && /[A-Za-z\u0980-\u09FF]/.test(name) && name.length <= 60) out.name = name;
   return out;
 }
+/** A stored customer name is only trusted when it still looks like a
+ *  name. Sessions created before the sentence guard can carry
+ *  "আমি স্কুল ওএস কিনতে চাই" as the name and echo it forever
+ *  ("ধন্যবাদ, আমি স্কুল ওএস কিনতে চাই।") — clear those on use. */
+export function plausibleLeadName(name?: string): string | undefined {
+  const s = String(name || "").replace(/\s+/g, " ").trim();
+  if (!s || s.length > 60) return undefined;
+  if (s.split(/\s+/).length > 4) return undefined;
+  if (/(?:^|\s)(আমি|আমাকে|আমার|আপনি|তুমি|চাই|কিনতে|কিনব|নিতে|অর্ডার|দিন|বলুন|জানতে|প্যাকেজ|দাম|স্কুল|পণ্য|সেবা|চ্যাটবট)(?=\s|$)/.test(s)) return undefined;
+  if (/\b(i|you|want|wanna|buy|order|purchase|take|get|need|please|price|package|product|school|elite|chatbot|webcraft|kinte|chai|lagbe|dam|koto)\b/i.test(s)) return undefined;
+  return /[A-Za-z\u0980-\u09FF]/.test(s) ? s : undefined;
+}
 /** The customer declining a lead ask — always respected, never argued with. */
 export function isLeadDecline(text: string): boolean {
   const t = String(text || "").trim().toLowerCase();

@@ -287,7 +287,7 @@ export function parseProductInfo(msg: string): ProductInfoTarget | null {
  * names nothing yet). "buy it again" is NOT buy — it is reorder, and is
  * excluded here.
  */
-const BUY_FILLER = /^(i|want|wanna|would|like|'d|to|buy|order|purchase|get|take|this|that|it|one|the|a|an|please|me|for|kinte|nite|kinbo|nibo|chai|chay|my|name|is|ami|amar|amake|কিনতে|কিনবো?|অর্ডার|করতে|চাই|নিতে|আমি|আমাকে|আমার|আমরা|দিন|দাও)$/i;
+const BUY_FILLER = /^(i|want|wanna|would|like|'d|to|buy|order|purchase|get|take|this|that|it|one|the|a|an|please|me|for|kinte|nite|kinbo|nibo|chai|chay|my|name|is|ami|amar|amake|package|packages|product|products|service|services|software|কিনতে|কিনবো?|অর্ডার|করতে|চাই|নিতে|আমি|আমাকে|আমার|আমরা|দিন|দাও|একটি|একটা|প্যাকেজ|প্যাকেজটি|প্রোডাক্ট|পণ্য|সেবা|সার্ভিস)$/i;
 export function parseBuyTarget(msg: string): { name: string | null; contextRef: boolean } | null {
   const low = msg.toLowerCase().trim().replace(/[?!.।]+$/g, "");
   if (/\bagain\b/.test(low)) return null; // "buy it again" → reorder

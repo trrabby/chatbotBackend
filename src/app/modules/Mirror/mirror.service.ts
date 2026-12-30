@@ -187,6 +187,19 @@ export function cleanFeatureText(raw: unknown, trialProven = false): string {
     s = `${s.replace(/[.\s]+$/, "")} ${/[\u0980-\u09FF]{4,}/.test(s) ? "(শীঘ্রই আসছে)" : "(coming soon)"}`;
   return s;
 }
+/** Source-code licence truth flag (30 Dec transcript): a CMS package
+ *  named "Full Source License" conflicts with the hosted/no-source
+ *  selling policy and is unconfirmed — it may be listed only with an
+ *  explicit confirm-with-team flag, never pitched or recommended. */
+export const isSourceLicenceCard = (c: { name?: string; nameBn?: string; features?: string[] }): boolean =>
+  /\bsource\s*(code\s*)?licen[cs]e\b|\bfull\s+source\b|সোর্স\s*কোড|সোর্স\s*লাইসেন্স/i
+    .test(`${c.name || ""} ${c.nameBn || ""}`);
+export const sourceLicenceFlag = (script: ReplyScript): string =>
+  script === "bn"
+    ? "(সোর্স-কোডের শর্ত টিমের সঙ্গে নিশ্চিত করে নিতে হবে — এটি সাধারণ হোস্টেড প্যাকেজ নয়)"
+    : script === "banglish"
+      ? "(source-code-er shorto team-er sathe nishchit kore nite hobe — eti sadharon hosted package noy)"
+      : "(source-code terms must be confirmed with the team — not a standard hosted package)";
 /** Feature bullets: HTML groups (<strong>X</strong><ul><li>…) flatten to
  *  plain lines — the group head is NOT prefixed onto each bullet. */
 export function flattenFeatures(raw: unknown, cap = 40, trialProven = false): string[] {
@@ -1033,6 +1046,7 @@ const normKey = (v: unknown): string => stripHtml(v).toLowerCase()
  */
 export function sanitiseCards(cards: MirrorCard[]): MirrorCard[] {
   const seen = new Set<string>(); const out: MirrorCard[] = [];
+  const seenTaglines = new Set<string>();
   for (const c of cards || []) {
     if (!c) continue;
     const titleKey = normKey(c.name);
@@ -1048,8 +1062,15 @@ export function sanitiseCards(cards: MirrorCard[]): MirrorCard[] {
     const trialProven = (c.trialDays ?? 0) > 0;
     const cleanTag = cleanClaimText(c.tagline, trialProven);
     const cleanTagBn = cleanClaimText(c.taglineBn, trialProven);
-    const tagline = cleanTag && normKey(cleanTag) !== titleKey && normKey(cleanTag) !== normKey(c.nameBn) ? cleanTag : "";
-    const taglineBn = cleanTagBn && normKey(cleanTagBn) !== normKey(c.nameBn) && normKey(cleanTagBn) !== titleKey ? cleanTagBn : "";
+    let tagline = cleanTag && normKey(cleanTag) !== titleKey && normKey(cleanTag) !== normKey(c.nameBn) ? cleanTag : "";
+    let taglineBn = cleanTagBn && normKey(cleanTagBn) !== normKey(c.nameBn) && normKey(cleanTagBn) !== titleKey ? cleanTagBn : "";
+    // A tagline repeated on another card (CMS copy-paste, e.g.
+    // Maintenance carrying the E-commerce description) is dropped
+    // from later cards instead of misleading in chat.
+    if (tagline && seenTaglines.has(normKey(tagline))) tagline = "";
+    if (taglineBn && seenTaglines.has(normKey(taglineBn))) taglineBn = "";
+    if (tagline) seenTaglines.add(normKey(tagline));
+    if (taglineBn) seenTaglines.add(normKey(taglineBn));
     const dedupeList = (list: string[] | undefined, drop: string[]): string[] => {
       const seenF = new Set(drop.map(normKey).filter(Boolean)); const kept: string[] = [];
       for (const raw of list || []) {
@@ -1138,6 +1159,7 @@ const cardFact = (c: MirrorCard): string => [
   c.planType ? `plan ${c.planType}` : "",
   c.tagline ? `— ${c.tagline}` : "",
   c.features.length ? `features: ${c.features.slice(0, 6).join("; ")}` : "",
+  isSourceLicenceCard(c) ? "SOURCE-CODE TRUTH FLAG: terms unconfirmed — confirm with team, never pitch/recommend as standard hosted package" : "",
   `link ${c.ctaUrl}`, c.demoUrl ? `demo ${c.demoUrl}` : "",
 ].filter(Boolean).join(" | ");
 const banglishPrice = (label: string): string => label
@@ -1324,6 +1346,7 @@ export function advisorFallback(opts: {
             ` (regular ${formatTaka(c.comparePrice)})`) : "";
       const feats = topic === "feature" ? cardFeatures(c, script, 2) : [];
       return `• ${qualifiedName(c)}${price ? ` — ${price}${compare}` : ""}`
+        + (isSourceLicenceCard(c) ? ` ${sourceLicenceFlag(script)}` : "")
         + (feats.length ? `\n  ${feats.join(", ")}` : "");
     };
     const group = (heading: string, list: MirrorCard[]): string =>
@@ -1373,8 +1396,8 @@ export function advisorFallback(opts: {
     const byPrice = (list: MirrorCard[]) => [...list]
       .sort((a, b) => (a.price ?? Number.MAX_SAFE_INTEGER) - (b.price ?? Number.MAX_SAFE_INTEGER)
         || a.sortOrder - b.sortOrder || compareCardsStable(a, b));
-    const monthlyPkgs = byPrice(packages.filter((c) => isSubscription(c.planType)));
-    const oneTimePkgs = byPrice(packages.filter((c) => !isSubscription(c.planType)));
+    const monthlyPkgs = byPrice(packages.filter((c) => isSubscription(c.planType) && !isSourceLicenceCard(c)));
+    const oneTimePkgs = byPrice(packages.filter((c) => !isSubscription(c.planType) && !isSourceLicenceCard(c)));
     const scalePick = (list: MirrorCard[]): MirrorCard | undefined =>
       list.find((c) => /unlimited|সীমাহীন|আনলিমিটেড/i.test([...c.features, ...c.featuresBn].join(" ")))
       || [...list].sort((a, b) => b.features.length - a.features.length
@@ -1596,6 +1619,44 @@ export async function mirrorAnswerFor(
       ? " The customer wrote Banglish: answer in Roman Bangla prose (e.g. \"Chatbot somporke boli — dam holo…\"), never an English list or English intro."
       : "");
 
+  /* Amount-specific feature ask (30 Dec transcript): "১০০০ টাকায়
+   * ই-কমার্স এর কি কি ফিচার পাব" = ONLY the ৳1,000/month Starter
+   * package's features — never the whole monthly+one-time dump. */
+  const featureAsk = topic === "feature"
+    || /\b(features?|included|capabilit)/i.test(message) || /ফিচার|সুবিধা/.test(message);
+  const amountMatch = String(message).replace(/[০-৯]/g, (d) => "০১২৩৪৫৬৭৮৯".indexOf(d).toString())
+    .match(/(?:৳|tk\.?|taka)?\s*(\d{3,7}(?:,\d{3})*)\s*(?:টাকা|taka|tk\b|\/\s*(?:month|মাস)|মাসে)?/i);
+  const askedAmount = amountMatch ? Number(amountMatch[1].replace(/,/g, "")) : null;
+  if (featureAsk && askedAmount) {
+    const pool = cardsAll.filter((c) => c.type === "package" && c.price === askedAmount
+      && (!matchedProducts.size || matchedProducts.has(c.productSlug || c.slug)));
+    const pickPkg = pool.sort((a, b) =>
+      Number(isSubscription(b.planType)) - Number(isSubscription(a.planType))
+      || compareCardsStable(a, b))[0];
+    if (pickPkg) {
+      const feats = cardFeatures(pickPkg, script, 12);
+      const price = cardPrice(pickPkg, script);
+      const name = cardName(pickPkg, script);
+      const fallback = [
+        txt3(script,
+          `At ${price}, you get the ${name} package. Its features are:`,
+          `${price}-এ আপনি ${name} প্যাকেজটি পাবেন। এর ফিচারসমূহ হলো:`,
+          `${price}-e apni ${name} package-ti paben. Er feature gulo holo:`),
+        ...(feats.length ? feats.map((f) => `• ${f}`) : [txt3(script,
+          "The published package page lists the full feature set.",
+          "প্রকাশিত প্যাকেজ পেজে সম্পূর্ণ ফিচারের তালিকা রয়েছে।",
+          "Prokashito package page-e sompurno feature-er talika royeche.")]),
+        txt3(script,
+          `See packages: ${pickPkg.ctaUrl}. Would you like help choosing, or shall I connect you with the team?`,
+          `প্যাকেজ দেখুন: ${pickPkg.ctaUrl}। বেছে নিতে সাহায্য করব, নাকি টিমের সঙ্গে যোগাযোগ করিয়ে দেব?`,
+          `Package dekhun: ${pickPkg.ctaUrl}. Bechhe nite sahajjo korbo, naki team-er sathe jogajog koriye debo?`),
+      ].join("\n");
+      return { ...base, topic: "feature", cards: [], facts: `${guard}\n${cardFact(pickPkg)}`,
+        fallback, deterministic: true, sources: cardSources([pickPkg]),
+        leadOffer: { interest: entity?.name || name, source: "feature_question" } };
+    }
+  }
+
   /* contact-number verification: check the number/email the customer
    * names (or the one in the previous bot message) against the mirrored
    * site-settings contact — yes/no with source, never invented. */
@@ -1750,11 +1811,14 @@ export async function mirrorAnswerFor(
     topic, script, cards, entityCard, entityName: entity?.name,
     message, oneTime, monthly,
   });
-  // Payload cards: a packages answer carries NO package cards (text
-  // summary only) — at most the one entity product card when useful.
-  const payloadCards = packageAnswer
-    ? (entityCard ? sanitiseCards([entityCard]).slice(0, 1) : [])
-    : cards.slice(0, settings.maxCards);
+  // Payload cards: a packages/feature answer is text summary only —
+  // NO duplicate entity/package card beside it (owner rule; the card
+  // repeated the title/tagline/price already in the text).
+  const payloadCards = ["pricing", "feature", "demo", "offers", "discount"].includes(topic)
+    ? []
+    : packageAnswer
+      ? (entityCard ? sanitiseCards([entityCard]).slice(0, 1) : [])
+      : cards.slice(0, settings.maxCards);
   // Package answer sources: the entity product alone (its packages
   // page), or one source per product in a cross-product list.
   const finalSources = packageAnswer

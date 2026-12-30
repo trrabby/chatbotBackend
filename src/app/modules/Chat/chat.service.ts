@@ -23,7 +23,7 @@ import { ContactService } from "../Contact/contact.service";
 import { contactFacts, formatContactReply, hasAnyContact, SupportContacts } from "../Contact/contact.service";
 import { GiftService } from "../Gift/gift.service";
 import { LeadsService } from "../Leads/leads.service";
-import { hasLeadNameLabel, isLeadDecline, parseLeadDetails } from "../Leads/leads";
+import { hasLeadNameLabel, isLeadDecline, parseLeadDetails, plausibleLeadName } from "../Leads/leads";
 import { MenuAction, menuFor } from "../Menu/menu";
 import { ReviewsService } from "../Reviews/reviews.service";
 import { SettingsService } from "../Settings/settings.service";
@@ -396,6 +396,9 @@ export const ChatService = {
     // additional SOP instructions. Every aiCompose/aiConverse below
     // receives it, so the AI answers WITH the conversation, not cold.
     const mem: SessionMemory = await SessionMemoryService.get(clientKey, input.sessionId as string).catch(() => ({ lastShown: [], topics: [], history: [] }));
+    // Stored sentence-as-name from older sessions never echoes again.
+    if (mem.customer?.name && !plausibleLeadName(mem.customer.name))
+      mem.customer = { ...mem.customer, name: undefined };
     // Correction round: per-message language/script. A CLEAR signal in
     // THIS message (English words / Bengali script / Banglish markers)
     // beats the widget-supplied language (live bug: site default "bn"
@@ -602,17 +605,24 @@ export const ChatService = {
             `অবশ্যই। আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) এখানে দিন, ${partyBn} যোগাযোগ করবে${interest ? ` (${interest} সম্পর্কে)` : ""}।`,
             `Obosshoi. Apnar naam o phone number (othoba email) ekhane din, team jogajog korbe${interest ? ` (${interest} somporke)` : ""}.`);
         handledByFlow = true; replyIntent = "lead_capture";
-      } else if (intent === "buy" && !pendingAskNow) {
+      } else if (intent === "buy") {
+        // A fresh buy message replaces any pending ask (cleared above
+        // when it was a clear new request) with CURRENT interest.
         const details = parseLeadDetails(input.message);
         // The product NAMED in this message wins ("আমি স্কুল ওএস
         // কিনতে চাই" → interest "স্কুল ওএস"), never a stale remembered
         // entity and never the visitor's whole sentence echoed back.
         // School/apartment interest is their own topic (admission,
         // maintenance…), never a remembered product/package entity.
-        const namedInterest = parseBuyTarget(input.message)?.name || undefined;
+        const buyTarget = parseBuyTarget(input.message);
+        const namedInterest = buyTarget?.name || undefined;
+        // Current message wins: a generic "একটি প্যাকেজ কিনতে চাই"
+        // names nothing, so interest stays generic — never the stale
+        // remembered স্কুল ওএস. Only an explicit context reference
+        // ("এটা কিনতে চাই" / "buy this") resolves to the last entity.
         const interest = bizType === "school" || bizType === "apartment"
           ? fallbackTopic(bizType, input.message) || undefined
-          : namedInterest || mem.lastEntity?.name;
+          : namedInterest || (buyTarget?.contextRef ? mem.lastEntity?.name : undefined);
         if (interest && bizType !== "school" && bizType !== "apartment"
             && mem.lastEntity?.name?.toLowerCase() !== interest.toLowerCase())
           mem.lastEntity = { name: interest, topic: "buy" };
@@ -1055,13 +1065,13 @@ export const ChatService = {
       const bn = lang === "bn";
       reply = dir?.question
         ? txt3(script,
-            `Yes — I can reply in ${bn ? "Bengali" : "English"}, and I'll keep doing so. What would you like to know?`,
-            "জি, হ্যাঁ — আমি বাংলায় উত্তর দিতে পারি, এখন থেকে বাংলাতেই উত্তর দেব। আপনি কী জানতে চান?",
-            "Ji, ha — ami Banglay uttor dite pari, ekhon theke Banglatei uttor debo. Apni ki jante chan?")
+            `Yes — I can reply in ${bn ? "Bengali" : "English"}. Write in whichever language you prefer and I'll answer in that language. What would you like to know?`,
+            "জি, হ্যাঁ — আমি বাংলায় উত্তর দিতে পারি। আপনি যে ভাষায় লিখবেন, আমি সেই ভাষাতেই উত্তর দেব। আপনি কী জানতে চান?",
+            "Ji, ha — ami Banglay uttor dite pari. Apni je bhashay likhben, ami sei bhashatei uttor debo. Apni ki jante chan?")
         : txt3(script,
-            `Sure — I'll reply in ${bn ? "Bengali" : "English"} from now on. What would you like to know?`,
-            "অবশ্যই! এখন থেকে আমি বাংলায় উত্তর দেব। আপনি কী জানতে চান?",
-            "Obosshoi! Ekhon theke ami Banglay uttor debo. Apni ki jante chan?");
+            `Sure — I'll reply in ${bn ? "Bengali" : "English"}. What would you like to know?`,
+            "অবশ্যই! আমি বাংলায় উত্তর দিচ্ছি। আপনি কী জানতে চান?",
+            "Obosshoi! Ami Banglay uttor dichhi. Apni ki jante chan?");
       products = []; cards = []; sources = [];
     }
     else if (intent === "smalltalk") {
@@ -1751,7 +1761,10 @@ export const ChatService = {
     }
     mem.language = lang;
     mem.replyScript = script;
-    if (dir) mem.languagePref = dir.lang;
+    // A language QUESTION ("can you speak bangla") is not a standing
+    // instruction; only an explicit directive sets the tie-break pref,
+    // and clear per-message language always wins over it.
+    if (dir && !dir.question) mem.languagePref = dir.lang;
     SessionMemoryService.noteTopic(mem, handledByFlow ? replyIntent : intent);
     if (products.length) SessionMemoryService.noteShown(clientKey, input.sessionId as string, products);
     // The memory's "product in focus" mirrors the routing context

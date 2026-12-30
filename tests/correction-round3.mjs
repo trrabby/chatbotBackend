@@ -179,8 +179,8 @@ ok(/My suggestion: start with/.test(d.reply) && /\?\s*$/.test(d.reply.trim()),
   "recommendation + next question close: " + d.reply.slice(-260));
 ok(/https?:\/\/\S+/.test(d.reply) && d.reply.includes("schoolos.webcraft.com.bd"),
   "links + demo retained");
-ok(d.cards.length >= 1 && d.cards.every((c) => (c.productSlug || c.slug) === "school-management"),
-  "cards are school only: " + d.cards.map((c) => c.slug).join(","));
+ok(d.cards.every((c) => (c.productSlug || c.slug) === "school-management"),
+  "cards (if any) are school only, no duplicate beside text: " + d.cards.map((c) => c.slug).join(","));
 ok(d.cards.length <= 1 && d.cards.every((c) => c.type !== "package"),
   "packages text summary only, at most one product card: " + JSON.stringify(d.cards.map((c) => c.type)));
 ok(/See packages:/.test(d.reply) && /find your best pick/i.test(d.reply),

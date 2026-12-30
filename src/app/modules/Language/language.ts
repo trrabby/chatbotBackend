@@ -79,9 +79,13 @@ export function resolveReplyScript(
   text: string,
   opts: { previous?: ReplyScript | Lang; supplied?: Lang; pref?: Lang } = {},
 ): ReplyScript {
-  if (opts.pref) return opts.pref === "bn" && detectReplyScript(text) === "banglish" ? "banglish" : opts.pref;
+  // Per-message language (30 Dec transcript): a CLEAR signal in THIS
+  // message always wins — an earlier "can you speak bangla" must not
+  // stick Bengali onto later clear English ("Hi", "What packages…").
+  // A standing preference only breaks ties for ambiguous messages.
   const clear = detectReplyScript(text);
   if (clear) return clear;
+  if (opts.pref) return opts.pref;
   if (opts.previous) return opts.previous;
   if (opts.supplied) return opts.supplied;
   return "en";
@@ -125,18 +129,23 @@ export interface LanguageDirective { lang: Lang; pure: boolean; question: boolea
 // bemgali" must be a language question, not a product/memory search.
 const BN_NAME = "(?:bengali language|bangla language|bengali|bemgali|bengaly|bengli|bangla|bangali|bamgla|বাংলা|বাংলায়|বাঙলা)";
 const EN_NAME = "(?:english language|english|inglish|englis|engilsh|ইংরেজি|ইংরেজিতে|ইংলিশ|ইংলিশে)";
-const FILLER_AFTER_STRIP = /\b(write|writing|speak|talk|reply|respond|answer|say|tell|type|chat|me|us|you|please|pls|can|could|would|do|does|will|in|into|using|with|language|also|now|just|then|from|on|to|the|a)\b|[?!.,।]/gi;
+const FILLER_AFTER_STRIP = /\b(write|writing|speak|talk|reply|respond|answer|say|tell|type|chat|me|us|you|please|pls|can|could|would|do|does|will|in|into|using|with|language|also|now|just|then|from|on|to|the|a|tumi|apni|tui|jano|janen|paro|paren|bolo|bolun|bolte)\b|[?!.,।]/gi;
 export function extractLanguageDirective(raw: string): LanguageDirective | null {
   const msg = raw.trim(); const low = msg.toLowerCase();
   let lang: Lang | null = null;
   if (new RegExp(`\\b(?:in|into|using|with)\\s+${BN_NAME}(?:\\s+language)?(?:\\s+(?:please|pls|only|now|from now on))?[\\s?!.]*$`, "i").test(low) || /বাংলায়|বাংলা ভাষায়|বাংলাতে/.test(msg)) lang = "bn";
   else if (new RegExp(`\\b(?:in|into|using|with)\\s+${EN_NAME}(?:\\s+language)?(?:\\s+(?:please|pls|only|now|from now on))?[\\s?!.]*$`, "i").test(low) || /ইংরেজিতে|ইংলিশে|ইংরেজি ভাষায়/.test(msg)) lang = "en";
+  // Banglish language questions: "tumi bangla jano", "apni bangla
+  // bolte paren", "bangla bolo" — language intent, not a search.
+  if (/\b(tumi|apni|tui)\s+(bangla|bengali)\s+(jano|janen|paro|paren|bolte\s+(paro|paren))\b/.test(low)
+    || /\b(bangla|bengali)\s+(bolo|bolun|bolte\s+(paro|paren))\b/.test(low)) lang = "bn";
   const cap = new RegExp(`\\b(?:do|can|could|will|would)\\s+you\\s+(?:speak|write|reply|respond|talk|answer|understand|know|support|use)\\b.*\\b(${BN_NAME}|${EN_NAME})`, "i").exec(low)
     || new RegExp(`\\b(?:speak|reply|respond|talk|answer|write|chat)\\s+(?:to\\s+me\\s+)?(?:in\\s+)?(${BN_NAME}|${EN_NAME})\\b`, "i").exec(low)
     || new RegExp(`^(?:please\\s+)?(${BN_NAME}|${EN_NAME})\\s*(?:please|pls|e|তে)?[?!.]*$`, "i").exec(low);
   if (!lang && cap) lang = new RegExp(BN_NAME, "i").test(cap[1]) ? "bn" : "en";
   if (!lang) return null;
-  const question = /^(?:do|can|could|will|would|is|are)\b/i.test(low) || /\?\s*$/.test(low) && /\b(do|can|could)\s+you\b/i.test(low);
+  const question = /^(?:do|can|could|will|would|is|are)\b/i.test(low) || /\?\s*$/.test(low) && /\b(do|can|could)\s+you\b/i.test(low)
+    || /\b(tumi|apni|tui)\s+(bangla|bengali)\s+(jano|janen|paro|paren)\b/.test(low);
   // strip the instruction ("in English", "in Bengali", "বাংলায়") and see whether anything real is left
   let stripped = msg.replace(new RegExp(`\\b(?:in|into|using|with)\\s+(?:${BN_NAME}|${EN_NAME})(?:\\s+language)?(?:\\s+(?:please|pls|only|now|from now on))?[\\s?!.]*$`, "ig"), " ")
     .replace(/বাংলায়|বাংলা ভাষায়|বাংলাতে|ইংরেজিতে|ইংলিশে|ইংরেজি ভাষায়/g, " ").replace(/\s+/g, " ").trim();

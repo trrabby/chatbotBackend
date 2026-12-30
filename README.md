@@ -1,5 +1,7 @@
 # WebCraft Chatbot Platform — V7
 
+> 30 Dec 2026 transcript fix (widget 6.6.3, licence keys added: **none**): reply language follows each message (clear English after Bengali answers English; language questions don't lock); lead interest is the current message (generic package buy never echoes stale স্কুল ওএস, chatbot buy = চ্যাটবট); "১০০০ টাকায় কি কি ফিচার" answers only Starter features; Full Source License is truth-flagged confirm-with-team and never recommended; no duplicate card beside package/feature text; BN service cards show BN copy only. Checklist: `FEATURE-CHECKLIST-TRANSCRIPT-30DEC.md`.
+
 **One platform, many clients.** A separate, resellable customer-chatbot
 
 > 28 Dec 2026: School unified route is exactly `https://schoolapi.webcraft.com.bd/api/bot/public/all` (Backend base URL `https://schoolapi.webcraft.com.bd`, never `api.schoolapi…`); discovery preserves a backend host and self-heals a stored `api.<x>api` host. **One client secret everywhere:** the secret generated at client create / regenerate in the Owner Portal is auto-set (encrypted) as the Backend Routes connector secret — paste the shown-once value only into School Settings → Chatbot client secret. Existing clients: regenerate once in Owner Console → Client 360 → Key & security, then paste the shown value into School Settings. No server env var name is required for School.
@@ -1213,7 +1215,7 @@ The widget launcher is a classy **orbit disc** (plum `#180b14`/`#5c092f` +
 pink `#dc0050`, orbit ring with scatter discs, hover/tap scale, typing and
 unread pulse with badge, mobile safe-area insets, `prefers-reduced-motion`
 respected) — source in `widget/ChatWidget.tsx`, served build
-`public/embed/widget.js` (widget 6.6.2, `npm run build:widget`).
+`public/embed/widget.js` (widget 6.6.3, `npm run build:widget`).
 
 **Preset lines** are per-client quick-query chips at chat start. Each line:
 BN/EN label + query, icon, action (`send-query` sends the query, `open-link`

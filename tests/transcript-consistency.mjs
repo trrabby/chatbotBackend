@@ -33,8 +33,11 @@ const productsPayload = { success: true, data: [
     isPublished: true, sortOrder: 1,
     packages: [
       pkg(15, "ONE_TIME", "Professional", 40000, null, 1, { isHighlighted: true }),
+      pkg(17, "ONE_TIME", "Full Source License", 200000, 250000, 7),
       pkg(12, "SUBSCRIPTION", "Standard", 1500, 2000, 5),
-      pkg(11, "SUBSCRIPTION", "Starter", 1000, null, 3),
+      pkg(11, "SUBSCRIPTION", "Starter", 1000, 1500, 3, {
+        features: ["Responsive storefront", "Product catalog with search & filters", "Shopping cart & checkout"],
+        featuresBn: ["রেসপন্সিভ স্টোরফ্রন্ট", "অনুসন্ধান ও ফিল্টারসহ পণ্য ক্যাটালগ", "শপিং কার্ট ও চেকআউট"] }),
       pkg(16, "ONE_TIME", "Business", 80000, null, 4),
       pkg(14, "ONE_TIME", "Basic", 30000, 35000, 2),
       pkg(13, "SUBSCRIPTION", "Premium", 2500, null, 6) ] },
@@ -56,6 +59,16 @@ const mock = http.createServer((req, res) => {
   res.setHeader("content-type", "application/json");
   const send = (obj) => res.end(JSON.stringify(obj));
   if (u.pathname.endsWith("/cms/products/public")) return send(productsPayload);
+  if (u.pathname.endsWith("/cms/services/public")) return send({ success: true, data: [
+    { id: 1, slug: "e-commerce", title: "E-commerce", titleBn: "ই-কমার্স",
+      tagline: "Scalable E-commerce for Modern Businesses.", taglineBn: "আধুনিক ব্যবসার জন্য স্কেলেবল ই-কমার্স।",
+      features: ["Single & Multi-Vendor E-commerce"], featuresBn: ["সিঙ্গেল ও মাল্টি-ভেন্ডর ই-কমার্স"],
+      isPublished: true, sortOrder: 1 },
+    { id: 2, slug: "maintenance-support", title: "Maintenance & Support", titleBn: "মেইনটেন্যান্স ও সাপোর্ট",
+      tagline: "Scalable E-commerce for Modern Businesses.", taglineBn: "",
+      features: ["Bug Fixes & Technical Support"], featuresBn: [],
+      isPublished: true, sortOrder: 2 },
+  ] });
   if (u.pathname.endsWith("/site-settings/public")) return send({ success: true, data: { values: {
     site_name: "WebCraft", about_text: "WebCraft builds custom software.",
     contact_email: "support@webcraft.com.bd", contact_phone: "+8801707076736",
@@ -221,6 +234,51 @@ ok(d.reply.includes("রহিম উদ্দিন") && /ফোন নম্�
 d = await chat("01712345678", S);
 ok(/সেভ করা হয়েছে/.test(d.reply) && d.reply.includes("স্কুল ওএস"),
   "lead saved with স্কুল ওএস interest:\n" + d.reply);
+
+/* ── 30 Dec transcript sequence ── */
+const S2 = "tc-30dec";
+d = await chat("Can you speak bangla", S2);
+ok(/বাংলায়/.test(d.reply) && !/এখন থেকে বাংলাতেই/.test(d.reply),
+  "language question answered, no sticky lock claim:\n" + d.reply);
+d = await chat("Tumi bangla jano", S2);
+ok(/Bangla/.test(d.reply) && !/[\u0980-\u09FF]{4,}/.test(d.reply.replace(/৳[০-৯,]+/g, "")),
+  "banglish answered in Roman Bangla:\n" + d.reply);
+d = await chat("কি কি সার্ভিস আছে?", S2);
+ok(/সেবা|সার্ভিস/.test(d.reply) && !/Scalable E-commerce for Modern Businesses/.test(d.reply)
+  && (d.cards || []).filter((c) => c.tagline === "Scalable E-commerce for Modern Businesses.").length === 1,
+  "BN service reply BN-only, duplicated CMS tagline kept on one card only:\n" + d.reply + JSON.stringify(d.cards));
+ok(!(d.cards || []).some((c) => /Bug Fixes/.test(JSON.stringify(c.featuresBn || []))),
+  "BN service card features are BN-only");
+d = await chat("আমি স্কুল ওএস কিনতে চাই", S2);
+ok(d.reply.includes("স্কুল ওএস নিয়ে"), "school buy interest current:\n" + d.reply);
+d = await chat("আমি একটি প্যাকেজ কিনতে চাই", S2);
+ok(!d.reply.includes("স্কুল ওএস") && !/ধন্যবাদ, আমি/.test(d.reply),
+  "generic package buy: no stale school echo:\n" + d.reply);
+d = await chat("চ্যাটবট কিনতে চাই", S2);
+ok(d.reply.includes("চ্যাটবট নিয়ে") && !d.reply.includes("স্কুল ওএস"),
+  "chatbot buy interest is chatbot, not stale school:\n" + d.reply);
+d = await chat("Hi", S2);
+ok(d.language === "en" && !/[\u0980-\u09FF]{4,}/.test(d.reply),
+  "clear English after Bengali answers English:\n" + d.reply);
+d = await chat("What packeges do you have", S2);
+ok(d.language === "en" && /Monthly packages:/.test(d.reply) && !(d.cards || []).length,
+  "English packages in English, no duplicate cards:\n" + d.reply);
+d = await chat("What products do you offer?", S2);
+ok(d.language === "en" && /E-Commerce Website/.test(d.reply),
+  "English products in English:\n" + d.reply);
+d = await chat("১০০০ টাকায় ই-কমার্স এর কি কি ফিচার পাব", S2);
+ok(d.reply.includes("Starter") && d.reply.includes("রেসপন্সিভ স্টোরফ্রন্ট")
+  && d.reply.includes("শপিং কার্ট ও চেকআউট")
+  && !/Standard|Premium|Enterprise|Professional|Business Project|Full Source/.test(d.reply)
+  && !(d.cards || []).length,
+  "1000 feature ask = Starter features only, no dump/card:\n" + d.reply);
+d = await chat("কি কি ফিচার পাব ১০০০ টাকায়", S2);
+ok(d.reply.includes("Starter") && !/Standard|Premium|Professional/.test(d.reply),
+  "1000 feature follow-up stays Starter only:\n" + d.reply);
+d = await chat("elite store packages", S2);
+ok(/Full Source License/.test(d.reply) && /source-code terms must be confirmed with the team/.test(d.reply)
+  && !/My suggestion:[^\n]*Full Source/.test(d.reply) && !(d.cards || []).length,
+  "source licence truth-flagged, never recommended, no duplicate card:\n" + d.reply);
 
 /* ── units ── */
 const { extractLanguageDirective } = await import("../dist/app/modules/Language/language.js");

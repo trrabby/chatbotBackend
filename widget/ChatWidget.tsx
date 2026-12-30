@@ -718,7 +718,7 @@ export const swipeReplyOffset = (dx: number): number => {
   return SWIPE_REPLY_THRESHOLD + Math.min(24, (dx - SWIPE_REPLY_THRESHOLD) * 0.32);
 };
 export const swipeReplyArmed = (dx: number): boolean => dx >= SWIPE_REPLY_THRESHOLD;
-export const WIDGET_VERSION = "6.6.2";
+export const WIDGET_VERSION = "6.6.3";
 const API = process.env.NEXT_PUBLIC_CHATBOT_API_URL || "http://localhost:5200/api";
 const CLIENT_KEY = process.env.NEXT_PUBLIC_CHATBOT_KEY || "";
 const ACTIONS_PREVIEW = 3; // actions shown before the "More" button
@@ -1868,10 +1868,17 @@ export default function ChatWidget({ clientKey = CLIENT_KEY, apiUrl = API, shopJ
     .replace(/[0-9]/g, (d) => (bn ? "০১২৩৪৫৬৭৮৯"[Number(d)] : d));
   const renderMirrorCard = (c: MirrorCard, i: number, compact = false, featureCap = 6) => {
     const name = cleanCardTitle(bn ? c.nameBn || c.name : c.name || c.nameBn);
-    const rawTag = bn ? c.taglineBn || c.tagline : c.tagline || c.taglineBn;
+    // Reply-language discipline: a Bengali card never shows English
+    // tagline/features (service cards leaked EN copy into BN replies);
+    // missing BN copy shows nothing rather than the wrong language.
+    const rawTag = bn
+      ? (/[\u0980-\u09FF]{4,}/.test(c.taglineBn || "") ? c.taglineBn : "")
+      : c.tagline || "";
     const tag = stripTrialClaim(
       stripTitlePrefix(rawTag || "", [c.name, c.nameBn]), c.trial === true);
-    const feats = (bn && c.featuresBn?.length ? c.featuresBn : c.features || [])
+    const feats = (bn
+      ? (c.featuresBn || []).filter((f) => /[\u0980-\u09FF]{2,}/.test(String(f)))
+      : c.features || [])
       .map((f) => stripTrialClaim(
         stripTitlePrefix(cleanFeatureText(f), [c.name, c.nameBn]),
         c.trial === true))
