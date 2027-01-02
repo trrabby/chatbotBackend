@@ -38,13 +38,14 @@ for (const s of ["webcraft.com.bd/contact", "Safe Arrival & Pickup Guardian", "p
 
 /* Elite pricing exact, complete, only pricing quoted */
 const pricing = byKey["pricing-elite-store"].body;
-for (const s of ["Elite Start: ৳1,000/month", "Elite Pro: ৳2,500/month",
-  "Elite Start: ৳30,000 one-time", "Elite Pro: ৳80,000 one-time",
+for (const s of ["Elite Start: ৳799/month promo", "Elite Pro: ৳2,000/month promo",
+  "Elite Start: ৳24,000 one-time promo", "Elite Pro: ৳60,000 one-time promo",
+  "monthly ৳500 / ৳999 / ৳1,999, one-time ৳10,000",
   "promo rate holds first 6 months", "৳5,500/year", "৳6,500/year", "৳1,000/year"])
   ok(pricing.includes(s), "price " + s);
 ok(!/৳2,00,000|200,000/.test(all), "no Full Source price quoted");
 const taka = [...all.matchAll(/৳[\d,]+/g)].map((m) => m[0].replace(/,$/, ""));
-ok(taka.every((t) => ["৳499","৳599","৳700","৳1,000","৳1,200","৳1,500","৳2,500","৳5,000","৳5,500","৳6,500","৳24,000","৳30,000","৳32,000","৳40,000","৳80,000"].includes(t)),
+ok(taka.every((t) => ["৳499","৳500","৳599","৳700","৳799","৳999","৳1,000","৳1,200","৳1,500","৳1,999","৳2,000","৳2,500","৳5,000","৳5,500","৳6,500","৳10,000","৳24,000","৳30,000","৳32,000","৳40,000","৳60,000","৳80,000"].includes(t)),
   "only verified taka amounts: " + [...new Set(taka)].join(" "));
 
 /* rules: no package-feature attribution, no source pitch, quote others */

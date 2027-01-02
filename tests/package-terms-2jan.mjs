@@ -33,8 +33,7 @@ ok(/প্রথম ৬ মাস/.test(bn) && /৳১,০০০\/বছর/.tes
 ok(MS.cleanFeatureText("Image search by photo") === "Image search by photo", "photo search current claim");
 ok(/coming soon/.test(MS.cleanFeatureText("Gift mode")), "gift future labelled");
 const seed = OC.OWN_KNOWLEDGE_SEED.map((e) => e.body).join("\n");
-ok(/Elite Start: ৳1,000\/month/.test(seed) && /Elite Pro: ৳80,000 one-time/.test(seed), "seed replanned elite");
+ok(/Elite Start: ৳799\/month promo/.test(seed) && /Elite Pro: ৳60,000 one-time promo/.test(seed), "seed replanned elite promo split");
 ok(!/Standard: ৳1,500|Enterprise|Professional: ৳40,000/.test(seed), "seed old tiers gone");
-ok(/Chatbot package prices are quoted by the team/.test(seed) && /৳1,000\/year/.test(seed), "chatbot prices not invented, yearly stated");
-ok(!/Chatbot Starter — ৳500|৳999|৳1,999/.test(seed), "no unconfirmed chatbot prices in seed");
+ok(/monthly ৳500 \/ ৳999 \/ ৳1,999, one-time ৳10,000/.test(seed) && /৳1,000\/year/.test(seed), "chatbot prices owner-confirmed final + yearly hosting");
 console.log(`package-terms-2jan: ${n} assertions passed`);
