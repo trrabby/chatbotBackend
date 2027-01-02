@@ -262,28 +262,89 @@ const parseIds = (raw: unknown, max: number, verb: string): string[] => {
   return ids;
 };
 
+export interface MediaDeleteFailure { id: string; name?: string; message: string; fileRemoved: boolean }
+
+/** Delete one row + its origin bytes. Order is deliberate: bytes first, row
+ *  second — if the DB delete then fails, the row remains and a retry clears
+ *  it (missing bytes are tolerated), so nothing is silently orphaned. The
+ *  reverse order would strand bytes with no row left to retry from. */
+async function deleteOneMedia(clientKey: string, row: any): Promise<void> {
+  await fs.promises.unlink(mediaFilePath(clientKey, row.storedName)).catch((e: any) => {
+    if (e?.code !== "ENOENT") throw e; // already-missing bytes: still remove the row
+  });
+  try {
+    await db.mediaFile.delete({ where: { id: row.id } });
+  } catch (e: any) {
+    if (e?.code === "P2025") return; // concurrent delete already removed the row
+    const err: any = new Error(
+      `The file bytes of "${row.name}" were removed, but its library entry could not be deleted (${String(e?.message || e).slice(0, 160)}). Delete it again to clear the entry.`);
+    err.fileRemoved = true;
+    throw err;
+  }
+}
+
+/** Exact copies of these URLs still referenced from this client's settings
+ *  (logo/greeting/etc.) — reported so a delete never silently breaks them. */
+async function settingsReferenceCount(clientKey: string, urls: string[]): Promise<number> {
+  if (!urls.length) return 0;
+  const rows = await db.chatbotSetting.findMany({ where: { clientKey } }).catch(() => []);
+  let n = 0;
+  for (const r of rows || []) {
+    if (typeof r.value !== "string") continue;
+    for (const u of urls) if (u && r.value.includes(u)) n++;
+  }
+  return n;
+}
+
 export async function bulkDeleteMedia(clientKey: string, rawIds: unknown, actor: MediaActor) {
   const ids = parseIds(rawIds, MEDIA_BULK_DELETE_MAX, "Delete");
   const deleted: { id: string; name: string; url: string }[] = [];
-  const failed: { id: string; message: string }[] = [];
+  const failed: MediaDeleteFailure[] = [];
   for (const id of ids) {
     const row = await db.mediaFile.findFirst({ where: { id, clientKey } }).catch(() => null);
-    if (!row) { failed.push({ id, message: "File not found for this client — it may have been deleted. Refresh the Media Library." }); continue; }
+    if (!row) { failed.push({ id, fileRemoved: false, message: "File not found for this client — it may have been deleted. Refresh the Media Library." }); continue; }
     try {
-      await fs.promises.unlink(mediaFilePath(clientKey, row.storedName)).catch((e: any) => {
-        if (e?.code !== "ENOENT") throw e; // already-missing bytes: still remove the row
-      });
-      await db.mediaFile.delete({ where: { id: row.id } });
+      await deleteOneMedia(clientKey, row);
       deleted.push({ id: String(row.id), name: row.name, url: row.url });
     } catch (e: any) {
-      failed.push({ id, message: `Could not delete "${row.name}": ${String(e?.message || e).slice(0, 200)}` });
+      failed.push({ id, name: row.name, fileRemoved: e?.fileRemoved === true,
+        message: e?.fileRemoved ? String(e.message) : `Could not delete "${row.name}": ${String(e?.message || e).slice(0, 200)}` });
     }
   }
-  const result = { requested: ids.length, deletedCount: deleted.length, failedCount: failed.length, deleted, failed };
+  // Best-effort: drop the client folder when its last file is gone.
+  if (deleted.length)
+    await fs.promises.rmdir(path.join(mediaStorageDir(), sanitizeClientSegment(clientKey))).catch(() => undefined);
+  const referencedInSettings = await settingsReferenceCount(clientKey, deleted.map((d) => d.url));
+  const result = { requested: ids.length, deletedCount: deleted.length, failedCount: failed.length, deleted, failed, referencedInSettings };
   void audit({ clientKey, actorType: actor.actorType, actorId: actor.actorId || null, ip: actor.ip || null,
     action: "media.bulkDelete", entity: "MediaFile",
-    metadata: { requested: ids.length, deletedCount: deleted.length, failedCount: failed.length, deletedIds: deleted.map((d) => d.id), failed } });
+    metadata: { requested: ids.length, deletedCount: deleted.length, failedCount: failed.length, deletedIds: deleted.map((d) => d.id), failed, referencedInSettings } });
   return result;
+}
+
+/** Remove EVERY media row + origin file of a client (client deletion).
+ *  No 200 cap; chunked. Partial failures are returned, never hidden — the
+ *  caller must not proceed as if the client were fully cleaned. */
+export async function deleteAllMediaForClient(clientKey: string):
+  Promise<{ deletedCount: number; failed: MediaDeleteFailure[] }> {
+  let deletedCount = 0;
+  const failed: MediaDeleteFailure[] = [];
+  for (;;) {
+    const rows = await db.mediaFile.findMany({ where: { clientKey }, take: 200 }).catch(() => []);
+    if (!rows?.length) break;
+    let progressed = false;
+    for (const row of rows) {
+      try { await deleteOneMedia(clientKey, row); deletedCount++; progressed = true; }
+      catch (e: any) {
+        if (!failed.some((f) => f.id === String(row.id)))
+          failed.push({ id: String(row.id), name: row.name, fileRemoved: e?.fileRemoved === true,
+            message: String(e?.message || e).slice(0, 200) });
+      }
+    }
+    if (!progressed) break; // remaining rows all failed; retry is caller's call
+  }
+  await fs.promises.rmdir(path.join(mediaStorageDir(), sanitizeClientSegment(clientKey))).catch(() => undefined);
+  return { deletedCount, failed };
 }
 
 /** Change URL for SELECTED files only (School AF pattern): preview counts +

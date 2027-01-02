@@ -1883,6 +1883,10 @@ failures:
 | `S3_BUCKET` | Conditional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Public | `(blank)` | Required only for S3 storage. |
 | `S3_ACCESS_KEY_ID` | Conditional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Secret | `(blank)` | Required only for S3 storage. |
 | `S3_SECRET_ACCESS_KEY` | Conditional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Secret | `(blank)` | Required only for S3 storage. |
+| `S3_REGION` | Optional | Chatbot server .env | Operator | Storage provider account | Public | `us-east-1` | SigV4 signing region for S3 upload/delete; set if your storage region differs. |
+| `S3_PUBLIC_BASE_URL` | Optional | Chatbot server .env | Operator | Storage provider account | Public | `(blank)` | Public base for S3-stored picture-search images; blank = endpoint/bucket. |
+
+Media/image delete behaviour (2 Jan 2027 audit): Media Library files live on the local volume (`MEDIA_STORAGE_DIR`) — bulk delete removes bytes then the DB row, reports per-file partial failures (`fileRemoved` + retry message), counts settings still referencing a deleted URL, and the portal keeps failed items selected with reasons shown. Picture-search images delete from their real origin (local unlink, Cloudinary signed destroy, S3 SigV4 DeleteObject); expiry cleanup is DB-driven and a failed origin delete keeps its metadata row for retry — never counted as removed. Deleting a client first removes its media + search images; any storage failure aborts the client delete with 409 `CLIENT_DELETE_STORAGE_FAILED` so it can be retried after fixing storage.
 
 ### Memory module (website memory)
 

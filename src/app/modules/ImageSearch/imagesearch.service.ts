@@ -21,6 +21,46 @@ export interface ImageSearchResult {
 /** In-memory metadata fallback, mirroring V1's best-effort persistence pattern. */
 export const imageSearchLogsMemory: { clientKey: string; sessionId?: string; storageKey: string; storageProvider: string; matchedProductIds: string[]; createdAt: Date; expiresAt: Date }[] = [];
 
+/** Expiry cleanup (delete audit 2 Jan 2027): DB rows are the source of
+ *  truth (the in-memory list dies on restart). Origin file first, metadata
+ *  row only after the origin delete succeeds — a failed origin delete
+ *  keeps its row so the next run retries, and is reported, never counted
+ *  as removed. Also prunes the in-memory mirror. */
+export async function cleanupExpiredImageLogs(now = new Date()):
+  Promise<{ removed: number; failed: { storageKey: string; provider: string; message: string }[] }> {
+  const failed: { storageKey: string; provider: string; message: string }[] = [];
+  let removed = 0;
+  const rows = await (prisma as any).imageSearchLog?.findMany?.({
+    where: { expiresAt: { lte: now } }, take: 100, orderBy: { expiresAt: "asc" },
+  }).catch(() => []) ?? [];
+  const doneKeys = new Set<string>();
+  for (const row of rows || []) {
+    try {
+      await ImageStorage.remove(row.storageKey, row.storageProvider || "local");
+      await (prisma as any).imageSearchLog.delete({ where: { id: row.id } });
+      removed++; doneKeys.add(row.storageKey);
+    } catch (e: any) {
+      if (e?.code === "P2025") { removed++; doneKeys.add(row.storageKey); continue; }
+      failed.push({ storageKey: row.storageKey, provider: row.storageProvider || "local",
+        message: String(e?.message || e).slice(0, 200) });
+    }
+  }
+  // In-memory entries with no DB row (DB create failed at search time).
+  const mem = await ImageStorage.cleanupExpiredDetailed(
+    imageSearchLogsMemory.filter((m) => !doneKeys.has(m.storageKey))
+      .map((m) => ({ storageKey: m.storageKey, provider: m.storageProvider, expiresAt: m.expiresAt })), now);
+  removed += mem.removed;
+  for (const k of mem.removedKeys) doneKeys.add(k);
+  for (const f of mem.failed)
+    if (!failed.some((x) => x.storageKey === f.storageKey)) failed.push(f);
+  for (let i = imageSearchLogsMemory.length - 1; i >= 0; i--)
+    if (doneKeys.has(imageSearchLogsMemory[i].storageKey)) imageSearchLogsMemory.splice(i, 1);
+  if (failed.length)
+    console.warn(`[image-storage] ${failed.length} expired image(s) could not be deleted and will be retried: ` +
+      failed.map((f) => `${f.provider}:${f.storageKey} (${f.message})`).join("; ").slice(0, 500));
+  return { removed, failed };
+}
+
 /**
  * V5.2 — parse the vision keyword list ("Tissot watch, silver, steel,
  * white dial, analog watch, luxury watch") into the facets the matching
@@ -63,8 +103,9 @@ export const ImageSearchService = {
   async search(clientKey: string, input: { buffer: Buffer; originalName: string; mime: string; sessionId?: string; caption?: string; language?: Lang }): Promise<ImageSearchResult> {
     const lang: Lang = input.language || detectLanguage(input.caption || ""); // Phase 7: explicit widget language wins
     const stored = await ImageStorage.store(input.buffer, input.originalName, input.mime);
-    // Clean up any expired local files we already know about (best-effort).
-    await ImageStorage.cleanupExpired(imageSearchLogsMemory).catch(() => 0);
+    // Clean up expired images (DB rows + origin files, best-effort; a
+    // failed origin delete keeps its row for the next run).
+    await cleanupExpiredImageLogs().catch(() => undefined);
     let visionTerms: string | undefined;
     const visionOn = await visionConfiguredAsync();
     if (visionOn) {

@@ -31,5 +31,8 @@ export const imageConfig = {
     bucket: process.env.S3_BUCKET || "",
     accessKeyId: process.env.S3_ACCESS_KEY_ID || "",
     secretAccessKey: process.env.S3_SECRET_ACCESS_KEY || "",
+    region: process.env.S3_REGION || "us-east-1",
+    // Public base for stored-object URLs (optional; blank = endpoint/bucket).
+    publicBaseUrl: (process.env.S3_PUBLIC_BASE_URL || "").replace(/\/+$/, ""),
   },
 };

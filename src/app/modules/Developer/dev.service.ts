@@ -42,6 +42,8 @@ import { classifySettingsClient } from "../Settings/settings.connection";
 import {
   connectorSecretMatchesClientSecret, syncGeneratedClientSecret,
 } from "../Connector/connector.routes-config";
+import { deleteAllMediaForClient } from "../Media/media.service";
+import { ImageStorage } from "../ImageSearch/storage";
 import {
   FeatureValue,
   MESSAGE_CAP_KEY,
@@ -824,8 +826,45 @@ export const DevService = {
     const row = await prisma.clientConfig.findUnique({ where: { id } });
     if (!row) throw new DevError(404, "Client not found.", "CLIENT_NOT_FOUND");
     const key = String(row.clientKey);
+    // Delete audit (2 Jan 2027): media rows+bytes and image-search
+    // logs+origin files are clientKey-scoped with no FK cascade — deleting
+    // only the config orphaned them. Clean them first; on any partial
+    // failure abort (client NOT deleted) so the owner can fix storage and
+    // retry — already-removed files stay removed, the rest are listed.
+    const media = await deleteAllMediaForClient(key);
+    const imageFailed: { storageKey: string; provider: string; message: string }[] = [];
+    let imagesRemoved = 0;
+    for (;;) {
+      const logs = await (prisma as any).imageSearchLog?.findMany?.({ where: { clientKey: key }, take: 200 }).catch(() => []) ?? [];
+      if (!logs?.length) break;
+      let progressed = false;
+      for (const log of logs) {
+        try {
+          await ImageStorage.remove(log.storageKey, log.storageProvider || "local");
+          await (prisma as any).imageSearchLog.delete({ where: { id: log.id } });
+          imagesRemoved++; progressed = true;
+        } catch (e: any) {
+          if (e?.code === "P2025") { imagesRemoved++; progressed = true; continue; }
+          if (!imageFailed.some((f) => f.storageKey === log.storageKey))
+            imageFailed.push({ storageKey: log.storageKey, provider: log.storageProvider || "local",
+              message: String(e?.message || e).slice(0, 200) });
+        }
+      }
+      if (!progressed) break;
+    }
+    if (media.failed.length || imageFailed.length) {
+      void audit({ clientKey: key, actorType: "developer", action: "client.delete.blocked", entity: "ClientConfig", entityId: String(id),
+        metadata: { mediaDeleted: media.deletedCount, mediaFailed: media.failed, imagesRemoved, imageFailed } });
+      throw new DevError(409,
+        `Client not deleted: ${media.deletedCount} media file(s) and ${imagesRemoved} search image(s) were removed, but ` +
+        `${media.failed.length} media file(s) and ${imageFailed.length} search image(s) could not be deleted from storage ` +
+        `(${[...media.failed.map((f) => f.message), ...imageFailed.map((f) => f.message)].join("; ").slice(0, 300)}). ` +
+        `Fix the storage problem, then delete the client again — files already removed stay removed.`,
+        "CLIENT_DELETE_STORAGE_FAILED");
+    }
     await prisma.clientConfig.delete({ where: { id } });
-    void audit({ clientKey: key, actorType: "developer", action: "client.delete", entity: "ClientConfig", entityId: String(id) });
+    void audit({ clientKey: key, actorType: "developer", action: "client.delete", entity: "ClientConfig", entityId: String(id),
+      metadata: { mediaDeleted: media.deletedCount, imagesRemoved } });
     invalidateClientOverrides(key);
     invalidateLicenseCache(key);
   },
