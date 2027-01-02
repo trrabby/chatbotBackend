@@ -8,6 +8,7 @@ import { PortalController } from "./portal.controller";
 import { Phase4Controller } from "./portal-phase4";
 import { portalAnsweringRoutes } from "../Answering/answering.controller";
 import { portalOfflineSync } from "../OfflineSync/offline-sync.controller";
+import { registerPortalMediaRoutes } from "../Media/media.controller";
 import {
   baseUrlOf, channelsStatus, dashboardAudit, dashboardModeration, dashboardQueue,
   decideDashboardQueue, phase5Wrap, restoreDashboardAudit, saveDashboardModeration,
@@ -143,6 +144,7 @@ router.post("/users", requirePortalRole("owner"), PortalController.createUser);
 router.post("/users/invite", requirePortalRole("owner"), PortalController.inviteUser);
 router.post("/users/:id/reset-password", requirePortalRole("owner"), PortalController.resetUserPassword);
 router.patch("/users/:id", requirePortalRole("owner"), PortalController.updateUser);
+registerPortalMediaRoutes(router); // media library: own client only (viewer reads, staff writes)
 router.use(portalAnsweringRoutes()); // answering: FAQ / learning-logs / synonyms / summary (staff writes)
 router.use("/knowledge", KnowledgeBaseRoutes);
 router.use("/knowledge-base", KnowledgeBaseRoutes);

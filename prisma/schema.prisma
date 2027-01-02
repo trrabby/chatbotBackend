@@ -1089,3 +1089,24 @@ model RevokedToken {
   @@index([expiresAt])
   @@map("revoked_tokens")
 }
+
+// Media library (2 Jan 2027, licence keys: none): permanent per-client
+// uploads on the MEDIA_STORAGE_DIR volume (bytes on disk, metadata here).
+// No expiry/auto-delete — only explicit bulk-delete removes a file.
+// Storage cap is the client setting client_storage_cap_mb (blank =
+// unlimited), not a licence key.
+model MediaFile {
+  id         String   @id @default(cuid())
+  clientKey  String
+  name       String // original file name (download/display)
+  storedName String   @unique // <uuid>.<ext> on disk under <dir>/<clientKey>/
+  url        String // public URL (MEDIA_PUBLIC_BASE_URL or BACKEND_PUBLIC_URL/media-files)
+  mimeType   String // magic-byte detected, never the declared type
+  sizeBytes  Int
+  kind       String // image | document | text
+  uploadedBy String? // portal user id, or "owner"
+  createdAt  DateTime @default(now())
+
+  @@index([clientKey, createdAt])
+  @@map("media_files")
+}

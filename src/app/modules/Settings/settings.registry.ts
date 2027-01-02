@@ -73,7 +73,7 @@ export const SETTING_LABELS_BN: Record<string, string> = {
   chatbot_ai_base_url: "AI বেস URL", chatbot_ai_vision_model: "ভিশন মডেল",
   chatbot_embedding_model: "এমবেডিং মডেল", chatbot_web_search_provider: "ওয়েব সার্চ প্রোভাইডার",
   chatbot_web_search_api_key: "ওয়েব সার্চ API কী", connector_routes: "কানেক্টর রুট",
-  client_monthly_cap: "মাসিক মেসেজ সীমা", client_rate_limit_per_min: "রেট লিমিট (প্রতি মিনিট)",
+  client_monthly_cap: "মাসিক মেসেজ সীমা", client_rate_limit_per_min: "রেট লিমিট (প্রতি মিনিট)", client_storage_cap_mb: "মিডিয়া স্টোরেজ সীমা (MB)",
   smtp_host: "SMTP হোস্ট", smtp_port: "SMTP পোর্ট", smtp_password: "SMTP পাসওয়ার্ড",
 };
 const CHATBOT_ENTRIES: RegistryEntryDef[] = SETTING_KEYS.map((d) => {
@@ -139,6 +139,7 @@ export const REGISTRY_ENTRIES: RegistryEntryDef[] = [
   { key: "platform_channel_whatsapp_enabled", label: "WhatsApp channel (platform)", group: "Channels", type: "boolean", scopes: ["platform"], secret: false, help: "Platform-wide WhatsApp channel toggle default." },
   { key: "client_monthly_cap", label: "Monthly message cap", group: "Client limits", type: "number", scopes: ["client"], secret: false, help: "This client's monthly cap. Blank = unlimited. Owner-managed; WebCraft push never overwrites it." },
   { key: "client_rate_limit_per_min", label: "Rate limit (per minute)", group: "Client limits", type: "number", scopes: ["client"], secret: false, help: "This client's public-widget rate limit. Blank = server default." },
+  { key: "client_storage_cap_mb", label: "Media storage cap (MB)", group: "Client limits", type: "number", scopes: ["client"], secret: false, help: "This client's media library storage cap in MB. Blank or 0 = unlimited. Over-cap uploads are refused; existing files are never deleted." },
   { key: "connector_routes", label: "Connector route definitions", group: "Connector", type: "json", scopes: ["client"], secret: false, help: "Per-client backend/website routes, presets, field mapping (auth secret set-not-shown). See connector-routes API." },
   // ── Email / SMTP (platform) + notifications (platform defaults, client override) ──
   { key: "smtp_enabled", label: "Send email (SMTP)", group: "Email / SMTP", type: "boolean", scopes: ["platform"], secret: false, defaultValue: true, help: "Master switch for invite / lead / alert / test emails." },

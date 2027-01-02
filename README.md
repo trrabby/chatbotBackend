@@ -1610,10 +1610,55 @@ connect flow must return to the same instance); channel activity debug
 log; and short caches (licence/settings/guard-info ≤30 s, revocation
 ≤30 s on non-owner guards).
 
+## Media library (2 Jan 2027, licence keys: none)
+
+Permanent per-client file library (School media pattern, multi-client):
+portal staff / owner upload images and documents once, copy the stable
+public URL anywhere, bulk-download, bulk-delete (max 200, partial failures
+reported), and Change URL for **selected files only** (preview first;
+exact copies in that client's settings are updated and counted separately;
+unselected files are never touched and there is no global rewrite).
+Files never expire and are never auto-deleted — only an explicit delete
+removes them. Accepted (magic-byte checked, declared type never trusted,
+10 MB/file): PNG/JPEG/WebP/GIF, PDF, `.txt`, `.md`, `.csv`, `.json`,
+`.docx`. Files are public by their unguessable uuid URL
+(`<base>/<clientKey>/<uuid>.<ext>`, served at `/media-files`, CORS `*`) —
+never upload secrets or private documents.
+
+- **API** — portal (own client; viewer reads, staff writes):
+  `GET /api/portal/media?page&limit&search`,
+  `GET /api/portal/media/storage-usage`,
+  `POST /api/portal/media/upload` (multipart field `file`; `POST /api/portal/media` alias),
+  `GET /api/portal/media/:mediaId/download`,
+  `POST /api/portal/media/bulk-delete` `{ids}`,
+  `POST /api/portal/media/change-urls` `{ids,newBase,preview}`.
+  Owner mirror: `/api/dev/clients/:id/media…` (`:id` = client id or clientKey).
+- **Storage cap** — client setting `client_storage_cap_mb`
+  (Settings registry → Client limits; blank/0 = unlimited). Over-cap
+  uploads are refused `413 STORAGE_CAP_EXCEEDED` before anything is
+  written; existing files are never deleted to make room.
+  `storage-usage` returns `{usedBytes, usedMb, capMb, capBytes, percent,
+  fileCount, unlimited}` (`capMb/capBytes/percent` are `null` when unlimited).
+- **Volume (important)** — bytes live in `MEDIA_STORAGE_DIR`
+  (default `storage/media` under the app folder), metadata in the
+  `media_files` table. In Dokploy, mount a **persistent volume** at that
+  path (e.g. set `MEDIA_STORAGE_DIR=/app/storage/media` and mount the
+  volume at `/app/storage/media`) **before** the first upload, or every
+  redeploy wipes the files while their database rows/links survive
+  (download then answers `MEDIA_FILE_MISSING`). Mounting a fresh volume
+  later hides files already in the folder — copy them into the volume
+  first. With the volume mounted, files survive redeploys.
+- **Public base** — `MEDIA_PUBLIC_BASE_URL` is the full base
+  (e.g. `https://chatbotapi.webcraft.com.bd/media-files`, or a CDN/storage
+  domain serving the same path); blank = `BACKEND_PUBLIC_URL` +
+  `/media-files`. Changing domain later: serve the same path from the new
+  domain, then Change URL (selected files, preview → apply).
+- Test: `npm run test:media` (after `npx tsc`; no DB needed).
+
 ## ENV KEYS (complete)
 
 Every key in `.env.example` appears in the tables below and vice versa
-(191 keys, verified by script — re-verified 17 Dec 2026 settings/email + own-client round; SMTP_*/WEBHOOK_TEST_*/CHATBOT_OWN_CLIENT_* added then, no licence keys). "Conditional" =
+(re-verified 17 Dec 2026 settings/email + own-client round; MEDIA_STORAGE_DIR/MEDIA_PUBLIC_BASE_URL added 2 Jan 2027, no licence keys). "Conditional" =
 required only when that feature/mode is used. Placeholder examples only —
 never commit real values. The three pairings that cause most setup
 failures:
@@ -1824,6 +1869,8 @@ failures:
 
 | Key | Required? | Where to get / set | Who sets | Paired counterpart | Secret/Public | Placeholder example | If missing / wrong |
 |---|---|---|---|---|---|---|---|
+| `MEDIA_STORAGE_DIR` | Optional | Chatbot server .env + Dokploy volume | Operator | Dokploy volume mount at same path | Public | `/app/storage/media` | Permanent media-library folder (default `storage/media`). No volume = redeploys wipe files, rows/links survive. Mount before first upload; a fresh mount hides existing files. |
+| `MEDIA_PUBLIC_BASE_URL` | Optional | Chatbot server .env | Operator | Domain/CDN serving the same path | Public | `https://chatbotapi.example.com/media-files` | Full public base for media URLs. Blank = `BACKEND_PUBLIC_URL` + `/media-files`. Wrong = copied URLs 404 (fix with Change URL). |
 | `IMAGE_STORAGE_PROVIDER` | Optional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Public | `local` | local|cloudinary|s3 for picture-search uploads. Unknown/unconfigured cloud falls back to local temp. |
 | `IMAGE_STORAGE_DIR` | Optional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Public | `storage/images` | Local temp folder for uploaded images (auto-deleted). |
 | `IMAGE_RETENTION_HOURS` | Optional | Chatbot server .env; credentials from storage provider | Operator | Storage provider account | Public | `24` | Default 24h temp-image retention. Image files never go into the database. |

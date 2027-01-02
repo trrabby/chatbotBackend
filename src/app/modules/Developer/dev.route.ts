@@ -5,6 +5,7 @@ import { registerOwnerAnsweringRoutes } from "../Answering/answering.controller"
 import { inbox as inboxFor, unansweredToFaq, getLead, patchLead, conversationThread } from "../Portal/portal-phase4";
 import { answerUnansweredQuestion, deleteUnansweredQuestion, listUnansweredQueue } from "../Answering/unanswered-learn";
 import { ownerOfflineSync } from "../OfflineSync/offline-sync.controller";
+import { registerOwnerMediaRoutes } from "../Media/media.controller";
 import {
   baseUrlOf, channelsStatus, dashboardAudit, dashboardModeration, dashboardQueue,
   decideDashboardQueue, phase5Wrap, resolveClientKey, restoreDashboardAudit,
@@ -150,6 +151,7 @@ router.get("/own-client", OwnerUpdateController.ownClient);
 router.post("/own-client/seed", OwnerUpdateController.seedOwnClient);
  // GET /api/dev/audit[?clientKey&limit] — unfiltered owner audit (memory-only view: /api/dev/memory/audit)
 router.post("/offline-sync", ownerOfflineSync); // §18.10 offline queue replay (drafts, idempotent)
+registerOwnerMediaRoutes(router); // media library per client (:id = id or clientKey)
 registerOwnerAnsweringRoutes(router); // answering: per-client FAQ / learning-logs / synonyms / summary
 export const DeveloperRoutes = router;
 

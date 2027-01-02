@@ -1,5 +1,6 @@
 import cors from "cors";
 import express from "express";
+import fs from "node:fs";
 import path from "node:path";
 import { ApiRoutes } from "./app/routes";
 import { InternalLicenseRoutes } from "./app/modules/License/license.sync";
@@ -8,6 +9,7 @@ import { onlineOnlyGuard } from "./app/modules/OfflineSync/online-only";
 import { config } from "./config";
 import { corsOptionsFromEnv, errorEnvelopeMiddleware, globalErrorHandler, notFoundHandler } from "./shared/http";
 import { trustProxySetting } from "./shared/durable-state";
+import { mediaStorageDir } from "./app/modules/Media/media.service";
 const app = express();
 // Phase 8 XFF-spoof fix: trust exactly ONE proxy hop by default
 // (Dokploy/Traefik). req.ip is then the XFF entry that proxy appended —
@@ -37,6 +39,15 @@ app.use(onlineOnlyGuard);
 // so it is served with CORS open and a short cache + ETag: a widget fix reaches every shop within minutes of a deploy.
 // (Plain script load, no credentials — "*" is correct here and only here.)
 app.use("/embed", express.static(path.join(__dirname, "..", "public", "embed"), { maxAge: "5m", setHeaders: (res) => { res.setHeader("Access-Control-Allow-Origin", "*"); } }));
+// Media library files (2 Jan 2027): permanent per-client uploads on the
+// MEDIA_STORAGE_DIR volume, public by unguessable uuid URL, CORS open like
+// /embed (plain <img>/link loads cross-origin, no credentials). express.static
+// is path-traversal safe; dotfiles/index are off. Immutable names => long cache.
+try { fs.mkdirSync(mediaStorageDir(), { recursive: true }); } catch (e: any) { console.error("[media] storage dir not writable:", mediaStorageDir(), e?.message || e); }
+app.use("/media-files", express.static(mediaStorageDir(), {
+  index: false, dotfiles: "ignore", maxAge: "365d", immutable: true,
+  setHeaders: (res) => { res.setHeader("Access-Control-Allow-Origin", "*"); res.setHeader("X-Content-Type-Options", "nosniff"); },
+}));
 const healthHandler = async (_req: express.Request, res: express.Response) => {
   let db = "ok";
   try { const { prisma } = await import("./shared/prisma"); await prisma.$queryRaw`SELECT 1`; }
