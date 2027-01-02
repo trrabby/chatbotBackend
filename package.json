@@ -65,7 +65,8 @@
     "test:school-website-memory": "node tests/school-website-memory-discovery.mjs",
     "test:transcript-consistency": "node tests/transcript-consistency.mjs",
     "test:secret-unify": "node tests/secret-unify.mjs",
-    "test:media": "node tests/media-library.mjs"
+    "test:media": "node tests/media-library.mjs",
+    "test:package-terms": "node tests/package-terms-2jan.mjs"
   },
   "dependencies": {
     "@prisma/client": "^6.7.0",

@@ -47,15 +47,16 @@ export const OWN_CLIENT_DOMAINS = (): string[] => {
 };
 /** v1: chatbot-only seed. v2: full WebCraft master data (about, expertise,
  *  all products, Elite pricing, implementation process) + WebCraft site. */
-export const OWN_KNOWLEDGE_SEED_VERSION = 2;
+export const OWN_KNOWLEDGE_SEED_VERSION = 3;
 
 /**
  * Seeded knowledge — public WebCraft master data only. Rules baked in:
  * no exact office address/phone (unverified — contact via the site),
- * Elite Store pricing is the only quoted pricing and carries NO
- * package-feature attribution, no source-code pitch (WebCraft does
- * setup, hosting and operation), other products are quote-via-contact,
- * chatbot claims stay inside the current truth boundary.
+ * Pricing follows the owner replanned packages (2 Jan 2027): Elite
+ * Start/Pro, School Start/Shine, Apartment per-building; chatbot
+ * package prices are NOT stated there, so none are invented — quote
+ * via team (one-time year-2 managed hosting ৳1,000/year). Source
+ * code is in no package; chatbot claims stay current-only.
  */
 export const OWN_KNOWLEDGE_SEED: { seedKey: string; title: string; category: string; body: string }[] = [
   {
@@ -103,22 +104,23 @@ Pricing is in the Elite Store pricing entry — ask "Elite Store pricing". To st
   },
   {
     seedKey: "pricing-elite-store", title: "Elite Store pricing", category: "Pricing",
-    body: `Elite Store pricing (WebCraft sets up, hosts and operates the store for you):
+    body: `Elite Store pricing (replanned 2 Jan 2027; WebCraft sets up, hosts and operates the store for you):
 
-Subscription (monthly):
-- Starter: ৳1,000/month
-- Standard: ৳1,500/month
-- Premium: ৳2,500/month
-- Enterprise: from ৳5,000/month
+Subscription (monthly, promotional — promo rate holds first 6 months, then regular price; hosting, free subdomain, backups, security updates and support included; custom domain renewal is yours):
+- Elite Start: ৳1,000/month (up to 1,000 products, 5 GB)
+- Elite Pro: ৳2,500/month (unlimited products/vendors, 12.5 GB, POS, 24/7 AI chatbot, multi-vendor, priority support)
 
-One-time:
-- Basic: ৳30,000
-- Professional: ৳40,000
-- Business: ৳80,000
+One-time (promotional, valid 1 year with features/terms unchanged; no monthly platform fee; own or WebCraft-managed hosting; first year hosting/updates/backups/support included; from second year managed-hosting renewal Elite Start ৳5,500/year, Elite Pro ৳6,500/year — rates may change with hosting costs, notified before renewal):
+- Elite Start: ৳30,000 one-time (no product limit)
+- Elite Pro: ৳80,000 one-time (no product limit)
 
-Tell us about your shop and WebCraft will recommend the right option for you — contact webcraft.com.bd/contact or leave your name, phone and email here and the team will call you. Pricing for WebCraft's other products (School Management, Apartment Owner OS, Chatbot, custom software) depends on your requirements and is quoted after a short discussion.
+Custom features are built on request at additional cost. Your domain and business data remain yours and exportable. Source code is not included in any package.
 
-বাংলা: Elite Store-এর মূল্য — মাসিক সাবস্ক্রিপশন: Starter ৳১,০০০/মাস, Standard ৳১,৫০০/মাস, Premium ৳২,৫০০/মাস, Enterprise ৳৫,০০০/মাস থেকে। এককালীন: Basic ৳৩০,০০০, Professional ৳৪০,০০০, Business ৳৮০,০০০। আপনার শপের জন্য কোনটি ঠিক হবে, WebCraft আলোচনা করে সাজেস্ট করবে। অন্য পণ্যের মূল্য প্রয়োজন অনুযায়ী কোট করা হয়।`,
+Other products (same promo/hosting terms): School Start ৳499/month (regular ৳700) or ৳24,000 one-time (regular ৳30,000), up to 500 students; School Shine ৳1,200/month (regular ৳1,500) or ৳32,000 one-time (regular ৳40,000), unlimited students; yearly managed hosting from year 2 Start ৳5,500 / Shine ৳6,500. Apartment Owner OS ৳599/building/month first 6 months (regular ৳1,000, all features, no apartment/tenant/caretaker limits) or ৳24,000 one-time (regular ৳30,000); yearly managed hosting from year 2 ৳5,000/year. AI Assistant Chatbot package prices are quoted by the team for your setup — one-time managed-hosting renewal from year 2 is ৳1,000/year; do not quote any other chatbot package price.
+
+Tell us about your business and WebCraft will recommend the right option — contact webcraft.com.bd/contact or leave your name, phone and email here.
+
+বাংলা: Elite Store — মাসিক (প্রোমো, প্রথম ৬ মাস, হোস্টিং/ফ্রি সাবডোমেইন/ব্যাকআপ/আপডেট/সাপোর্টসহ): Elite Start ৳১,০০০/মাস, Elite Pro ৳২,৫০০/মাস। এককালীন (প্রোমো ১ বছর, মাসিক ফি নেই, প্রথম বছর হোস্টিংসহ, দ্বিতীয় বছর থেকে Start ৳৫,৫০০/বছর, Pro ৳৬,৫০০/বছর): Start ৳৩০,০০০, Pro ৳৮০,০০০। কোনো প্যাকেজেই সোর্স কোড নেই। School Start ৳৪৯৯/মাস বা ৳২৪,০০০, Shine ৳১,২০০/মাস বা ৳৩২,০০০; Apartment ৳৫৯৯/ভবন/মাস বা ৳২৪,০০০। চ্যাটবট প্যাকেজের মূল্য টিম কোট করবে; এককালীনে দ্বিতীয় বছর থেকে হোস্টিং ৳১,০০০/বছর।`,
   },
   {
     seedKey: "product-school", title: "School Management software", category: "Products",
@@ -233,10 +235,10 @@ For clients this means one accountable partner: WebCraft builds, hosts, bills, s
 A: WebCraft builds and runs custom software for Bangladeshi businesses — e-commerce (Elite Store), school management, apartment owner management, AI chatbot, and the platform behind them — including setup, hosting, operation and support.
 
 Q: How much does Elite Store cost?
-A: Subscription: Starter ৳1,000/month, Standard ৳1,500/month, Premium ৳2,500/month, Enterprise from ৳5,000/month. One-time: Basic ৳30,000, Professional ৳40,000, Business ৳80,000. Tell us about your shop and WebCraft will recommend the right option.
+A: Elite Start ৳1,000/month or ৳30,000 one-time; Elite Pro ৳2,500/month or ৳80,000 one-time. Prices are promotional (subscription promo first 6 months, then regular; one-time promo valid 1 year). Subscription includes hosting, free subdomain, backups, updates and support. One-time has no monthly platform fee, first year hosting included, managed-hosting renewal from year 2 Start ৳5,500/year, Pro ৳6,500/year. Source code is not included in any package.
 
 Q: What do the other products cost?
-A: School Management, Apartment Owner OS, Chatbot and custom software are priced by requirement — contact webcraft.com.bd/contact for a quote.
+A: School Start ৳499/month or ৳24,000 one-time; School Shine ৳1,200/month or ৳32,000 one-time. Apartment Owner OS ৳599/building/month (first 6 months) or ৳24,000 one-time. Chatbot package prices are quoted by the team for your setup (one-time managed-hosting renewal from year 2: ৳1,000/year) — never quote an unlisted chatbot price. Custom software is priced by requirement.
 
 Q: Do I need technical knowledge?
 A: No. WebCraft does the setup, hosting and operation, trains your team, and supports you after launch. You use the system; WebCraft runs the technology.

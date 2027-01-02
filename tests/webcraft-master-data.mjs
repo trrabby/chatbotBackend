@@ -38,16 +38,17 @@ for (const s of ["webcraft.com.bd/contact", "Safe Arrival & Pickup Guardian", "p
 
 /* Elite pricing exact, complete, only pricing quoted */
 const pricing = byKey["pricing-elite-store"].body;
-for (const s of ["Starter: ৳1,000/month", "Standard: ৳1,500/month", "Premium: ৳2,500/month",
-  "Enterprise: from ৳5,000/month", "Basic: ৳30,000", "Professional: ৳40,000", "Business: ৳80,000"])
+for (const s of ["Elite Start: ৳1,000/month", "Elite Pro: ৳2,500/month",
+  "Elite Start: ৳30,000 one-time", "Elite Pro: ৳80,000 one-time",
+  "promo rate holds first 6 months", "৳5,500/year", "৳6,500/year", "৳1,000/year"])
   ok(pricing.includes(s), "price " + s);
 ok(!/৳2,00,000|200,000/.test(all), "no Full Source price quoted");
 const taka = [...all.matchAll(/৳[\d,]+/g)].map((m) => m[0].replace(/,$/, ""));
-ok(taka.every((t) => ["৳1,000", "৳1,500", "৳2,500", "৳5,000", "৳30,000", "৳40,000", "৳80,000"].includes(t)),
+ok(taka.every((t) => ["৳499","৳599","৳700","৳1,000","৳1,200","৳1,500","৳2,500","৳5,000","৳5,500","৳6,500","৳24,000","৳30,000","৳32,000","৳40,000","৳80,000"].includes(t)),
   "only verified taka amounts: " + [...new Set(taka)].join(" "));
 
 /* rules: no package-feature attribution, no source pitch, quote others */
-ok(!/source code|source-code/i.test(all), "no source-code pitch");
+ok(!/source code (is )?included in (any|the)|full source/i.test(all) && /Source code is not included in any package/.test(all), "source code in no package");
 ok(!/(Starter|Standard|Premium|Enterprise|Basic|Professional|Business)[^\n]{0,60}(includes|feature|package includes)/i.test(all),
   "no package-feature attribution");
 for (const k of ["product-school", "product-apartment", "what-is"])

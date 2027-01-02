@@ -170,8 +170,10 @@ export function cleanClaimText(raw: unknown, trialProven = false): string {
 const FEATURE_PREFIX_RE =
   /^\s*(?:storefront(?:\s*&\s*shopping)?|shopping|catalog(?:ue)?|chatbot|orders?(?:\s*&\s*delivery)?|delivery|payments?|marketing|admin(?:istration)?|dashboard|inventory|pos|point of sale|crm|reports?(?:\s*&\s*analytics)?|analytics|customers?|vendors?|products?|features?|general|core|website|store|sales|support|notifications?|settings?|security|staff|accounts?|finance|ai(?:\s+tools?)?|স্টোরফ্রন্ট|ক্যাটালগ|চ্যাটবট|অর্ডার|ডেলিভারি|পেমেন্ট|মার্কেটিং|ড্যাশবোর্ড)\s*[:：]\s*/i;
 const GENERIC_PREFIX_RE = /^\s*[A-Z][A-Za-z&/]*(?:\s+[A-Z&][A-Za-z&/]*){0,3}\s*[:：]\s+(?=[A-Z0-9\u0980-\u09FF])/;
+/* Replanned copy (2 Jan 2027) claims photo product search as
+ * current; gift mode/wrapping remains future-labelled. */
 const FUTURE_FEATURE_RE =
-  /\bgift\s*(?:mode|wrapping|wrap|option|feature|cards?)?\b|\b(?:image|photo|picture)\s+search\b|\bsearch\s+by\s+(?:image|photo|picture)\b|ছবি\s*দিয়ে\s*খোঁজ|গিফট/i;
+  /\bgift\s*(?:mode|wrapping|wrap|option|feature|cards?)?\b|গিফট/i;
 const FUTURE_LABELLED_RE = /coming soon|শীঘ্রই|future|আসছে/i;
 /** One feature line, customer-ready: no group prefix, no unproven trial,
  *  future features labelled as future instead of claimed current. */
@@ -187,10 +189,9 @@ export function cleanFeatureText(raw: unknown, trialProven = false): string {
     s = `${s.replace(/[.\s]+$/, "")} ${/[\u0980-\u09FF]{4,}/.test(s) ? "(শীঘ্রই আসছে)" : "(coming soon)"}`;
   return s;
 }
-/** Source-code licence truth flag (30 Dec transcript): a CMS package
- *  named "Full Source License" conflicts with the hosted/no-source
- *  selling policy and is unconfirmed — it may be listed only with an
- *  explicit confirm-with-team flag, never pitched or recommended. */
+/** Source code is in NO package (owner replanned terms, 2 Jan 2027):
+ *  a CMS package named "Full Source License" is filtered out in
+ *  sanitiseCards — never listed, carded or recommended. */
 export const isSourceLicenceCard = (c: { name?: string; nameBn?: string; features?: string[] }): boolean =>
   /\bsource\s*(code\s*)?licen[cs]e\b|\bfull\s+source\b|সোর্স\s*কোড|সোর্স\s*লাইসেন্স/i
     .test(`${c.name || ""} ${c.nameBn || ""}`);
@@ -1049,6 +1050,7 @@ export function sanitiseCards(cards: MirrorCard[]): MirrorCard[] {
   const seenTaglines = new Set<string>();
   for (const c of cards || []) {
     if (!c) continue;
+    if (c.type === "package" && isSourceLicenceCard(c)) continue;
     const titleKey = normKey(c.name);
     // Product card once per slug; same package+plan once (monthly and
     // one-time rows of one package are different plans — both kept).
@@ -1217,6 +1219,43 @@ export function advisorSignals(
   return { oneTime, monthly, scale };
 }
 
+/** Replanned package terms (owner final, 2 Jan 2027) — stated with
+ *  every package summary so promo/hosting/renewal terms are never
+ *  left to AI invention. Yearly managed-hosting renewal (year 2+)
+ *  is per project; an unknown product gets NO invented rate. */
+export function yearlyRenewalFor(c: MirrorCard): number | null {
+  const slug = `${c.productSlug || c.slug || ""} ${c.name || ""}`.toLowerCase();
+  if (/chatbot/.test(slug)) return 1000;
+  if (/apartment/.test(slug)) return 5000;
+  if (/elite|e-?commerce|school/.test(slug))
+    return /pro|shine/.test(slug) ? 6500 : 5500;
+  return null;
+}
+export function packageTermsNote(script: ReplyScript, packages: MirrorCard[]): string {
+  const monthly = packages.some((c) => isSubscription(c.planType));
+  const oneTime = packages.filter((c) => !isSubscription(c.planType));
+  const lines: string[] = [];
+  if (monthly) lines.push(txt3(script,
+    "Monthly prices shown are promotional: the promo rate holds for the first 6 months, then the regular price applies. Subscription includes hosting, a free subdomain, backups, security updates and support; a custom domain's renewal cost is yours.",
+    "দেখানো মাসিক মূল্য প্রোমোশনাল: প্রোমো রেট প্রথম ৬ মাস থাকবে, এরপর সাধারণ মূল্য প্রযোজ্য হবে। সাবস্ক্রিপশনে হোস্টিং, ফ্রি সাবডোমেইন, ব্যাকআপ, সিকিউরিটি আপডেট ও সাপোর্ট অন্তর্ভুক্ত; কাস্টম ডোমেইনের রিনিউয়াল খরচ আপনার।",
+    "Dekhano masik dam promotional: promo rate prothom 6 mash thakbe, erpor regular dam projyo hobe. Subscription-e hosting, free subdomain, backup, security update o support antorbhukto; custom domain-er renewal khoroch apnar."));
+  if (oneTime.length) {
+    const rates = [...new Set(oneTime.map(yearlyRenewalFor).filter((r): r is number => r !== null))];
+    const rateText = rates.length
+      ? txt3(script, `from the second year, managed-hosting renewal is ${rates.map((r) => `${formatTaka(r)}/year`).join(" / ")}`,
+          `দ্বিতীয় বছর থেকে ম্যানেজড হোস্টিং রিনিউয়াল ${rates.map((r) => `${formatTaka(r, true)}/বছর`).join(" / ")}`,
+          `ditiyo bochor theke managed-hosting renewal ${rates.map((r) => `${formatTaka(r)}/year`).join(" / ")}`)
+      : txt3(script, "from the second year, an annual managed-hosting renewal applies",
+          "দ্বিতীয় বছর থেকে বার্ষিক ম্যানেজড হোস্টিং রিনিউয়াল প্রযোজ্য হবে",
+          "ditiyo bochor theke barshik managed-hosting renewal projyo hobe");
+    lines.push(txt3(script,
+      `One-time prices shown are promotional and valid for 1 year, with features and terms unchanged in that period. No monthly platform fee; use your own hosting or WebCraft-managed hosting — the first year of hosting, updates, backups and support is included, and ${rateText} (rates may change with hosting costs; you will be notified before renewal). Your domain and business data remain yours and exportable. Source code is not included in any package.`,
+      `দেখানো এককালীন মূল্য প্রোমোশনাল এবং ১ বছর পর্যন্ত প্রযোজ্য, এই সময়ে ফিচার ও শর্ত অপরিবর্তিত থাকবে। মাসিক প্ল্যাটফর্ম ফি নেই; নিজের হোস্টিং বা WebCraft-ম্যানেজড হোস্টিং ব্যবহার করতে পারবেন — প্রথম বছরের হোস্টিং, আপডেট, ব্যাকআপ ও সাপোর্ট অন্তর্ভুক্ত, এবং ${rateText} (হোস্টিং খরচ অনুযায়ী রেট বদলাতে পারে; রিনিউয়ালের আগে জানানো হবে)। আপনার ডোমেইন ও ব্যবসার ডেটা আপনারই থাকবে এবং এক্সপোর্ট করা যাবে। কোনো প্যাকেজেই সোর্স কোড অন্তর্ভুক্ত নয়।`,
+      `Dekhano ekkalin dam promotional ebong 1 bochor porjonto projyo, ei somoye feature o shorto oporibortito thakbe. Masik platform fee nei; nijer hosting ba WebCraft-managed hosting bebohar korte parben — prothom bochorer hosting, update, backup o support antorbhukto, ebong ${rateText} (hosting khoroch onujayi rate bodlate pare; renewal-er age janano hobe). Apnar domain o bebshar data apnari thakbe ebong export kora jabe. Kono package-ei source code antorbhukto noy.`));
+  }
+  return lines.join("\n");
+}
+
 export function advisorFallback(opts: {
   topic: string; script: ReplyScript; cards: MirrorCard[];
   entityCard?: MirrorCard; entityName?: string; message?: string;
@@ -1346,7 +1385,6 @@ export function advisorFallback(opts: {
             ` (regular ${formatTaka(c.comparePrice)})`) : "";
       const feats = topic === "feature" ? cardFeatures(c, script, 2) : [];
       return `• ${qualifiedName(c)}${price ? ` — ${price}${compare}` : ""}`
-        + (isSourceLicenceCard(c) ? ` ${sourceLicenceFlag(script)}` : "")
         + (feats.length ? `\n  ${feats.join(", ")}` : "");
     };
     const group = (heading: string, list: MirrorCard[]): string =>
@@ -1363,6 +1401,8 @@ export function advisorFallback(opts: {
         txt3(script, "Packages offered:", "প্যাকেজসমূহ:", "Package gulo:"),
         packages));
     }
+    const terms = packageTermsNote(script, packages);
+    if (terms) parts.push(terms);
   } else if (offerings.length) {
     parts.push(offerings.map((c) => {
       const tag = cardTagline(c, script);
@@ -1614,7 +1654,7 @@ export async function mirrorAnswerFor(
   const base = { topic, entity, snapshotServed: status.snapshotServed, lastSuccessAt: status.lastSuccessAt };
   const siteEntry = (kind: string) => entries.find((e) => e.metadata?.structured?.kind === kind);
   const guard = "This is a software/agency client, NOT a shop: never mention a shop catalogue, flash sale, coupon, cart, stock, delivery or checkout. Quote prices exactly from the data."
-    + " ADVISOR FORMAT (formal, warm, like a good consultant): (1) open warmly — if the customer greeted you, greet back briefly — and introduce the product/service and the problem it solves, using ONLY the tagline/features in the data; (2) then a packages SUMMARY in text only (NO package cards are shown with your message, at most one product card): name + exact price per package, grouped under Monthly packages / One-time packages when both exist, no feature dump — where the same package appears in both, say plainly these are two ways to pay for the same package and the customer never pays both; never repeat feature group prefixes (\"Storefront & Shopping:\", \"Catalog:\", \"Chatbot:\"); (3) conclude with \"See packages: <packages-page link>\" stated once, a short recommendation, and ONE question to find their best pick. RECOMMENDATION RULE: never recommend a package merely because it is highlighted/featured on the website. Unless the customer signals one-time payment or large scale, suggest the lowest sensible MONTHLY package as the starting point, then ask their needs (what they sell, roughly how many products) and whether they prefer monthly or one-time/installation. TRUTH RULE: never claim a trial (e.g. \"up to 30 days trial\") unless the data explicitly proves one; gift mode and image/photo search are coming soon — label them future, never current. NEVER open with \"Here is X and its packages:\" or \"Here are our products…\"."
+    + " ADVISOR FORMAT (formal, warm, like a good consultant): (1) open warmly — if the customer greeted you, greet back briefly — and introduce the product/service and the problem it solves, using ONLY the tagline/features in the data; (2) then a packages SUMMARY in text only (NO package cards are shown with your message, at most one product card): name + exact price per package, grouped under Monthly packages / One-time packages when both exist, no feature dump — where the same package appears in both, say plainly these are two ways to pay for the same package and the customer never pays both; never repeat feature group prefixes (\"Storefront & Shopping:\", \"Catalog:\", \"Chatbot:\"); (3) conclude with \"See packages: <packages-page link>\" stated once, a short recommendation, and ONE question to find their best pick. RECOMMENDATION RULE: never recommend a package merely because it is highlighted/featured on the website. Unless the customer signals one-time payment or large scale, suggest the lowest sensible MONTHLY package as the starting point, then ask their needs (what they sell, roughly how many products) and whether they prefer monthly or one-time/installation. PACKAGE TERMS (replanned 2 Jan 2027, state with prices): displayed prices are promotional — subscription promo holds first 6 months then regular price; one-time promo valid 1 year, features/terms unchanged. Subscription includes hosting + free subdomain + backups/security updates/support; custom domain renewal is the client's. One-time: no monthly platform fee, own or WebCraft-managed hosting, first year hosting/updates/backups/support included, annual managed-hosting renewal from year 2 (Chatbot ৳1,000/year; Elite/School Start ৳5,500, Pro/Shine ৳6,500; Apartment ৳5,000), rates may change with hosting costs, notified before renewal. Domain and business data remain the client's, exportable. Source code is in NO package — never offer, list or recommend a source-code licence. Never invent a price: quote only prices in the data; if a package price is absent, say the team will quote it. TRUTH RULE: never claim a trial (e.g. \"up to 30 days trial\") unless the data explicitly proves one; gift mode/wrapping is coming soon — label it future, never current; photo product search, 24/7 live price/stock/delivery/flash-sale answers and need-to-product suggestion are current claims. NEVER open with \"Here is X and its packages:\" or \"Here are our products…\"."
     + (script === "banglish"
       ? " The customer wrote Banglish: answer in Roman Bangla prose (e.g. \"Chatbot somporke boli — dam holo…\"), never an English list or English intro."
       : "");
@@ -1738,7 +1778,11 @@ export async function mirrorAnswerFor(
         sources: dedupeSources([{ title: txt3(script, "Published package/FAQ information", "প্রকাশিত প্যাকেজ/FAQ তথ্য", "Prokashito package/FAQ tottho"), url: settings.siteBaseUrl }], 1),
         leadOffer: { interest: entity?.name, source: "domain_question" } };
     }
-    const fallback = txt3(script,
+    const termsCards = cards.filter((c) => c.type === "package");
+    const fallback = packageTermsNote(script, termsCards.length ? termsCards
+      : [{ type: "package", planType: "MONTHLY", slug: entity?.slug || "", productSlug: entity?.slug || "", name: entity?.name || "" } as MirrorCard,
+         { type: "package", planType: "ONE_TIME", slug: entity?.slug || "", productSlug: entity?.slug || "", name: entity?.name || "" } as MirrorCard])
+      || txt3(script,
       `I don't have that in the published package information, so I won't guess who pays for the domain${entity ? ` for ${entity.name}` : ""} — it depends on the package/quotation. If you leave your name and phone number (or email), the team will confirm it exactly for your case.`,
       `প্রকাশিত প্যাকেজ তথ্যে এটি নেই, তাই ডোমেইনের খরচ কে দেবে তা আমি অনুমান করে বলব না${entity ? ` (${entity.name}-এর জন্য)` : ""} — এটি প্যাকেজ/কোটেশনের ওপর নির্ভর করে। আপনার নাম ও ফোন নম্বর (অথবা ইমেইল) রেখে গেলে টিম আপনার ক্ষেত্রে ঠিকভাবে নিশ্চিত করে জানাবে।`,
       `Prokashito package totthye eta nei, tai domain-er khoroch ke debe ta ami onuman kore bolbo na${entity ? ` (${entity.name}-er jonno)` : ""} — eta package/quotation-er upor nirbhor kore. Apnar naam o phone number (othoba email) rekhe gele team apnar khetre thikbhabe nishchit kore janabe.`);

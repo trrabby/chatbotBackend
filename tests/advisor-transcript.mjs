@@ -177,9 +177,8 @@ ok(/what will you sell/i.test(rec) && /how many products/i.test(rec)
   "asks needs + monthly vs one-time/installation:\n" + rec);
 ok(!PREFIX.test(d.reply), "no feature group prefixes in text:\n" + d.reply);
 ok(!TRIAL.test(d.reply), "no unproven 30-day trial in text:\n" + d.reply);
-ok(!/gift mode(?![^\n]*coming soon)/i.test(d.reply)
-  && !/image search(?![^\n]*coming soon)/i.test(d.reply),
-  "gift/image search labelled future in text:\n" + d.reply);
+ok(!/gift mode(?![^\n]*coming soon)/i.test(d.reply),
+  "gift labelled future, photo search current (replanned 2 Jan):\n" + d.reply);
 
 /* packages = text summary only: no package cards, one product card */
 ok(/See packages: https?:\/\/\S+/.test(d.reply), "concludes see packages link:\n" + d.reply);
@@ -197,8 +196,8 @@ ok(!PREFIX.test(cardText), "no feature group prefixes in card data");
 ok(!TRIAL.test(cardText), "no unproven trial in card data (tagline/CTA/features)");
 ok(/coming soon|শীঘ্রই আসছে/.test(cardText), "future label present in card data");
 ok(d.cards.every((c) => [...(c.features || []), ...(c.featuresBn || [])]
-  .every((f) => !/gift|গিফট|image search/i.test(f) || /coming soon|শীঘ্রই/.test(f))),
-  "every gift/image feature labelled future in cards");
+  .every((f) => !/gift|গিফট/i.test(f) || /coming soon|শীঘ্রই/.test(f))),
+  "every gift feature labelled future in cards; photo search current");
 
 /* one-time signal: lowest one-time, preference not re-asked */
 d = await chat("what is elite store, I want one-time pricing");
@@ -226,7 +225,7 @@ ok(MS.cleanFeatureText("Storefront & Shopping: Guest checkout") === "Guest check
 ok(MS.cleanFeatureText("Catalog: 250 products") === "250 products", "prefix strip catalog");
 ok(MS.cleanFeatureText("Chatbot: 24/7 answers") === "24/7 answers", "prefix strip chatbot");
 ok(MS.cleanFeatureText("Chatbot: Gift mode") === "Gift mode (coming soon)", "gift future label");
-ok(MS.cleanFeatureText("Image search") === "Image search (coming soon)", "image search future label");
+ok(MS.cleanFeatureText("Image search") === "Image search", "photo search is a current claim (replanned 2 Jan)");
 ok(MS.cleanFeatureText("Up to 30 days trial included") === "", "unproven trial dropped");
 ok(MS.cleanFeatureText("Up to 30 days trial included", true) === "Up to 30 days trial included",
   "proven trial (trialDays) kept");

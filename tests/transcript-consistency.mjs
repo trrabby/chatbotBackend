@@ -276,9 +276,9 @@ d = await chat("কি কি ফিচার পাব ১০০০ টাক�
 ok(d.reply.includes("Starter") && !/Standard|Premium|Professional/.test(d.reply),
   "1000 feature follow-up stays Starter only:\n" + d.reply);
 d = await chat("elite store packages", S2);
-ok(/Full Source License/.test(d.reply) && /source-code terms must be confirmed with the team/.test(d.reply)
-  && !/My suggestion:[^\n]*Full Source/.test(d.reply) && !(d.cards || []).length,
-  "source licence truth-flagged, never recommended, no duplicate card:\n" + d.reply);
+ok(!/Full Source License|200,000/.test(d.reply) && /Source code is not included in any package/.test(d.reply)
+  && !(d.cards || []).length,
+  "source licence never listed (replanned 2 Jan), no duplicate card:\n" + d.reply);
 
 /* ── units ── */
 const { extractLanguageDirective } = await import("../dist/app/modules/Language/language.js");
